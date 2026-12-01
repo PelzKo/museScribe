@@ -29,9 +29,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -163,7 +165,7 @@ def keep_awake(enabled: bool):
         LOG.info("keep-awake off: Windows may sleep again")
 
 
-def combine(files: list[tuple[str, Path]], out: Path) -> Path:
+def combine(files: list[tuple[str, Path]], out: Path, layout: dict | None = None) -> Path:
     """Stack the parts of every (name, musicxml) into one score, named after `name`."""
     roots = [musicxml.load(p) for _, p in files]
     counts = {name: len(r.find("part").findall("measure")) if r.find("part") is not None else 0
@@ -173,13 +175,19 @@ def combine(files: list[tuple[str, Path]], out: Path) -> Path:
                     + ", ".join(f"{n}: {c}" for n, c in counts.items()))
     else:
         LOG.info(f"all {len(files)} combined files have {next(iter(counts.values()), 0)} bars")
-    labels = []
-    for (name, _), r in zip(files, roots):
+    labels, files_of = [], []
+    for k, ((name, _), r) in enumerate(zip(files, roots)):
         parts = r.findall("part-list/score-part")
         for sp in parts:
             pn = sp.findtext("part-name") or ""
-            labels.append(f"{name} – {pn}" if len(parts) > 1 and pn else name)
-    score = musicxml.merge_parts(roots)
+            shown = sp.findtext("part-name-display/display-text")      # U10: the German name
+            labels.append(shown or (f"{name} – {pn}" if len(parts) > 1 and pn else name))
+            files_of.append(k)
+    layout = layout or {}
+    order = staff_order(labels, files_of, layout.get("staff_order") or [])
+    score = musicxml.merge_parts(roots, order)
+    labels = [labels[i] for i in order]
+    short = layout.get("short_names") or {}
     # title/credits of the first piece don't describe the combination
     for el in score.findall("credit") + score.findall("work") + score.findall("movement-title"):
         score.remove(el)
@@ -189,16 +197,53 @@ def combine(files: list[tuple[str, Path]], out: Path) -> Path:
             pn = etree.SubElement(sp, "part-name")
             sp.insert(0, pn)
         pn.text = label
-        for el in sp.findall("part-abbreviation"):
+        for el in sp.findall("part-abbreviation") + sp.findall("part-abbreviation-display"):
             sp.remove(el)
+        if short:      # MuseScore's short name, shown from the second system on (as the truths); unlisted: the name
+            ab = etree.Element("part-abbreviation")
+            ab.text = short.get(label, label)
+            pn.addnext(ab)
+            if (pd := sp.find("part-name-display")) is not None:
+                pd.addnext(ab)
     musicxml.write(score, out)
     return out
 
 
+def staff_order(labels: list[str], files_of: list[int], order: list[str]) -> list[int]:
+    """Part indices sorted by show.yaml `staff_order` (the truths' order). A label not in the list
+    stays next to the nearest listed part of its own file (an unknown singer with the singers), else
+    after the listed part before it."""
+    rank = {n: i for i, n in enumerate(order)}
+    known = [rank.get(lb) for lb in labels]
+    keys = []
+    for i, r in enumerate(known):
+        if r is None:
+            same = [j for j in range(len(labels)) if files_of[j] == files_of[i] and known[j] is not None]
+            near = min(same, key=lambda j: (abs(j - i), j > i), default=None)
+            if near is None:
+                near = max((j for j in range(i) if known[j] is not None), default=None)
+            r = known[near] if near is not None else -1
+        keys.append((r, i))
+    return sorted(range(len(labels)), key=lambda i: keys[i])
+
+
 def output_names(name: str, meta: dict) -> list[str]:
-    """The MusicXML file name(s) transcribe writes for the PDF `name`."""
+    """The MusicXML file name(s) transcribe writes for the PDF `name` (combined, benched)."""
     split = SPLIT_TYPES.get(meta.get("type"))
-    return [f"{name} - {n}.musicxml" for n in split] if split else [f"{name}.musicxml"]
+    names = [f"{name} - {n}.musicxml" for n in split] if split else [f"{name}.musicxml"]
+    # U11: `piano_part: false` keeps the piano out of the outputs; it still votes in share_marks
+    return [n for n in names if not (meta.get("piano_part") is False and n.endswith(" - Piano.musicxml"))]
+
+
+VOTE_DIR = "vote"   # U11: engine outputs read only by share_marks (not combined, not benched)
+
+
+def output_paths(dest: Path, name: str, meta: dict) -> list[Path]:
+    """Every file the engine writes for `name`, in engine order; the hidden ones under dest/VOTE_DIR."""
+    split = SPLIT_TYPES.get(meta.get("type"))
+    names = [f"{name} - {n}.musicxml" for n in split] if split else [f"{name}.musicxml"]
+    shown = output_names(name, meta)
+    return [dest / n if n in shown else dest / VOTE_DIR / n for n in names]
 
 
 @dataclass
@@ -208,6 +253,8 @@ class Job:
     pdf: Path
     meta: dict
     sid: str              # log / work dir id, "anastasia-1--Horn"
+    hide_empty: bool = False   # show.yaml `hide_empty_staves` (U2): combined.mscz parts "Hide if empty"
+    layout: dict | None = None  # show.yaml `staff_order` / `short_names` for combined.mscz
 
 
 def input_key(job: Job, engine: str, spec: dict) -> str:
@@ -250,7 +297,9 @@ def project_jobs(cfg: dict, name: str, songs=None, parts=None) -> tuple[Path, li
         for part in song.parts:
             if parts and part.name not in parts:
                 continue
-            jobs.append(Job(song.id, part.name, part.pdf, part.meta, f"{proj.name}-{song.id}--{part.name}"))
+            jobs.append(Job(song.id, part.name, part.pdf, part.meta, f"{proj.name}-{song.id}--{part.name}",
+                            bool(proj.show.get("hide_empty_staves")),
+                            {k: proj.show[k] for k in ("staff_order", "short_names") if proj.show.get(k)}))
     if parts and (unknown := set(parts) - {p.name for s in selected for p in s.parts}):
         problems.append(f"no part {', '.join(sorted(unknown))} in the selected songs")
     return Path(cfg["results_dir"]) / proj.name, [s.id for s in selected], jobs, problems
@@ -318,7 +367,7 @@ def _transcribe(cfg: dict, root: Path, run_dir: Path, groups: list[str], jobs_in
     for job in jobs_in:
         label = f"{job.sid.replace('--', '/', 1)}.pdf"
         order[job.group].append(job)
-        outs = output_names(job.name, job.meta)
+        outs = [f.name for f in output_paths(Path(), job.name, job.meta)]
         try:
             key = input_key(job, engine, spec)
         except OSError as e:
@@ -326,11 +375,11 @@ def _transcribe(cfg: dict, root: Path, run_dir: Path, groups: list[str], jobs_in
             failed += 1
             continue
         prev = manifests[job.group].get(job.name) or {}
-        if not latest and not force and all((run_dir / job.group / o).exists() for o in outs):
+        if not latest and not force and all(f.exists() for f in output_paths(run_dir / job.group, job.name, job.meta)):
             LOG.info(f"{label}: already in {run_dir.name}, skipped (--force to redo)")
             skipped += 1
             continue
-        if latest and not force and prev.get("key") == key and all((root / job.group / o).exists() for o in outs):
+        if latest and not force and prev.get("key") == key and all(f.exists() for f in output_paths(root / job.group, job.name, job.meta)):
             LOG.info(f"{label}: unchanged since run {prev.get('run')}, skipped (--force to redo)")
             skipped += 1
             continue
@@ -398,11 +447,12 @@ def _transcribe(cfg: dict, root: Path, run_dir: Path, groups: list[str], jobs_in
             done += 1
             # the run keeps its own copy; the group folder holds the latest output
             for dest in (run_dir / job.group, root / job.group)[:2 if latest else 1]:
-                dest.mkdir(parents=True, exist_ok=True)
-                for out, src in zip(outs, srcs):
+                for out, src in zip(output_paths(dest, job.name, job.meta), srcs):
+                    out.parent.mkdir(parents=True, exist_ok=True)
                     # atomic: a crash never leaves a half-written output that a resume takes as done
-                    shutil.copyfile(src, dest / (out + ".part"))
-                    os.replace(dest / (out + ".part"), dest / out)
+                    part = out.with_name(out.name + ".part")
+                    shutil.copyfile(src, part)
+                    os.replace(part, out)
             if not latest:
                 continue
             manifests[job.group][job.name] = {
@@ -414,22 +464,133 @@ def _transcribe(cfg: dict, root: Path, run_dir: Path, groups: list[str], jobs_in
             changed.add(job.group)
     LOG.info(f"done in {time.perf_counter() - t0:.0f}s: {done} written, {skipped} unchanged, "
              f"{failed} failed")
+    if hasattr(eng, "reassemble"):
+        for g in {job.group for job, *_ in todo}:
+            for dest in (run_dir / g, root / g)[:2 if latest else 1]:
+                share_marks(dest, order[g])
     for g in groups if latest else ():
         files = [(Path(o).stem, root / g / o) for job in order[g]
                  for o in output_names(job.name, job.meta) if (root / g / o).exists()]
         if files and (g in changed or not (root / g / "combined.musicxml").exists()):
-            _combine(g, files, root / g, cfg)
+            _combine(g, files, root / g, cfg, any(j.hide_empty for j in order[g]), order[g][0].layout)
     LOG.info(f"latest outputs in {root}/<{'song' if root.name != 'samples' else 'sample'}>/, "
              f"this run in {run_dir}")
     return failed
 
 
-def _combine(group: str, files: list[tuple[str, Path]], dest: Path, cfg: dict) -> None:
+def share_marks(dest: Path, jobs: list[Job]) -> None:
+    """Song-level repairs over all of a song's parts in `dest` (pipeline outputs): fermatas most
+    parts have go onto the others; `plain` parts are left alone."""
+    files = [(f, job.meta.get("plain")) for job in jobs
+             for f in output_paths(dest, job.name, job.meta) if f.exists()]
+    roots = [(f, musicxml.load(f), plain) for f, plain in files]
+    parts = []
+    for _, r, plain in roots:
+        names = {sp.get("id"): sp.findtext("part-name") for sp in r.iterfind("part-list/score-part")}
+        parts += [p for p in r.findall("part")
+                  if not (plain is True or (plain and names.get(p.get("id")) in plain))]
+    song_bars = next((j.meta.get("song_bars") for j in jobs), None)
+    n = musicxml.share_fermatas(parts, song_bars)
+    if n:
+        LOG.info(f"{dest.name}: {n} fermatas copied from the other parts")
+    # barlines: every part votes, `plainArticulation` ones too (the truths keep their barlines)
+    books: dict[str, list] = {}
+    for f, r, _ in roots:      # "PianoReduction - Voices" and "- Piano" are one book
+        books.setdefault(f.stem.split(" - ")[0], []).extend(r.findall("part"))
+    b = musicxml.share_barlines(list(books.values()), song_bars)
+    LOG.info(f"{dest.name}: {b} double barlines / repeat signs after the vote")
+    # R42 / R41: a dynamic / fermata / word only one book has in a bar where most books play is made up
+    for kind, playing in (("dynamics", 4), ("fermata", 3), ("words", 4)):
+        n = musicxml.drop_lone_marks(list(books.values()), kind, playing, song_bars)
+        LOG.info(f"{dest.name}: {n} {kind} only one book has removed")
+    for f, r, _ in roots:
+        musicxml.strip_internal_attrs(r)
+        musicxml.write(r, f)
+
+
+# truths (U2): every part "Hide if empty: always", empty staves hidden except in the first system
+_HIDE_STYLE = {"hideEmptyStaves": "0", "dontHideStavesInFirstSystem": "1"}
+
+
+def _edit_mscz(mscz: Path, mscx=None, mss=None) -> int:
+    """Rewrite the .mscx / .mss text inside a .mscz with `mscx(text) -> (text, n)` / `mss(text) -> text`.
+    Returns the mscx function's count."""
+    with zipfile.ZipFile(mscz) as z:
+        items = [(i, z.read(i)) for i in z.infolist()]
+    n = 0
+    out = []
+    for info, data in items:
+        if mscx and info.filename.endswith(".mscx"):
+            text, n = mscx(data.decode("utf-8"))
+            data = text.encode("utf-8")
+        elif mss and info.filename.endswith(".mss"):
+            data = mss(data.decode("utf-8")).encode("utf-8")
+        out.append((info, data))
+    tmp = mscz.with_suffix(".mscz.part")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        for info, data in out:
+            z.writestr(info, data)
+    os.replace(tmp, mscz)
+    return n
+
+
+def hide_empty_staves(mscz: Path) -> int:
+    """Set <hideWhenEmpty>on</hideWhenEmpty> on every <Part> of the .mscz and the truths' style keys
+    (MusicXML has no such setting). Returns the parts set."""
+    def mscx(text):
+        return re.subn(r"(<Part\b[^>]*>(?:(?!</Part>).)*?</trackName>)(?!\n[ \t]*<hideWhenEmpty>)(\n[ \t]*)",
+                       r"\1\2<hideWhenEmpty>on</hideWhenEmpty>\2", text, flags=re.S)
+
+    def mss(text):
+        for k, v in _HIDE_STYLE.items():
+            text, found = re.subn(rf"<{k}>[^<]*</{k}>", f"<{k}>{v}</{k}>", text)
+            if not found:
+                text = text.replace("</Style>", f"  <{k}>{v}</{k}>\n    </Style>", 1)
+        return text
+    return _edit_mscz(mscz, mscx, mss)
+
+
+def written_c_keys(mscz: Path) -> int:
+    """MuseScore 4.x imports a transposing staff written in C (<fifths>0 + <transpose>, Anastasia 5A
+    clarinet / trumpet) without a key signature, so its concert key is C instead of the song's.
+    Add the key the MusicXML meant to the first bar of every such staff. Returns the staves fixed."""
+    def mscx(text):
+        transp = []        # per staff, in order: the part's chromatic transposition
+        for part in re.findall(r"<Part\b.*?</Part>", text, re.S):
+            ch = re.search(r"<transposeChromatic>(-?\d+)</transposeChromatic>", part)
+            transp += [int(ch.group(1)) if ch else 0] * len(re.findall(r"\n[ \t]*<Staff>", part))
+        n = 0
+
+        def fix(m):
+            nonlocal n
+            k = int(m.group(1)) - 1
+            c = transp[k] if k < len(transp) else 0
+            concert = (c * 7) % 12
+            concert -= 12 if concert > 6 else 0
+            first = re.search(r"<Measure>.*?</Measure>", m.group(2), re.S)
+            if not concert or not first or "<KeySig" in first.group(0):
+                return m.group(0)
+            clef = re.search(r"(</Clef>)(\n[ \t]*)", m.group(2))
+            if not clef or clef.start() > first.end():
+                return m.group(0)
+            n += 1
+            ind = clef.group(2)
+            key = (f"{ind}<KeySig>{ind}  <concertKey>{concert}</concertKey>{ind}  <actualKey>0</actualKey>"
+                   f"{ind}  </KeySig>")
+            body = m.group(2)[:clef.end(1)] + key + m.group(2)[clef.end(1):]
+            return f'<Staff id="{m.group(1)}">{body}</Staff>'
+        text = re.sub(r'<Staff id="(\d+)">(.*?)</Staff>', fix, text, flags=re.S)
+        return text, n
+    return _edit_mscz(mscz, mscx)
+
+
+def _combine(group: str, files: list[tuple[str, Path]], dest: Path, cfg: dict, hide: bool = False,
+             layout: dict | None = None) -> None:
     """Stack the group's latest files into dest/combined.musicxml (+ .mscz)."""
     exe = find_musescore(cfg.get("musescore_cli"))
     with logmod.context(group):
         try:
-            combined = combine(files, dest / "combined.musicxml")
+            combined = combine(files, dest / "combined.musicxml", layout)
         except Exception as e:  # noqa: BLE001 - the individual files are still there
             LOG.error(f"combine FAILED {type(e).__name__}: {e}", exc_info=True)
             return
@@ -439,13 +600,29 @@ def _combine(group: str, files: list[tuple[str, Path]], dest: Path, cfg: dict) -
             return
         mscz = combined.with_suffix(".mscz")
         try:
-            if to_mscz(combined, mscz, exe):
-                LOG.info(f"-> {mscz.name}")
+            clean = to_mscz(combined, mscz, exe)
+            hidden = hide_empty_staves(mscz) if hide else 0
+            if keys := written_c_keys(mscz):
+                LOG.info(f"{mscz.name}: key signature added to {keys} transposing staves written in C")
+            if clean:
+                LOG.info(f"-> {mscz.name} ({hidden} parts hide when empty)")
             else:
                 LOG.warning(f"-> {mscz.name} (MuseScore flagged differing bar counts/lengths "
                             "between parts and filled them; saved with -f)")
         except Exception as e:  # noqa: BLE001
             LOG.error(f"{mscz.name} FAILED {type(e).__name__}: {e}")
+
+
+def combine_run(cfg: dict, project: str, run: str, songs=None) -> None:
+    """Write combined.musicxml / .mscz into every song folder of results/<show>/runs/<run>/."""
+    root, groups, jobs, _ = project_jobs(cfg, project, songs)
+    for g in groups:
+        d = root / "runs" / run / g
+        files = [(Path(o).stem, d / o) for j in jobs if j.group == g
+                 for o in output_names(j.name, j.meta) if (d / o).exists()]
+        if files:
+            _combine(g, files, d, cfg, any(j.hide_empty for j in jobs if j.group == g),
+                     next(j.layout for j in jobs if j.group == g))
 
 
 def reassemble_run(cfg: dict, project: str, songs, *, src_run: str, work_engine: str, dst_run: str,
@@ -459,9 +636,9 @@ def reassemble_run(cfg: dict, project: str, songs, *, src_run: str, work_engine:
     eng = config_mod.engines(cfg, [engine])[0]
     failed = 0
     for job in jobs:
-        outs = output_names(job.name, job.meta)
         dest = root / "runs" / dst_run / job.group
-        if not force and all((dest / o).exists() for o in outs):
+        outs = output_paths(dest, job.name, job.meta)
+        if not force and all(f.exists() for f in outs):
             continue
         wd = root / "runs" / src_run / work_engine / job.sid
         if not (wd / "audiveris").is_dir():
@@ -481,9 +658,13 @@ def reassemble_run(cfg: dict, project: str, songs, *, src_run: str, work_engine:
             LOG.error(f"{job.sid}: {engine} gave {len(roots)} files for {len(outs)} outputs")
             failed += 1
             continue
-        dest.mkdir(parents=True, exist_ok=True)
-        for name, r in zip(outs, roots):
-            musicxml.write(r, dest / (name + ".part"))
-            os.replace(dest / (name + ".part"), dest / name)
-        LOG.info(f"{job.sid}: reassembled with {engine} in {time.perf_counter() - t0:.0f}s -> {', '.join(outs)}")
+        for out, r in zip(outs, roots):
+            out.parent.mkdir(parents=True, exist_ok=True)
+            musicxml.write(r, out.with_name(out.name + ".part"))
+            os.replace(out.with_name(out.name + ".part"), out)
+        LOG.info(f"{job.sid}: reassembled with {engine} in {time.perf_counter() - t0:.0f}s -> "
+                 f"{', '.join(o.name for o in outs)}")
+    for g in {job.group for job in jobs}:
+        if (root / "runs" / dst_run / g).is_dir():
+            share_marks(root / "runs" / dst_run / g, [j for j in jobs if j.group == g])
     return failed + len(problems)

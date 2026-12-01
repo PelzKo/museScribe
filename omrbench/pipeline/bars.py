@@ -36,6 +36,8 @@ class Bar:
     time: tuple[str, str] | None = None    # beats, beat-type
     multirest: int = 0                     # printed <multiple-rest> count (homr)
     read_key: str | None = None            # key the reader spelled the notes in (fifths)
+    barlines: frozenset = frozenset()      # "double" / "repeat-end" (right), "repeat-start" (left) as read;
+                                           # kept per song only by a vote across the parts (share_barlines)
 
     def notes(self) -> list[etree._Element]:
         return [e for e in self.items if e.tag == "note"]
@@ -77,6 +79,30 @@ def _clef(c) -> Clef:
 LOG = logmod.get("bars")
 
 
+def homr_as_printed(part: etree._Element) -> None:
+    """homr >= 0.7.1 writes what MusicXML needs, not what is printed: a time estimated from the
+    bar lengths (in the <divisions> block; a printed one follows the clef in a second block) and
+    a multi-measure rest of n as n measures. Back to the printed staff, in place: no estimated
+    time (the song's time is carried over) and one bar per multi-rest (Bar.multirest = n)."""
+    for t in part.xpath("measure[1]/attributes[divisions and not(clef) and not(key)]/time"):
+        t.getparent().remove(t)
+    for m in part.findall("measure"):
+        n = (m.findtext("attributes/measure-style/multiple-rest") or "").strip()
+        for _ in range(int(n) - 1 if n.isdigit() else 0):
+            nxt = m.getnext()
+            if nxt is None or any(el.tag != "note" or el.find("rest[@measure='yes']") is None for el in nxt):
+                break
+            part.remove(nxt)
+    # a repeat start closes the measure before it, also at the start of the staff: a measure of
+    # attributes only that is no bar. Its contents go to the front of the next measure
+    for m in part.findall("measure"):
+        nxt = m.getnext()
+        if nxt is not None and m.find("note") is None and m.find("attributes/measure-style") is None:
+            for el in reversed(m):
+                nxt.insert(0, el)
+            part.remove(m)
+
+
 def part_bars(part: etree._Element, D: int, source: str, staves: int = 1) -> list[Bar]:
     """Split a MusicXML <part> into Bars (durations rescaled to D divisions). Lyrics are
     dropped: vocal scores get them from the page layout (lyrics.py)."""
@@ -89,6 +115,7 @@ def part_bars(part: etree._Element, D: int, source: str, staves: int = 1) -> lis
         items: list[etree._Element] = []
         start = None             # (clefs, key, time) in force when the first note starts
         multirest = 0
+        marks: set[str] = set()
         seen_content = False
         for el in m:
             if el.tag == "attributes":
@@ -125,7 +152,14 @@ def part_bars(part: etree._Element, D: int, source: str, staves: int = 1) -> lis
                     items.append(a)
                     clefs.update(new_clefs)
                 continue
-            if el.tag in ("print", "barline", "sound"):
+            if el.tag == "barline":
+                rep, style = el.find("repeat"), el.findtext("bar-style") or "regular"
+                if rep is not None:
+                    marks.add("repeat-start" if rep.get("direction") == "forward" else "repeat-end")
+                elif style not in ("regular", "none", "dashed", "dotted") and el.get("location", "right") == "right":
+                    marks.add("double")     # a final barline inside the song is a misread double
+                continue
+            if el.tag in ("print", "sound"):
                 continue
             if el.tag in ("note", "backup", "forward") and not seen_content:
                 seen_content = True
@@ -140,7 +174,8 @@ def part_bars(part: etree._Element, D: int, source: str, staves: int = 1) -> lis
             items.append(c)
         if start is None:
             start = (dict(clefs), key, time)
-        bars.append(Bar(items, source, staves, start[0], start[1], start[2], multirest, start[1]))
+        bars.append(Bar(items, source, staves, start[0], start[1], start[2], multirest, start[1],
+                        frozenset(marks)))
     return bars
 
 
@@ -182,8 +217,10 @@ def voice_lengths(bar: Bar) -> dict[tuple[str, str], int]:
     return out
 
 
-def bar_ok(bar: Bar, length: int | None) -> bool:
-    """Every voice fills the bar exactly (whole-bar rests count as full)."""
+def bar_ok(bar: Bar, length: int | None, side_voices: bool = False) -> bool:
+    """Every voice fills the bar exactly (whole-bar rests count as full).
+    side_voices (homr >= 0.7.1 writes several voices per staff): one voice per staff must fill the
+    bar; a further voice printed for a part of the bar only has to lie inside it."""
     if length is None or bar.empty:
         return not bar.empty
     lens = voice_lengths(bar)
@@ -191,23 +228,199 @@ def bar_ok(bar: Bar, length: int | None) -> bool:
         r = n.find("rest")
         if r is not None and r.get("measure") == "yes":
             lens[(n.findtext("staff", "1"), n.findtext("voice", "1"))] = length
-    return bool(lens) and all(v == length for v in lens.values())
+    if not side_voices or all(v == length for v in lens.values()):
+        return bool(lens) and all(v == length for v in lens.values())
+    ends: dict[tuple[str, str], int] = {}
+    for on, n in onsets(bar):
+        if n.tag == "note" and n.find("grace") is None:
+            k = (n.findtext("staff", "1"), n.findtext("voice", "1"))
+            if on < 0:
+                return False
+            ends[k] = max(ends.get(k, 0), on + int(n.findtext("duration", "0") or 0))
+    return all(e <= length for e in ends.values()) and \
+        all(any(v == length for (st, _), v in lens.items() if st == staff) for staff in {st for st, _ in lens})
 
 
 def fit_measure_rests(bar: Bar, length: int) -> None:
-    """A whole-bar rest lasts the bar in any meter: the crop's duration (4 quarters in a 3/4 bar, or
-    in other divisions) would make MuseScore stretch the bar. A <backup> right after it moves along."""
+    """A voice of rests only is a whole-bar rest and lasts the bar in any meter: the crop's durations
+    (a whole rest of 4 quarters in a 3/4 bar, 3 + 2 quarters of rests) would make MuseScore stretch the
+    bar. Its rests become one measure rest; the <backup> after it moves along (later onsets stay)."""
     items = bar.items
-    for i, n in enumerate(items):
-        r = n.find("rest") if n.tag == "note" else None
-        if r is None or r.get("measure") != "yes" or n.find("chord") is not None:
+    moves = ("note", "backup", "forward")
+    rests = [n for n in items if n.tag == "note" and n.find("grace") is None]
+    if rests and all(n.find("rest") is not None for n in rests):
+        # a bar of rests only (voices of several staves interleaved): one measure rest per staff
+        first = {}
+        for n in rests:
+            first.setdefault(n.findtext("staff", "1"), n)
+        keep = [e for e in items if e.tag not in moves]
+        for k, n in enumerate(first.values()):
+            if k:
+                b = etree.Element("backup")
+                etree.SubElement(b, "duration").text = str(length)
+                keep.append(b)
+            n.find("duration").text = str(length)
+            n.find("rest").set("measure", "yes")
+            keep.append(n)
+        items[:] = keep
+        return
+    voices: dict[tuple[str, str], list[etree._Element]] = {}
+    for n in items:
+        if n.tag == "note" and n.find("grace") is None:
+            voices.setdefault((n.findtext("staff", "1"), n.findtext("voice", "1")), []).append(n)
+    for notes in voices.values():
+        if any(n.find("rest") is None or n.find("chord") is not None or n.find("duration") is None for n in notes):
             continue
-        d = n.find("duration")
-        if d is None or int(d.text or 0) == length:
+        idx = [items.index(n) for n in notes]       # now: an earlier voice may have removed rests
+        total = sum(int(n.findtext("duration", "0") or 0) for n in notes)
+        if any(items[k].tag in moves for k in range(idx[0], idx[-1]) if k not in idx):
             continue
-        old, d.text = d.text, str(length)
-        if i + 1 < len(items) and items[i + 1].tag == "backup" and items[i + 1].findtext("duration") == old:
-            items[i + 1].find("duration").text = str(length)
+        nxt = next((items[k] for k in range(idx[-1] + 1, len(items)) if items[k].tag in moves), None)
+        if nxt is not None:
+            back = int(nxt.findtext("duration", "0") or 0) + length - total
+            if nxt.tag != "backup" or back < 0:
+                continue
+            nxt.find("duration").text = str(back)
+        notes[0].find("duration").text = str(length)
+        notes[0].find("rest").set("measure", "yes")
+        for n in notes[1:]:
+            items.remove(n)
+    # a staff of rests only shows one full-bar rest (user 2026-11-09): a second voice's measure rest
+    # goes with the <backup> next to it
+    for staff in {st for st, _ in voices}:
+        ks = [k for k in voices if k[0] == staff]
+        if any(n.find("rest") is None for k in ks for n in voices[k]):
+            continue
+        for k in ks[1:]:
+            n = voices[k][0]
+            if n not in items or n.find("rest").get("measure") != "yes":
+                continue
+            i = items.index(n)
+            b = next((items[j] for j in (i - 1, i + 1) if 0 <= j < len(items) and items[j].tag == "backup"
+                      and items[j].findtext("duration") == str(length)), None)
+            if b is not None:
+                items.remove(n)
+                items.remove(b)
+
+
+def pad_short_bar(bar: Bar, length: int) -> None:
+    """A bar whose voices all end before the bar length gets a rest after the note that ends last
+    (the reader missed a rest; MuseScore breaks a short bar). The <backup> after it moves along."""
+    items, cur, end, last = bar.items, 0, 0, None
+    for i, el in enumerate(items):
+        d = int(el.findtext("duration", "0") or 0)
+        if el.tag == "backup":
+            cur -= d
+        elif el.tag == "forward":
+            cur += d
+            end, last = (cur, None) if cur > end else (end, last)
+        elif el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+            cur += d
+            if cur >= end:
+                end, last = cur, i
+    if last is None or not 0 < end < length:
+        return
+    while last + 1 < len(items) and items[last + 1].tag == "note" and items[last + 1].find("chord") is not None:
+        last += 1                                  # after the whole chord
+    nxt = next((e for e in items[last + 1:] if e.tag in ("note", "backup", "forward")), None)
+    if nxt is not None and nxt.tag != "backup":
+        return
+    if nxt is not None:
+        nxt.find("duration").text = str(int(nxt.findtext("duration", "0") or 0) + length - end)
+    src, rest = items[last], etree.Element("note")
+    etree.SubElement(rest, "rest")
+    etree.SubElement(rest, "duration").text = str(length - end)
+    for tag in ("voice", "staff"):
+        if src.find(tag) is not None:
+            etree.SubElement(rest, tag).text = src.findtext(tag)
+    items.insert(last + 1, rest)
+
+
+def rewind_voices(bar: Bar, length: int) -> None:
+    """MuseScore adds up voices that follow each other with no <backup> between (a corrupt bar, user
+    2026-11-09): in a bar longer than the bar length, a voice's first note right after another voice's
+    note goes back to the bar start. A <backup> past the bar start stops at it."""
+    items, cur, top, seen, prev = bar.items, 0, 0, set(), None
+    for el in items:
+        d = int(el.findtext("duration", "0") or 0)
+        cur += -d if el.tag == "backup" else d if el.tag == "forward" or (
+            el.tag == "note" and el.find("chord") is None and el.find("grace") is None) else 0
+        top = max(top, cur)
+    cur, i = 0, 0
+    while i < len(items):
+        el = items[i]
+        d = int(el.findtext("duration", "0") or 0)
+        if el.tag == "backup":
+            if d > cur:
+                el.find("duration").text = str(cur)
+            cur, prev = max(cur - d, 0), None
+        elif el.tag == "forward":
+            cur, prev = cur + d, None
+        elif el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+            k = (el.findtext("staff", "1"), el.findtext("voice", "1"))
+            if top > length and cur > 0 and prev is not None and k != prev and k not in seen:
+                b = etree.Element("backup")
+                etree.SubElement(b, "duration").text = str(cur)
+                items.insert(i, b)
+                i, cur = i + 1, 0
+            seen.add(k)
+            prev, cur = k, cur + d
+        i += 1
+    for el in [e for e in items if e.tag == "backup" and e.findtext("duration") == "0"]:
+        items.remove(el)
+
+
+def cut_long_bar(bar: Bar, length: int) -> bool:
+    """A bar longer than the bar length: the voice segment (after its last <backup>) that ends last
+    loses the overshoot from its last rest long enough, else from its longest note (a misread value;
+    chord notes alike, <type> / <dot> dropped so MuseScore takes the duration). No note that long: the
+    segment's last note goes (with its chord); the caller repeats until the bar fits. Returns True on a cut."""
+    items, cur, end, last = bar.items, 0, 0, None
+    for i, el in enumerate(items):
+        d = int(el.findtext("duration", "0") or 0)
+        if el.tag == "backup":
+            cur -= d
+        elif el.tag == "forward" or (el.tag == "note" and el.find("chord") is None and el.find("grace") is None):
+            cur += d
+            if cur >= end:
+                end, last = cur, i if el.tag == "note" else None
+    over = end - length
+    if last is None or length <= 0 or over <= 0:
+        return False
+    first = last
+    while first > 0 and items[first - 1].tag != "backup":
+        first -= 1
+    seg = [i for i in range(first, last + 1) if items[i].tag == "note" and items[i].find("chord") is None
+           and items[i].find("grace") is None]
+    dur = {i: int(items[i].findtext("duration", "0") or 0) for i in seg}
+    if any(items[i].tag == "forward" for i in range(first, last + 1)):
+        return False
+    rests = [i for i in seg if items[i].find("rest") is not None and dur[i] > over]
+    k = rests[-1] if rests else max(reversed(seg), key=lambda i: dur[i])
+    if dur[k] <= over:
+        if len(seg) < 2:
+            return False
+        k = seg[-1]
+        over = dur[k]
+    while last + 1 < len(items) and items[last + 1].tag == "note" and items[last + 1].find("chord") is not None:
+        last += 1
+    nxt = next((e for e in items[last + 1:] if e.tag in ("note", "backup", "forward")), None)
+    if nxt is not None:
+        back = int(nxt.findtext("duration", "0") or 0) - over
+        if nxt.tag != "backup" or back < 0:
+            return False
+        nxt.find("duration").text = str(back)
+    j = k
+    while j < len(items) and (j == k or (items[j].tag == "note" and items[j].find("chord") is not None)):
+        if over == dur[k]:
+            del items[j]
+            continue
+        if (d := items[j].find("duration")) is not None:
+            d.text = str(dur[k] - over)
+        for t in items[j].findall("type") + items[j].findall("dot"):
+            items[j].remove(t)
+        j += 1
+    return True
 
 
 SIM = re.compile(r"^\(?sim(ile)?\.?\)?$", re.I)
@@ -217,13 +430,19 @@ def _marked(bar: Bar) -> list[etree._Element]:
     return [n for n in bar.notes() if n.find("notations/articulations") is not None]
 
 
+def _own_slurs(bar: Bar) -> bool:
+    """The bar has slurs and each of them ends in it."""
+    t = [s.get("type") for n in bar.notes() for s in n.findall("notations/slur")]
+    return bool(t) and t.count("start") == t.count("stop")
+
+
 def _rhythm(bar: Bar) -> list[tuple]:
     return [(n.find("rest") is not None, n.find("chord") is not None, n.findtext("duration"))
             for n in bar.notes() if n.find("grace") is None]
 
 
 def apply_sim(bars: list[Bar]) -> int:
-    """After "sim." the pattern bar's articulations go onto the following bars with the same
+    """After "sim." the pattern bar's articulations (and slurs inside it) go onto the following bars with the same
     rhythm and no marks of their own (the truths write them out, user 2026-10-16). Pattern = the
     bar before the "sim." bar, or the "sim." bar itself when it is marked. Returns bars changed."""
     changed = 0
@@ -233,21 +452,39 @@ def apply_sim(bars: list[Bar]) -> int:
             continue
         src = g if _marked(bar) or g == 0 else g - 1
         pat = bars[src]
-        if not _marked(pat):
+        slurs = _own_slurs(pat)
+        if not _marked(pat) and not slurs:
             continue
+        # every note of the pattern alike (one value, one set of marks): goes on over bars of only
+        # that value, whatever their count (Ghost 5 Bass: 2/4 -> 4/4 under one "sim.")
+        played = [x for x in pat.notes() if x.find("grace") is None and x.find("rest") is None]
+        sig = {(x.findtext("duration"), etree.tostring(x.find("notations/articulations"))
+                if x.find("notations/articulations") is not None else b"") for x in played if x.find("chord") is None}
         for h in range(src + 1, len(bars)):
             b = bars[h]
-            if b is None or _rhythm(b) != _rhythm(pat) or _marked(b):
+            if b is None or _marked(b):
                 break
+            if _rhythm(b) != _rhythm(pat):
+                mine = [x for x in b.notes() if x.find("grace") is None and x.find("chord") is None]
+                dur, marks = next(iter(sig)) if len(sig) == 1 else (None, b"")
+                if not marks or not mine or any(x.find("rest") is not None or x.findtext("duration") != dur
+                                                for x in mine):
+                    break
+                for n in mine:
+                    nt = n.find("notations")
+                    (nt if nt is not None else etree.SubElement(n, "notations")).append(etree.fromstring(marks))
+                changed += 1
+                continue
+            own = slurs and not _own_slurs(b) and not any(n.find("notations/slur") is not None for n in b.notes())
             for a, n in zip([x for x in pat.notes() if x.find("grace") is None],
                             [x for x in b.notes() if x.find("grace") is None]):
-                art = a.find("notations/articulations")
-                if art is None or n.find("rest") is not None:
+                marks = a.findall("notations/articulations") + (a.findall("notations/slur") if own else [])
+                if not marks or n.find("rest") is not None:
                     continue
                 nt = n.find("notations")
                 if nt is None:
                     nt = etree.SubElement(n, "notations")
-                nt.append(copy.deepcopy(art))
+                nt.extend(copy.deepcopy(m) for m in marks)
             changed += 1
     return changed
 
@@ -290,9 +527,32 @@ def _note_key(on: int, n: etree._Element) -> tuple | None:
     return (on, n.findtext("staff") or "1", p.findtext("step"), p.findtext("alter") or "0", p.findtext("octave"))
 
 
+MARKS_COPIED = ("accent", "strong-accent", "tenuto")   # Audiveris staccatos: dots it makes up
+
+
+def copy_marks(bar: Bar, src: Bar) -> int:
+    """Articulations of `src` (Audiveris' reading of the same bar) onto the notes of `bar` with the
+    same onset, staff and pitch that have none (homr misses marks below the staff). Returns notes marked."""
+    arts = {k: n.find("notations/articulations") for on, n in onsets(src)
+            if n.tag == "note" and (k := _note_key(on, n)) and n.find("notations/articulations") is not None}
+    added = 0
+    for on, n in onsets(bar):
+        if n.tag != "note" or n.find("notations/articulations") is not None \
+                or (a := arts.get(_note_key(on, n))) is None:
+            continue
+        a = copy.deepcopy(a)
+        for m in [m for m in a if m.tag not in MARKS_COPIED]:
+            a.remove(m)
+        if len(a):
+            (n.find("notations") if n.find("notations") is not None else etree.SubElement(n, "notations")).append(a)
+            added += 1
+    return added
+
+
 def copy_ties(bar: Bar, src: Bar) -> int:
     """Ties of `src` (Audiveris' reading of the same bar) onto the notes of `bar` with the same
-    onset, staff and pitch (homr writes no ties). Returns the ties added."""
+    onset, staff and pitch that have none (homr only has the ties it read as slurs between equal
+    pitches inside one crop). Returns the ties added."""
     ties: dict[tuple, list[str]] = {}
     for on, n in onsets(src):
         if n.tag == "note" and (k := _note_key(on, n)) and n.find("tie") is not None:
@@ -369,7 +629,8 @@ def rest_bar(staves: int, length: int | None, D: int) -> Bar:
 
 def add_direction(bar: Bar, direction: etree._Element, onset: int,
                   staff: int | None) -> etree._Element:
-    """Insert a direction at `onset` (divisions from bar start) via <offset>."""
+    """Insert a direction at `onset` (divisions from bar start) via <offset>, after the
+    directions at the front of the bar."""
     d = copy.deepcopy(direction)
     for old in d.findall("offset"):
         d.remove(old)
@@ -386,8 +647,74 @@ def add_direction(bar: Bar, direction: etree._Element, onset: int,
         st.text = str(staff)
         idx = max(i for i, c in enumerate(d) if c.tag in ("direction-type", "offset")) + 1
         d.insert(idx, st)
-    bar.items.insert(0, d)
+    # after the directions already at the front: copies keep their order (a hairpin
+    # start before its stop in the same bar, else limit_wedges drops both)
+    i = 0
+    while i < len(bar.items) and bar.items[i].tag == "direction":
+        i += 1
+    bar.items.insert(i, d)
     return d
+
+
+def _wedge_slot(items: list, onset: int, staff: int, stop: bool, starts: set) -> int | None:
+    """Index in `items` of the note (or rest) of `staff` nearest to `onset`, for a hairpin start /
+    stop; a stop may also go after the last note, and one on a start's onset moves to the next note.
+    None when the staff has no notes."""
+    cur, slots, ends = 0, [], []         # (onset, index to insert at)
+    for i, el in enumerate(items):
+        if el.tag == "note":
+            if el.find("chord") is not None or el.find("grace") is not None:
+                continue
+            dur = int(el.findtext("duration", "0") or 0)
+            if int(el.findtext("staff", "1") or 1) == staff:
+                j = i
+                while j and items[j - 1].tag == "note" and items[j - 1].find("grace") is not None:
+                    j -= 1               # before the note's graces, after directions already there
+                slots.append((cur, j))
+                k = i + 1
+                while k < len(items) and items[k].tag == "note" and items[k].find("chord") is not None:
+                    k += 1
+                ends.append((cur + dur, k))
+            cur += dur
+        elif el.tag == "backup":
+            cur -= int(el.findtext("duration", "0") or 0)
+        elif el.tag == "forward":
+            cur += int(el.findtext("duration", "0") or 0)
+    if not slots:
+        return None
+    if stop:
+        ons = {on for on, _ in slots}
+        slots = sorted(slots + [e for e in ends if e[0] not in ons], key=lambda s: s[0])
+        best = min(slots, key=lambda s: abs(s[0] - onset))
+        if best[0] in starts:
+            later = [s for s in slots if s[0] > best[0]]
+            if later:
+                return later[0][1]
+        return best[1]
+    return min(slots, key=lambda s: (abs(s[0] - onset), s[0]))[1]
+
+
+def attach_wedges(bar: Bar) -> None:
+    """Hairpin starts / stops go right before the note (or rest) of their staff nearest to their
+    onset, without <offset> (U4): MuseScore puts an offset one where there may be no note."""
+    starts: set[tuple[int, int]] = set()
+    for on, el in onsets(bar):
+        w = el.find("direction-type/wedge") if el.tag == "direction" else None
+        if w is None or len(el.findall("direction-type")) > 1:
+            continue
+        staff = int(el.findtext("staff", "1") or 1)
+        stop = w.get("type") == "stop"
+        i = bar.items.index(el)
+        del bar.items[i]
+        at = _wedge_slot(bar.items, on, staff, stop, {o for o, s in starts if s == staff})
+        if at is None:
+            bar.items.insert(i, el)
+            continue
+        for off in el.findall("offset"):
+            el.remove(off)
+        bar.items.insert(at, el)
+        if not stop:
+            starts.add((next(o for o, e in onsets(bar) if e is el), staff))
 
 
 def to_unpitched(bar: Bar) -> Bar:
@@ -492,7 +819,8 @@ def restaff(sources: list[tuple[Bar, list[int]]]) -> Bar:
                     extras.append((cur, mapping[int(a[0].get("number"))], a))
     n = new_no
     out = Bar([], src_name, max(n, 1), clefs, key, time,
-              max((b.multirest for b, _ in sources), default=0))
+              max((b.multirest for b, _ in sources), default=0),
+              barlines=frozenset().union(*(b.barlines for b, _ in sources)))
     per_staff: dict[int, int] = {}
     pos_total = 0
     for (staff, _), evs in sorted(voices.items(), key=lambda kv: kv[0][0]):
@@ -649,7 +977,8 @@ def close_voice_gaps(bar: Bar, length: int | None) -> Bar:
             fix.add(k)
     if not fix:
         return bar
-    out = Bar([], bar.source, bar.staves, dict(bar.clefs), bar.key, bar.time, bar.multirest)
+    out = Bar([], bar.source, bar.staves, dict(bar.clefs), bar.key, bar.time, bar.multirest,
+              barlines=bar.barlines)
     pos_total = 0
     for k, evs in sorted(voices.items(), key=lambda kv: (int(kv[0][0] or 1), kv[0][1])):
         if pos_total:

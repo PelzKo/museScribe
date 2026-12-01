@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass, field
 
 from .layout import Page, Staff, System, Text
+from .ocr import DYNAMIC
 
 RANGE = re.compile(r"^\[?(\d{1,4})\s*[-–—]\s*(\d{1,4})\]?$")
 NUMBER = re.compile(r"^\d{1,4}$")
@@ -158,9 +159,10 @@ RUNNING_PAGE = re.compile(r"\bpg\.?\s*\d+\s*$|\bpage\s+\d+\s*$", re.I)
 
 # ------------------------------------------------------------------- vocal scores
 
-# "DMITRY:", "SOLO WOMAN:", "(2nd x:) WOMEN:", "ALL (NO DMITRY):", "BLACK MARKETEER #3:"; OCR
-# often turns the colon into ";", "‘" or a few junk letters ("WOMENtss")
-_LABEL = re.compile(r"^(?:\([^)]*\)\s*)?\(?([A-Z][A-Z'’.+&-]*(?:\s+(?:[A-Z][A-Z'’.+&-]*|#?\d+)){0,2})"
+# "DMITRY:", "SOLO WOMAN:", "(2nd x:) WOMEN:", "ALL (NO DMITRY):", "BLACK MARKETEER #3:", "VLAD & DMITRY:",
+# "DRUNKS 2 & 4:";
+# OCR often turns the colon into ";", "‘" or a few junk letters ("WOMENtss")
+_LABEL = re.compile(r"^(?:\([^)]*\)\s*)?\(?([A-Z][A-Z'’.+&-]*(?:\s+(?:[A-Z][A-Z'’.+&-]*|#?\d+|[&+])){0,3})"
                     r"\)?\s*(\([^)]*\))?\s*([:;‘'’]|[a-z]{1,3}\b)?\s*(.*)$")
 _NOT_SINGERS = {"PED", "SFZ", "FP", "MP", "MF", "PP", "FF", "SOP", "ALTO", "TACET", "TUTTI"}
 
@@ -177,6 +179,19 @@ def parse_label(text: str, bold: bool) -> tuple[str, str] | None:
     if not colon and not (bold and not rest):
         return None             # caps words without colon: "ANASTASIA", "SFZ"
     return name, rest
+
+
+def missed_labels(vector_lines, page: int, seen: list[Line], il: float) -> list[tuple[float, float, str]]:
+    """(left x, top y, name) of the PDF text-layer singer labels on `page` ("DMITRY: (cont.)")
+    that no OCR label or dialogue line in `seen` covers; a label with dialogue on its row is
+    left out."""
+    out = []
+    for pn, x, y, text in vector_lines:
+        lab = parse_label(text, False)
+        if pn == page and lab and not (lab[1] and _prose(lab[1])) and \
+                not any(abs(ln.top - y) < 2 * il and abs(ln.x - x) < 3 * il for ln in seen):
+            out.append((x, y, lab[0]))
+    return out
 
 
 def singer_name(label: str) -> str:
@@ -389,6 +404,15 @@ def classify(page: Page, vocal: bool = False, running: set[str] | None = None) -
                                    atoms[0].value))
             ln = Line(ln.page, atoms[1:])
             t = ln.text
+        # a cut mark joined with the dynamic after it ("[to] 194 mf", Anastasia 4 drums)
+        k = next((k for k in range(len(atoms) - 1, 0, -1)
+                  if to_bar(Line(ln.page, atoms[:k]).text) is not None), 0)
+        if k and len(ln.atoms) == len(atoms) and all(DYNAMIC.fullmatch(a.value) for a in atoms[k:]):
+            cut = Placed(Line(ln.page, atoms[:k]), sy, staff, above)
+            res.jumps.append((cut, to_bar(cut.line.text)))
+            res.words.append(cut)
+            ln = Line(ln.page, atoms[k:])
+            t = ln.text
         pl = Placed(ln, sy, staff, above)
         if (target := to_bar(t)) is not None:
             res.jumps.append((pl, target))
@@ -435,8 +459,9 @@ def clean_words(t: str) -> str:
 
 MUTE_KIND = r"(?:st\.?|straight|cup|harmon|practice|wah)"
 MUTE_PREP = re.compile(rf"^(?:to|change to)\s+(?:{MUTE_KIND}\s*)?(?:mute|cup|open)\b", re.I)
-MUTE_ON = re.compile(rf"^(?:{MUTE_KIND}\s*)?mute[ds]?\.?$|^cup$|^con sord(?:\.|ino)?$", re.I)
-MUTE_OFF = re.compile(r"^(?:open|senza sord(?:\.|ino)?|mute off)\.?$", re.I)
+# con sord. / sord. / sordino / con sordini / mit Dämpfer = gedämpft; senza sord(ino|ini) / ohne Dämpfer = offen
+MUTE_ON = re.compile(rf"^(?:{MUTE_KIND}\s*)?mute[ds]?\.?$|^cup$|^(?:con )?sord(?:\.|ino|ini)?$|^mit dämpfer$", re.I)
+MUTE_OFF = re.compile(r"^(?:open|senza sord(?:\.|ino|ini)?|mute off|ohne dämpfer)\.?$", re.I)
 PIZZ = re.compile(r"^pizz\W*$", re.I)
 
 

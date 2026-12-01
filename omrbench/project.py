@@ -13,21 +13,24 @@ Song sheet layout (sheets whose name starts with "_" are ignored):
                file's part is then named after the text behind the last " - " ("#13 - Bass" -> Bass)
   A3 "unfinished"  B3 <truth part names not hand-corrected yet, "Voice 1, Drum Kit"> (optional;
                bench leaves them out until they are removed here)
-  header row: file | pages | skip | instruments | extra | truth | notes
+  header row: file | pages | skip | instruments | extra | truth | plainArticulation | plainText | notes
   file         PDF stem in pdfs/ (e.g. "Reed 1")
   pages        "11-16"; empty = part not in this song
   skip         systems to leave out, "1-3" or "1,4" -> skip_systems: [1, 2, 3]
   instruments  "Clarinet, Flute": looked up in the instrument library. Several on a
-               non-drums part -> split_instruments; a single one only adds its transpose.
+               non-drums part -> split_instruments (show.yaml `doublings: one_part` -> doubling:
+               one part with instrument changes); a single one only adds its transpose.
                "Triangle (lower_staff)": keys in brackets for this song only.
   extra        raw YAML keys, "chord_names: false, lyrics: true"; "lyrics: null" leaves out a
                part default (the engine's own default applies)
   truth        part name(s) in the truth score this row is compared with (optional column)
-  plain        "x": the row's parts get notes, ties, dots, tuplets and tremolos only (no articulations,
+  plainArticulation  "x": the row's parts get notes, ties, dots, tuplets and tremolos only (no articulations,
                dynamics, hairpins, slurs, fermatas, tempo / expression text; musicxml.strip_marks),
                in the output and in the truth it is scored against. A piano reduction lists truth
                part names and / or voice labels instead ("Männer, Men"): listed labels and labels
-               mapped only to listed truth parts get it. (optional column)
+               mapped only to listed truth parts get it. (optional column; was `plain` before 2026-11-01)
+  plainText    voice labels / truth parts whose shared lyrics are printed only in the first of them
+               (not read yet: docs/IMPROVEMENTS.md R22)
   notes        ignored
 
   A4.. "time" <printed bar: time, ...> "1: 4/4, 68: 2/4, 69: 4/4" (optional; lettered bars "72A: 3/4",
@@ -49,7 +52,7 @@ from pathlib import Path
 
 import yaml
 
-HEADER = ["file", "pages", "skip", "instruments", "extra", "truth", "plain", "notes"]
+HEADER = ["file", "pages", "skip", "instruments", "extra", "truth", "plainarticulation", "plaintext", "notes"]
 KEY_ORDER = ["pages", "type", "source", "transpose", "keep_staves", "skip_systems",
              "split_instruments", "doubling"]
 SHOW_FILE = "show.yaml"
@@ -155,7 +158,19 @@ def part_meta(row: dict, show: dict, ctx: dict) -> dict:
     elif entries:
         meta["instruments"] = [_instrument(n, library, own) for n, own in entries]
         if not drums and not extra.get("doubling"):
-            meta["split_instruments"] = True
+            # show-wide `doublings: one_part` keeps a doubling book in one part (Ghost truths)
+            meta["doubling" if show.get("doublings") == "one_part" else "split_instruments"] = True
+    if entries and not drums and "sound" not in meta and \
+            (snd := {**(library.get(entries[0][0]) or {}), **entries[0][1]}.get("sound")):
+        meta["sound"] = snd     # the first instrument, unless the book has its own; split parts go by name
+    if entries and not drums and "german" not in meta and \
+            (g := {**(library.get(entries[0][0]) or {}), **entries[0][1]}.get("german")):
+        meta["german"] = g
+    # U10: "Flöte {n}" takes the book's number (Reed 2 -> Flöte 2)
+    num = m.group() if (m := re.search(r"\d+$", row["file"])) else ""
+    for d in [meta, *(i for i in meta.get("instruments") or [] if isinstance(i, dict))]:
+        if isinstance(d.get("german"), str):
+            d["german"] = d["german"].format(n=num).strip()
     meta.update(extra)
     meta = {k: v for k, v in meta.items() if v is not None}  # "lyrics: null" drops a part default
     order = KEY_ORDER + [k for k in meta if k not in KEY_ORDER and k != "instruments"] + ["instruments"]
@@ -278,8 +293,10 @@ def load(folder: Path) -> Project:
             part = Part(sid, row["file"], pdfs / f"{row['file']}.pdf", meta,
                         [x.strip() for x in row["truth"].split(",") if x.strip()],
                         [n for n, _ in split_instruments_cell(row["instruments"])])
-            if row["plain"]:
-                plain_row(part, row["plain"])
+            if row["plainarticulation"]:
+                plain_row(part, row["plainarticulation"])
+            if row["plaintext"]:
+                part.meta["plain_text"] = [x.strip() for x in row["plaintext"].split(",") if x.strip()]
             song.parts.append(part)
         songs[sid] = song
     return Project(folder.name, folder, show, workbook, pdfs, songs)
@@ -292,7 +309,7 @@ def truth_names(part: Part) -> list[str]:
 
 
 def plain_row(part: Part, cell: str) -> None:
-    """`plain` cell -> meta plain (True, or the output part names it applies to) + part.plain."""
+    """`plainArticulation` cell -> meta plain (True, or the output part names it applies to) + part.plain."""
     if cell.lower() in ("x", "yes", "true", "1"):
         part.meta["plain"], part.plain = True, truth_names(part)
         return

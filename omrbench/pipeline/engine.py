@@ -46,6 +46,7 @@ from ..pdfkind import is_scan
 from ..project import bar_map, letter_list
 from ..rasterize import rasterize
 from . import assemble as A
+from . import dynamics as DY
 from . import bars as B
 from . import chords as CH
 from . import vector as SL
@@ -355,6 +356,8 @@ class Pipeline(Engine):
         crop_bars = {}
         for (k, gi), r in roots.items():
             part = r.find("part")
+            if part is not None and r.findtext("identification/encoding/software") == "homr":
+                B.homr_as_printed(part)
             n_staves = len(systems[k].groups()[gi])
             bars = B.part_bars(part, D, "crop", staves=n_staves) if part is not None else []
             if bars and max(b.staves for b in bars) == n_staves:
@@ -379,7 +382,7 @@ class Pipeline(Engine):
         prefer = self.cfg.get("prefer") or "auto"
         if prefer == "auto":
             # homr reads scans better; on born-digital PDFs Audiveris is near perfect
-            # and also has ties, which homr never outputs
+            # and has every tie (homr: only slurs between equal pitches)
             prefer = ["crop", "audiveris"] if is_scan(sample.pdf) else ["audiveris", "crop"]
         # the recognizer's name (e.g. "homr") stands for its crops
         prefer = ["crop" if s in rec.split("+") else s for s in prefer]
@@ -393,13 +396,48 @@ class Pipeline(Engine):
                                  alts=alts, pick_mode=self.cfg.get("ensemble_pick", "agree"),
                                  weights=self.cfg.get("ensemble_weights"), song_time=song_time,
                                  vector_bars=None if is_scan(sample.pdf) else SL.read_all_systems(sample.pdf, pages))
-        if not is_scan(sample.pdf) and sample.score_type not in ("drums", "piano_reduction"):
-            A.place_slashes(plans, SL.read(sample.pdf, pages), D, stats)
+        A.tag_read_dynamics(plans)              # D9: the dynamics homr / the Audiveris export read
+        if not is_scan(sample.pdf) and sample.score_type != "piano_reduction":
+            drums = sample.score_type == "drums"
+            # drum books: kit bars and the slash bars after a written groove (R44)
+            A.place_slashes(plans, SL.read(sample.pdf, pages, drums=drums)
+                            + (SL.read(sample.pdf, pages) if drums else []), D, stats)
+        if is_scan(sample.pdf) and sample.score_type == "drums":
+            A.kit_bars(plans, pages, D, stats)      # R45f: kit bars from the .omr head chords
+        if repairs:
+            A.repeat_dots(plans, pages)             # R47: repeat signs from the .omr repeat dots
+        if repairs and is_scan(sample.pdf):
+            A.place_arts(plans, pages, stats)    # R51: .omr articulations onto homr's notes by imgpos
+        if not is_scan(sample.pdf) and sample.score_type != "drums":
+            A.place_marks(plans, SL.read(sample.pdf, pages, marks=True), stats)
+        if not is_scan(sample.pdf) and not vocal:
+            A.place_vector_dynamics(plans, pages, SL.read_dynamics(sample.pdf, pages), D, stats)   # D1
+            # D1: the hairpins of the vector drawing replace the .omr ones and the readers'
+            pins = SL.read_hairpins(sample.pdf, pages)
+            for page in pages:
+                if page.number in pins:
+                    page.marks = [m for m in page.marks if m.kind != "wedge"] + [
+                        layout.Mark("wedge", kind, x0, y0, x1 - x0, y1 - y0, 1.0) for x0, x1, y0, y1, kind in pins[page.number]]
+            V.place_marks(plans, pages, D, stats, kinds=("wedge",))
+        if not is_scan(sample.pdf):         # drum books too (R44: Ghost 5 bass drum 3-7)
+            A.place_sim(plans, SL.read_lines(sample.pdf, pages, B.SIM))
         if vocal:
-            V.attach_lyrics(plans, pages, D, stats)
+            V.attach_lyrics(plans, pages, D, stats,
+                            None if is_scan(sample.pdf) else SL.read_lyric_marks(sample.pdf, pages))
             V.place_marks(plans, pages, D, stats)
+        elif is_scan(sample.pdf) and sample.score_type not in ("piano", "drums"):
+            # R40: the hairpins Audiveris finds but drops at its export, placed by x; its dynamics
+            # stay as exported (the `.omr` ones cost more than they fix next to homr's)
+            V.place_marks(plans, pages, D, stats, kinds=("wedge",))
+            A.place_dynamics(plans, pages, stats)   # R54: .omr dynamics by imgpos where none
+        elif is_scan(sample.pdf):
+            # D2: keyboards take the .omr hairpins between their two staves, drum books those below the staff
+            V.place_marks(plans, pages, D, stats, kinds=("wedge",),
+                          zone="between" if sample.score_type == "piano" else "below")
         if sample.meta.get("cues") == "drop":
             A.drop_cues(plans, pages, D, stats)
+            A.drop_play_cues(plans, pages, stats, None if is_scan(sample.pdf)
+                             else SL.read_lines(sample.pdf, pages, A.PLAY_OR_LABEL))
         split = self.split(sample)
         # text_onset: bar = at the start of the bar it is printed in (the convention of the
         # ground truths here); estimated = beat estimated from its x position
@@ -408,13 +446,39 @@ class Pipeline(Engine):
         symbols = [] if is_scan(sample.pdf) else CH.read(sample.pdf, pages)
         if sample.score_type != "piano_reduction":     # the truths have no chord symbols there
             A.place_chords(plans, pages, symbols, D, stats)
-        credits, instruments = A.place_text(plans, pages, D, stats, sample.meta, split, estimate, symbols)
+        # "cont. in same style ... still fingerpicking": the written pattern goes on over the slashes
+        # (after the chord symbols, which take their beat from the slashes)
+        # drum books (R44): the groove written over the slash bars that follow it
+        if not is_scan(sample.pdf) and sample.score_type != "piano_reduction" and (sample.score_type == "drums" or
+                SL.read_lines(sample.pdf, pages, re.compile(r".*(same style|fingerpicking)", re.I))):
+            A.continue_patterns(plans, D, stats)
+        elif is_scan(sample.pdf) and sample.score_type == "drums":
+            A.continue_patterns(plans, D, stats, scan=True)   # R29: the groove over the "etc." slash bars
+        credits, instruments = A.place_text(
+            plans, pages, D, stats, sample.meta, split, estimate, symbols,
+            SL.read_lines(sample.pdf, pages, re.compile(r"\(?[A-Z].*[:;]"), left=True)   # "(GLEB:)" too
+            if vocal and not is_scan(sample.pdf) else ())
+        if is_scan(sample.pdf) and sample.score_type in ("part", "drums"):
+            A.place_text_dynamics(plans, pages, stats)   # D12: dynamics Audiveris filed as (lyric) text
+        if is_scan(sample.pdf) and sample.score_type in ("part", "drums") and workdir:
+            # D4: dynamics by template correlation below the staff (templates: scripts/derive_dyn_templates.py);
+            # the show from the work dir id ("anastasia-4--Horn"): meta["show"] is set on drum books only
+            dpi = int(self.cfg.get("dpi", self.bench.get("dpi", 300)))
+            show = sample.meta.get("show") or sample.id.split("-", 1)[0]
+            DY.place(plans, pages, sorted((workdir.parent.parent / "_pages" / sample.id / f"{dpi}dpi").glob("page*.png")),
+                     DY.load(Path(self.bench.get("data_dir", "data")) / show), stats)
+        A.reader_agreement(plans, pages)        # D9: R42 keeps a lone dynamic two readers agree on
         A.patch_octaves(plans, stats)
         if repairs:
             A.expand_multirests(plans, crop_bars, D, stats)
         if repairs and self.cfg.get("align_bar_numbers", True):
+            # the song's last bar: workbook `bars` counts a pickup bar ("0:" in the time row) too
+            pickup = any(b == 0 for b, _, _ in song_time) if song_time else None
+            end = int(sample.meta["song_bars"]) - bool(pickup) if sample.meta.get("song_bars") else None
             A.align_bars(plans, D, stats, LOG, letter_list(sample.meta["song_letters"])
-                         if sample.meta.get("song_letters") else None)
+                         if sample.meta.get("song_letters") else None, end, pickup)
+        if repairs and sample.meta.get("song_bars"):
+            A.trim_to_song_bars(plans, int(sample.meta["song_bars"]), stats, LOG)
         if song_time:
             A.apply_song_time(plans, song_time, D, stats)
         if repairs and not is_scan(sample.pdf):
@@ -425,8 +489,9 @@ class Pipeline(Engine):
         if vocal:
             # male_voices: extra singer names written in treble-8vb ("Dmitry", "Vlad")
             male = [A.MALE_VOICES] + [re.escape(str(n)) for n in sample.meta.get("male_voices") or []]
+            # singer_groups: {Both: [Vlad, Dmitry]}, a label naming several singers (U13)
             voices, piano, times = A.build_vocal_parts(
-                plans, D, stats, re.compile("|".join(male), re.I))
+                plans, D, stats, re.compile("|".join(male), re.I), sample.meta.get("singer_groups"))
             A.share_system_text([voices, [piano]], times, D)
             parts = voices + [piano]
             if max_wedge:
@@ -450,13 +515,41 @@ class Pipeline(Engine):
             score = A.write_score(parts, times, credits, D, beam, stats, self.song_key(sample, stats, len(times)))
             if sample.score_type == "drums" and (kit := drumkit.kit_for(sample.meta.get("show"))):
                 LOG.info(f"drum legend: {drumkit.apply(score, kit)} notes snapped to a kit position")
+        # MuseScore instruments: split parts / singers by name, a one-part score by the book's `sound`
+        sounds = {i["name"]: i for i in sample.meta.get("instruments") or []
+                  if isinstance(i, dict) and i.get("sound")}
+        # U10: with `voice_names` a singer is shown by its label ("Dmitry") or that name (Men -> Männer)
+        voice_names = sample.meta.get("voice_names")
+        # the import name stays the sound id: labels MuseScore knows ("Voice 1") would pick another voice
+        sounds.update({k: {"sound": v, "ms_name": v, "german": voice_names.get(k, k) if voice_names else None}
+                       for k, v in (sample.meta.get("voice_sounds") or {}).items()})
+        if "Voices" in files:      # a singer label without a voice_sounds entry: a generic voice, not a piano
+            for k in (sp.findtext("part-name") for sp in files["Voices"].iterfind("part-list/score-part")):
+                sounds.setdefault(k, {"sound": "voice.vocals", "ms_name": "voice.vocals",
+                                      "german": voice_names.get(k, k) if voice_names else None})
+        single = {k: sample.meta[k] for k in ("sound", "ms_name", "german") if sample.meta.get(k)}
+        for root in [score, *(files or {}).values()]:
+            musicxml.set_sounds(root, sounds, single)
         if plain := sample.meta.get("plain"):
-            # workbook `plain`: these parts get notes, ties and dots only (True = every part)
+            # workbook `plainArticulation`: these parts get notes, ties and dots only (True = every part)
             for root in [score, *(files or {}).values()]:
                 names = {sp.get("id"): sp.findtext("part-name") for sp in root.iterfind("part-list/score-part")}
                 for p in root.findall("part"):
                     if plain is True or names.get(p.get("id")) in plain:
                         musicxml.strip_marks(p)
+        n = sum(musicxml.drop_duplicate_directions(r) for r in [score, *(files or {}).values()])
+        LOG.info(f"R25: {n} duplicate direction(s) removed")
+        if sample.score_type == "part":
+            n = sum(musicxml.keep_first_clef(p) for p in score.findall("part"))
+            LOG.info(f"R14: {n} clef change(s) in treble parts removed")
+        if sample.meta.get("words") == "drop":
+            # R12: a book whose truths carry no expression text (Anastasia keyboards: patches, cue labels)
+            LOG.info(f"words: drop: {sum(musicxml.drop_words(r) for r in [score, *(files or {}).values()])} removed")
+        if plain_text := sample.meta.get("plain_text"):
+            # workbook `plainText`: lyrics sung together are printed in the first voice only
+            # the score and the Voices file hold the same voices: report the larger count, not the last file's
+            n = max(musicxml.dedup_lyrics(root, plain_text) for root in [score, *(files or {}).values()])
+            LOG.info(f"plainText: lyrics dropped in {n} bar(s) of later voices")
         for note in stats.notes:
             if not note.startswith("bar numbers:"):     # those were logged as they happened
                 LOG.info(f"assemble: {note}")
@@ -491,6 +584,8 @@ class Pipeline(Engine):
             ocr_dir = ocr_dir.with_name(f"ocr-{engine}")
         words = ocr.read_pages(pages, images, tess, ocr_dir, pdf=pdf, engine=engine,
                                device=self.bench.get("device", "cpu"))
+        for p, w in zip(pages, words):
+            p.ocr_words = w
         added = sum(ocr.supplement(p, w) for p, w in zip(pages, words))
         LOG.info(f"bar-number OCR: {added} text items added on {len(words)} pages "
                  f"in {time.perf_counter() - t0:.0f}s")
@@ -506,7 +601,8 @@ class Pipeline(Engine):
             images = rasterize(sample.pdf, workdir.parent.parent / "_pages" / sample.id / f"{dpi}dpi", dpi=dpi)
             self.add_ocr_text(pages, images, workdir / "ocr", sample.pdf)
         roots = {}
-        for f in sorted((workdir / "crops").glob("s*-g*.musicxml")):
+        # the main crop before its retries with smaller margins (s01-g1 before s01-g1-m4)
+        for f in sorted((workdir / "crops").glob("s*-g*.musicxml"), key=lambda f: (len(f.stem), f.stem)):
             k, g = f.stem[1:].split("-g")
             key = (int(k) - 1, int(g.split("-")[0]) - 1)
             roots.setdefault(key, musicxml.load(f))

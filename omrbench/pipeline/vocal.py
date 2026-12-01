@@ -55,7 +55,13 @@ def _positions(plan, gi: int, i: int, staves: list[Staff], page: Page, D: int,
         if not xs or cx - xs[-1] >= 0.8 * il:
             xs.append(cx)
     ons = sorted(notes)
-    if len(xs) != len(ons):
+    from .assemble import _imgpos_x
+    img = [_imgpos_x(notes[on]) for on in ons]
+    if None not in img:
+        # R56: homr's own head x (crop pixels + the crop's left edge, as `_crop_jobs` cuts it)
+        left = max(0, int(min(s.left for s in staves) - 3 * il))
+        xs = [left + x for x in img]
+    elif len(xs) != len(ons):
         length = B.bar_length(plan.times[i], D) or ons[-1] + 1
         lo, hi = l + 0.04 * (r - l), r - 0.04 * (r - l)
         xs = [lo + (hi - lo) * on / length for on in ons]
@@ -71,10 +77,11 @@ def _bar_index(plan, x: float) -> int | None:
 
 # ----------------------------------------------------------------------------- lyrics
 
-def _lyric(t: Text, extend: bool) -> etree._Element:
+def _lyric(t: Text, extend: bool, syllabic: str | None = None) -> etree._Element:
     ly = etree.Element("lyric", number=str(t.verse or 1))
-    if t.syllabic in ("single", "begin", "middle", "end"):
-        etree.SubElement(ly, "syllabic").text = t.syllabic
+    syllabic = syllabic or t.syllabic
+    if syllabic in ("single", "begin", "middle", "end"):
+        etree.SubElement(ly, "syllabic").text = syllabic
     etree.SubElement(ly, "text").text = t.value.strip()
     if extend:
         etree.SubElement(ly, "extend")
@@ -86,18 +93,72 @@ def _put(note: etree._Element, ly: etree._Element) -> None:
     note.insert(idx, ly)
 
 
-def attach_lyrics(plans, pages: list[Page], D: int, stats) -> None:
+def attach_lyrics(plans, pages: list[Page], D: int, stats, printed: dict | None = None) -> None:
+    """printed (U5, vector pages): page number -> (hyphens, lines) of the PDF text layer / drawing
+    (vector.read_lyric_marks); there a syllable is begin / middle / end only by a printed hyphen and
+    has a melisma line only by a printed line."""
     by_page = {p.number: p for p in pages}
+    carry: dict = {}         # (track, verse) -> a hyphen ends the last system's line
     for plan in plans:
         sy = plan.system
         if sy.piano_group is None or not plan.n or sy.page not in by_page:
             continue
         for gi, g in enumerate(sy.groups()):
             if gi != sy.piano_group and gi in plan.chosen:
-                _attach_staff(plan, gi, g[0], by_page[sy.page], D, stats)
+                marks = (printed or {}).get(sy.page)
+                if marks and len(marks) > 2:
+                    _layer_syllables(by_page[sy.page], g[0], marks[2])
+                syllabic = _printed_syllabic(g[0], by_page[sy.page], marks, carry,
+                                             sy.logical[gi] if gi < len(sy.logical) else gi) if marks else {}
+                _attach_staff(plan, gi, g[0], by_page[sy.page], D, stats, syllabic,
+                              marks[1] if marks else None)
 
 
-def _attach_staff(plan, gi: int, st: Staff, page: Page, D: int, stats) -> None:
+def _layer_syllables(page: Page, st: Staff, words: list) -> None:
+    """R66 (vector pages): the staff's syllables are the text-layer words under it (closer to its bottom
+    than to the next staff's top), one verse per text line; Audiveris' OCR syllables of the staff go.
+    Nothing changes when the layer has no lyric-font word there."""
+    il = st.interline
+    below = [s.top for sy in page.systems for s in sy.staves
+             if s.top > st.bottom and s.left < st.right and s.right > st.left]
+    nxt = min(below, default=page.height)
+    mine = sorted((w for w in words if st.left <= w[0] + w[2] / 2 <= st.right
+                   and st.bottom - il <= w[1] + w[3] / 2 < (st.bottom + nxt) / 2), key=lambda w: (w[1], w[0]))
+    if not mine:
+        return
+    verse, top, new = 0, None, []
+    for x, y, w, h, value in mine:
+        if top is None or y - top > 0.7 * h:
+            verse, top = verse + 1, y
+        new.append(Text(page.number, st.id, x, y, w, h, value, "syllable", "Lyrics", 0, "", "single", verse))
+    page.texts[:] = [t for t in page.texts if not (t.staff == st.id and t.kind == "syllable")] + new
+
+
+def _printed_syllabic(st: Staff, page: Page, marks, carry: dict, track) -> dict[int, str]:
+    """id(syllable) -> syllabic from the printed hyphens: a hyphen between a syllable and the next one of
+    its line (or after the last one of the line, before the system's end) joins them."""
+    il = st.interline
+    hyphens = marks[0]
+    out = {}
+    syls = [t for t in page.texts if t.staff == st.id and t.kind == "syllable"
+            and t.y >= st.bottom - il and _usable(t)]
+    for verse in sorted({t.verse for t in syls}):
+        row = sorted((t for t in syls if t.verse == verse), key=lambda t: t.x)
+        before = carry.get((track, verse), False)
+        for k, t in enumerate(row):
+            right = t.x + t.w
+            limit = row[k + 1].x + 0.25 * il if k + 1 < len(row) else right + 4 * il
+            after = any(right - 0.25 * il <= hx <= limit and abs(hy - (t.y + t.h / 2)) <= il
+                        for hx, hy in hyphens)
+            out[id(t)] = {(False, False): "single", (False, True): "begin",
+                          (True, True): "middle", (True, False): "end"}[(before, after)]
+            before = after
+        carry[(track, verse)] = before
+    return out
+
+
+def _attach_staff(plan, gi: int, st: Staff, page: Page, D: int, stats, syllabic: dict | None = None,
+                  lines: list | None = None) -> None:
     il = st.interline
     # sung text is printed below its staff
     syls = [t for t in page.texts if t.staff == st.id and t.kind == "syllable"
@@ -114,7 +175,8 @@ def _attach_staff(plan, gi: int, st: Staff, page: Page, D: int, stats) -> None:
         if not pos:
             stats.lyrics_unplaced += len(here)
             continue
-        for verse in sorted({t.verse for t in here}):
+        # R69: the bar's lyric lines numbered from 1 (the truths have verse 1 only; OCR puts a lone line at 2)
+        for rank, verse in enumerate(sorted({t.verse for t in here}), start=1):
             last = -1
             for t in (t for t in here if t.verse == verse):
                 cx = t.x + t.w / 2
@@ -125,30 +187,36 @@ def _attach_staff(plan, gi: int, st: Staff, page: Page, D: int, stats) -> None:
                     continue
                 k = min(cands, key=lambda k: abs(pos[k][0] - cx))
                 note = pos[k][2]
-                if any(ly.get("number") == str(verse) for ly in note.findall("lyric")):
+                if any(ly.get("number") == str(rank) for ly in note.findall("lyric")):
                     stats.lyrics_unplaced += 1
                     continue
-                extend = any(e.verse == t.verse and 0 <= e.x - (t.x + t.w) <= 1.5 * il for e in exts)
-                _put(note, _lyric(t, extend))
+                if lines is None:
+                    extend = any(e.verse == t.verse and 0 <= e.x - (t.x + t.w) <= 1.5 * il for e in exts)
+                else:       # U5: a printed line from the syllable's end at its baseline
+                    extend = any(-0.25 * il <= x0 - (t.x + t.w) <= 1.5 * il and x1 - x0 >= il
+                                 and t.y <= y <= t.y + t.h + 0.5 * il for x0, x1, y in lines)
+                ly = _lyric(t, extend, (syllabic or {}).get(id(t)))
+                ly.set("number", str(rank))
+                _put(note, ly)
                 stats.lyrics += 1
                 last = k
 
 
 # ------------------------------------------------------------------ dynamics, wedges
 
-def strip_marks(bar: B.Bar) -> None:
+def strip_marks(bar: B.Bar, kinds: tuple[str, ...] = MARK_TYPES) -> None:
     """Remove the engines' dynamics and hairpins (placed again from the layout)."""
     items = []
     for el in bar.items:
         if el.tag == "direction":
             for dt in el.findall("direction-type"):
-                for k in [k for k in dt if k.tag in MARK_TYPES]:
+                for k in [k for k in dt if k.tag in kinds]:
                     dt.remove(k)
                 if not len(dt):
                     el.remove(dt)
             if el.find("direction-type") is None:
                 continue
-        elif el.tag == "note":
+        elif el.tag == "note" and "dynamics" in kinds:
             for nt in el.findall("notations"):
                 for d in nt.findall("dynamics"):
                     nt.remove(d)
@@ -201,13 +269,8 @@ def _system_of(page: Page, plans_on_page, y: float):
     return best
 
 
-def _nearest_onset(pos, x: float, il: float, at_or_after: bool = False) -> int | None:
+def _nearest_onset(pos, x: float, il: float) -> int | None:
     if not pos:
-        return None
-    if at_or_after:
-        later = [p for p in pos if p[0] >= x - 1.5 * il]
-        if later:
-            return later[0][1]
         return None
     return min(pos, key=lambda p: abs(p[0] - x))[1]
 
@@ -225,18 +288,30 @@ def _wedge_el(kind: str, placement: str) -> etree._Element:
     return d
 
 
-def place_marks(plans, pages: list[Page], D: int, stats) -> None:
-    """Replace the engines' dynamics and hairpins with the ones on the page."""
+def _has_wedge(bar: B.Bar, kind: str, staff_no: int) -> bool:
+    return any(el.tag == "direction" and int(el.findtext("staff", "1") or 1) == staff_no
+               and any(w.get("type") == kind for w in el.findall("direction-type/wedge")) for el in bar.items)
+
+
+def place_marks(plans, pages: list[Page], D: int, stats, kinds: tuple[str, ...] = MARK_TYPES,
+                zone: str | None = None) -> None:
+    """Replace the engines' dynamics and hairpins (`kinds`) with the ones on the page. With `zone`
+    (D2), only hairpins there are added and the engines' marks stay: "between" = between the two
+    lowest staves of a group (keyboards; placed on staff 1), "below" = below the staff (drum books);
+    a bar that already has that hairpin on that staff gets none."""
     for plan in plans:
         for g in plan.chosen.values():
             for bar in g:
-                strip_marks(bar)
+                if zone is None:
+                    strip_marks(bar, kinds)
     on_page: dict[int, list] = {}
     for p in plans:
         if p.n and p.chosen and not p.system.skip:
             on_page.setdefault(p.system.page, []).append(p)
     for page in pages:
         for mk in page.marks:
+            if mk.kind not in kinds:
+                continue
             plan = _system_of(page, on_page.get(page.number, []), mk.cy)
             if plan is None:
                 stats.marks_unplaced += 1
@@ -247,6 +322,12 @@ def place_marks(plans, pages: list[Page], D: int, stats) -> None:
                 stats.marks_unplaced += 1
                 continue
             g = sy.groups()[gi]
+            if zone == "between":       # above the lowest staff = between it and the one above (cue staves dropped)
+                if not (len(g) >= 2 and staff_no == len(g) and placement == "above"):
+                    continue
+                staff_no, placement = 1, "below"
+            elif zone == "below" and placement != "below":
+                continue
             il = g[0].interline
             if mk.kind == "dynamics":
                 i = _bar_index(plan, mk.x + mk.w / 2)
@@ -265,8 +346,8 @@ def place_marks(plans, pages: list[Page], D: int, stats) -> None:
                 stats.marks_unplaced += 1
                 continue
             pos0 = _positions(plan, gi, i0, g, page, D)
-            on0 = _nearest_onset(pos0, mk.x, il, at_or_after=True)
-            if on0 is None:                 # opens after the bar's last note
+            on0 = _nearest_onset(pos0, mk.x, il)    # R56: nearest, not "at or after" (-114, r56-c)
+            if on0 is None:                 # no notes in the bar
                 on0 = B.bar_length(plan.times[i0], D) or 0
             if i1 is None:                  # runs to the system end
                 i1 = max(k for k in range(plan.n) if plan.xs[k][1] > plan.xs[k][0])
@@ -276,13 +357,15 @@ def place_marks(plans, pages: list[Page], D: int, stats) -> None:
                 end = mk.x + mk.w
                 before = [p for p in pos1 if p[0] <= end + 1.5 * il]
                 after_last = not pos1 or end > pos1[-1][0] + 2 * il
+                # D7: the stop goes at the end of the last note under the tip, as MuseScore writes it
                 on1 = (B.bar_length(plan.times[i1], D) or 0) if after_last or not before \
-                    else before[-1][1]
+                    else min(before[-1][1] + int(before[-1][2].findtext("duration", "0") or 0),
+                             B.bar_length(plan.times[i1], D) or 10 ** 9)
             if (i1, on1) <= (i0, on0):
                 stats.marks_unplaced += 1
                 continue
-            # add_direction puts it first in the bar: the stop first, so that in a bar
-            # with both the start comes before it
-            B.add_direction(plan.chosen[gi][i1], _wedge_el("stop", placement), on1, staff_no)
+            if zone and _has_wedge(plan.chosen[gi][i0], kind, staff_no):
+                continue
             B.add_direction(plan.chosen[gi][i0], _wedge_el(kind, placement), on0, staff_no)
+            B.add_direction(plan.chosen[gi][i1], _wedge_el("stop", placement), on1, staff_no)
             stats.wedges += 1

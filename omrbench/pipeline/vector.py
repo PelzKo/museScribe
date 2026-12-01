@@ -15,23 +15,32 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 
 GLYPHS = {   # font -> {char: (kind, quarters)}
-    "EngraverFontSet": {"Û": ("slash", None), "Ó": ("rest", Fraction(2)),
+    "EngraverFontSet": {"Û": ("slash", None), "’": ("slash", None), "Ó": ("rest", Fraction(2)),
                         "∑": ("rest", Fraction(4)), "‰": ("rest", Fraction(1, 2)),
                         "Œ": ("rest", Fraction(1)), "œ": ("head", None),
                         "Ï": ("head", None), "ú": ("head", None), "w": ("head", None),
                         "J": ("flag", None), "j": ("flag", None), ".": ("dot", None),
-                        ">": ("accent", None), "-": ("tenuto", None)},
+                        ">": ("accent", None), "-": ("tenuto", None), "≈": ("rest", Fraction(1, 4)),
+                        "ﬂ": ("accent-staccato", None), "˘": ("accent-staccato", None)},  # one glyph, both marks
+    # drum heads: black normal / x heads take their value from the stem; ⊗ half (X), ⊗ / normal whole
+    "MaestroPercussion": {"œ": ("drum", None), "x": ("drum", None), "X": ("drum", Fraction(2)),
+                          "Y": ("drum", Fraction(4)), "w": ("drum", Fraction(4))},
 }
 
 
 @dataclass
 class Event:
     x: float
-    kind: str                       # slash | rest
+    kind: str                       # slash | rest | drum
     dur: Fraction                   # quarters
     tie_start: bool = False
     tie_stop: bool = False
     marks: list = field(default_factory=list)   # accent | staccato | tenuto
+    voice: int = 1                  # drums: 1 = stems up, 2 = stems down
+    pos: tuple = ()                 # drums: staff positions of the chord ("C5", "F4")
+    heads: int = 0                  # read_marks: heads in the column
+    ties: list = field(default_factory=list)    # read_marks: tied heads, index from the top
+    curved: bool = False            # read_marks: a tie / slur curve starts at the column
 
 
 @dataclass
@@ -45,7 +54,7 @@ class SlashBar:
 
     @property
     def length(self) -> Fraction:
-        return sum((e.dur for e in self.events), Fraction(0))
+        return sum((e.dur for e in self.events if e.voice == 1), Fraction(0))
 
 
 def _staves(lines: list[tuple]) -> list[list[float]]:
@@ -76,23 +85,27 @@ def _barlines(vlines: list[tuple], top: float, bottom: float, left: float, right
     return out
 
 
-def read_page(pdf_page, page) -> list[SlashBar]:
-    """Slash bars of one vector page, in the coordinates of `page` (layout.Page)."""
-    sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
-    glyphs = []                     # (x, y, w, kind, dur)
-    for block in pdf_page.get_text("rawdict")["blocks"]:
-        for line in block.get("lines", []):
-            for span in line["spans"]:
-                table = next((t for f, t in GLYPHS.items() if span["font"].startswith(f)), None)
-                if table is None:
-                    continue
-                for ch in span["chars"]:
-                    g = table.get(ch["c"])
-                    if g:
-                        b = ch["bbox"]
-                        glyphs.append((b[0], ch["origin"][1], b[2] - b[0], *g))
-    if not any(k == "slash" for *_, k, _ in glyphs):
-        return []
+def _glyphs(pdf_page) -> list[tuple]:
+    """(x, y, w, kind, quarters) of the music-font glyphs in GLYPHS; y = the head centre / baseline."""
+    glyphs = []
+    spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]]
+    full = max((sp["size"] for sp in spans if sp["font"].startswith("MaestroPercussion")), default=0)
+    for span in spans:
+        table = next((t for f, t in GLYPHS.items() if span["font"].startswith(f)), None)
+        if table is None:
+            continue
+        for ch in span["chars"]:
+            g = table.get(ch["c"])
+            if g and not (g[0] == "drum" and span["size"] < 0.8 * full):    # cue-size drum heads
+                b = ch["bbox"]
+                # "’" (Ghost 4 slashes) has its baseline a space below the head: use the box centre
+                y = (b[1] + b[3]) / 2 if ch["c"] in CENTRED else ch["origin"][1]
+                glyphs.append((b[0], y, b[2] - b[0], *g))
+    return glyphs
+
+
+def _drawings(pdf_page) -> tuple[list, list, list, list, list]:
+    """Staff lines, barline candidates, stems, filled shapes (beams) and filled curves (ties)."""
     hlines, vthin, stems, fills, curves = [], [], [], [], []
     for d in pdf_page.get_drawings():
         r = d["rect"]
@@ -109,6 +122,23 @@ def read_page(pdf_page, page) -> list[SlashBar]:
             fills.append((r.x0, r.x1, r.y0, r.y1))
             if r.height > 4 * r.width:      # a thick barline drawn as a filled box
                 vthin.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
+    return hlines, vthin, stems, fills, curves
+
+
+def _stem_value(stem, end: float, fills, mine, w: float, sp: float) -> Fraction:
+    """Value of a black head from the beams / flag at its stem's free end."""
+    beams = [f for f in fills if f[0] - 0.5 <= stem[0] <= f[1] + 0.5 and end - 2.5 * sp <= f[2] <= end + sp]
+    flag = any(g[3] == "flag" and abs(g[0] - stem[0]) < w and abs(g[1] - end) < 3 * sp for g in mine)
+    return Fraction(1, 2 ** max(len(beams), 1 if flag else 0))
+
+
+def read_page(pdf_page, page) -> list[SlashBar]:
+    """Slash bars of one vector page, in the coordinates of `page` (layout.Page)."""
+    sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
+    glyphs = _glyphs(pdf_page)
+    if not any(k == "slash" for *_, k, _ in glyphs):
+        return []
+    hlines, vthin, stems, fills, curves = _drawings(pdf_page)
     out = []
     for st in _staves(hlines):
         top, mid, bottom = st[0], st[2], st[4]
@@ -124,11 +154,7 @@ def read_page(pdf_page, page) -> list[SlashBar]:
             if dur is None:
                 dur = Fraction(1)
                 if stem:
-                    end = stem[2] if stem[2] > mid + sp else stem[1]
-                    beams = [f for f in fills if f[0] - 0.5 <= stem[0] <= f[1] + 0.5 and end - 2.5 * sp <= f[2] <= end + sp]
-                    flag = any(g[3] == "flag" and abs(g[0] - stem[0]) < w and abs(g[1] - end) < 3 * sp for g in mine)
-                    n = max(len(beams), 1 if flag else 0)
-                    dur = Fraction(1, 2 ** n)
+                    dur = _stem_value(stem, stem[2] if stem[2] > mid + sp else stem[1], fills, mine, w, sp)
             events_by_x[x] = Event(x, "slash", dur)
         for x, y, w, kind, dur in mine:
             if kind == "rest" and abs(y - mid) < 1.5 * sp:
@@ -161,16 +187,264 @@ def read_page(pdf_page, page) -> list[SlashBar]:
     return out
 
 
-def read(pdf, pages: list) -> list[SlashBar]:
-    """Slash bars of the vector pages of `pdf` (pages[i] is PDF page i)."""
+STEPS = "CDEFGAB"
+
+
+def read_drum_page(pdf_page, page) -> list[SlashBar]:
+    """Drum-kit bars of one vector page: heads by staff position, stems up = voice 1, down = voice 2,
+    values from beams / flags / dots, rests by height. A bar is kept only if every head has a value and
+    voice 2 (if any) is as long as voice 1."""
+    sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
+    glyphs = _glyphs(pdf_page)
+    if not any(k == "drum" for *_, k, _ in glyphs):
+        return []
+    hlines, vthin, stems, fills, curves = _drawings(pdf_page)
+    out = []
+    for st in _staves(hlines):
+        top, mid, bottom = st[0], st[2], st[4]
+        sp = (bottom - top) / 4
+        left = min(x0 for x0, _, y in hlines if abs(y - top) < 0.2)
+        right = max(x1 for _, x1, y in hlines if abs(y - top) < 0.2)
+        edges = [left] + _barlines(vthin, top, bottom, left, right) + [right]
+        # marks sit beyond the stem end (Ghost 5: accent + staccato 6 spaces below the staff)
+        mine = [g for g in glyphs if top - 4 * sp <= g[1] <= bottom + 4 * sp
+                or (g[3] in ("accent", "tenuto", "accent-staccato") and top - 7 * sp <= g[1] <= bottom + 7 * sp)]
+        chords: dict = {}           # stem (or the head itself) -> [heads]
+        for g in mine:
+            if g[3] != "drum":
+                continue
+            x, y, w = g[:3]
+            stem = next((s for s in stems if x - 1 <= s[0] <= x + w + 1 and s[1] - sp / 2 <= y <= s[2] + sp / 2), None)
+            chords.setdefault(stem or g, []).append(g)
+        evs = []
+        for stem, heads in chords.items():
+            x, w = min(h[0] for h in heads), heads[0][2]
+            up = stem is None or len(stem) == 5 or abs(stem[2] - heads[0][1]) < abs(stem[1] - heads[0][1])
+            dur = heads[0][4]
+            if dur is None and len(stem) == 3:
+                dur = _stem_value(stem, stem[1] if up else stem[2], fills, mine, w, sp)
+            # E4 = bottom line, one step per half space
+            steps = [30 + round((bottom - h[1]) / (sp / 2)) for h in heads]
+            ev = Event(x, "drum", dur, voice=1 if up else 2,
+                       pos=tuple(dict.fromkeys(f"{STEPS[n % 7]}{n // 7}" for n in sorted(steps))))
+            if dur is not None and any(g[3] == "dot" and h[0] + w <= g[0] <= h[0] + w + 2 * sp
+                                       and abs(g[1] - h[1]) <= 0.6 * sp for h in heads for g in mine):
+                ev.dur *= Fraction(3, 2)
+            evs.append(ev)
+        for x, y, w, kind, dur in mine:
+            if kind == "rest" and abs(y - mid) < 4 * sp:
+                rest = Event(x, "rest", dur, voice=2 if y > mid else 1)
+                if any(g[3] == "dot" and x + w <= g[0] <= x + w + 2 * sp and abs(g[1] - y) <= sp for g in mine):
+                    rest.dur *= Fraction(3, 2)
+                evs.append(rest)
+            elif kind in ("accent", "tenuto", "accent-staccato"):
+                near = [e for e in evs if e.kind == "drum" and abs(e.x - x) < sp and (e.voice == 1) == (y < mid)]
+                if near:
+                    near[0].marks.extend(kind.split("-"))
+        notes = sorted((e for e in evs if e.kind == "drum"), key=lambda e: e.x)
+        for x0, x1, y0, y1 in curves:   # ties: a curve from one head to the next of its voice (above = 1)
+            if not (top - 3 * sp <= y0 <= bottom + 3 * sp):
+                continue
+            v = 1 if y0 < mid else 2
+            a = next((e for e in notes if e.voice == v and abs(e.x - x0) < 2 * sp), None)
+            b = a and next((e for e in notes if e.voice == v and e.x > a.x), None)
+            if b and abs(b.x - x1) < 2 * sp:
+                a.tie_start, b.tie_stop = True, True
+        for l, r in zip(edges, edges[1:]):
+            bar = sorted((e for e in evs if l <= e.x < r), key=lambda e: (e.voice, e.x))
+            if not any(e.kind == "drum" for e in bar) or any(e.dur is None for e in bar):
+                continue
+            if len({e.voice for e in bar if e.kind == "drum"}) == 1:      # one voice: rests and all
+                for e in bar:
+                    e.voice = 1
+            lens = {v: sum(e.dur for e in bar if e.voice == v) for v in {e.voice for e in bar}}
+            if len(set(lens.values())) != 1:
+                continue
+            out.append(SlashBar(page.number, l * sx, r * sx, top * sx, bottom * sx,
+                                [Event(e.x * sx, e.kind, e.dur, e.tie_start, e.tie_stop, e.marks, e.voice, e.pos)
+                                 for e in bar]))
+    return out
+
+
+HEADS = set("œÏúwÎ˙")             # EngraverFontSet note heads (black, half: Ï ú ˙, whole)
+# "˘" / "ﬂ" (or "ß", else sfz: only centred on a head): accent + staccato above / below in one glyph
+MARKS = {">": ["accent"], "^": ["strong-accent"], "˘": ["accent", "staccato"], "ﬂ": ["accent", "staccato"],
+         "ß": ["accent", "staccato"], ".": ["staccato"], "-": ["tenuto"]}
+
+
+def read_marks(pdf_page, page) -> list[SlashBar]:
+    """Articulations of the notes of one vector page: per staff and bar one Event per onset (heads
+    at the same x), its `marks` from the glyphs centred on it. A "." beside a head is an augmentation
+    dot, a "-" on the staff side of a head outside the staff a ledger line; cue-size heads are skipped."""
+    sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
+    spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]
+             if sp["font"].startswith("EngraverFontSet")]
+    full = max((sp["size"] for sp in spans), default=0)
+    heads, marks = [], []
+    for sp in spans:
+        for ch in sp["chars"]:
+            g = (ch["bbox"][0], ch["origin"][1], ch["bbox"][2] - ch["bbox"][0], ch["c"])
+            if ch["c"] in HEADS and sp["size"] >= 0.8 * full:
+                heads.append(g)
+            elif ch["c"] in MARKS:
+                marks.append(g)
+    if not heads:
+        return []
+    hlines, vthin, _, _, curves = _drawings(pdf_page)
+    staves = _staves(hlines)
+    if not staves:
+        return []
+    def staff_of(y):
+        return min(staves, key=lambda s: max(s[0] - y, y - s[4], 0))
+    out = []
+    for st in staves:
+        top, bottom = st[0], st[4]
+        sp = (bottom - top) / 4
+        left = min(x0 for x0, _, y in hlines if abs(y - top) < 0.2)
+        right = max(x1 for _, x1, y in hlines if abs(y - top) < 0.2)
+        edges = [left] + _barlines(vthin, top, bottom, left, right) + [right]
+        groups: list[list] = []         # heads of one onset (a chord; a second sits one head to the side)
+        for h in sorted((h for h in heads if staff_of(h[1]) is st), key=lambda h: h[0]):
+            if groups and h[0] - groups[-1][0][0] <= 1.1 * h[2]:
+                groups[-1].append(h)
+            else:
+                groups.append([h])
+        evs = [Event(g[0][0], "head", Fraction(0), heads=len(g)) for g in groups]
+        for x0, x1, y0, y1 in curves:
+            k = next((k for k, g in enumerate(groups) if g[0][0] - sp <= x0 <= g[0][0] + g[0][2] + 1.5 * sp), None)
+            if k is not None and x1 - x0 > 2 * sp and staff_of((y0 + y1) / 2) is st:     # not a brace
+                evs[k].curved = True
+        for k, h in _ties(curves, groups, st, staff_of, right):
+            evs[k].ties.append(sorted(groups[k], key=lambda g: g[1]).index(h))
+        for x, y, w, c in marks:
+            # the head right below / above: centred on it, or starting with it ("ß" also comes 2 heads wide)
+            near = min((h for h in heads if min(abs(h[0] + h[2] / 2 - x - w / 2), abs(h[0] - x)) <= 0.4 * h[2]),
+                       key=lambda h: abs(h[1] - y), default=None)
+            k = next((k for k, g in enumerate(groups) if near in g), None)
+            if k is None or not 0.6 * sp <= abs(near[1] - y) <= 4.5 * sp:
+                continue
+            if c == "-" and (near[1] < y < top - 0.2 * sp or bottom + 0.2 * sp < y < near[1]):
+                continue        # a ledger line between the head and the staff
+            evs[k].marks.extend(m for m in MARKS[c] if m not in evs[k].marks)
+        for l, r in zip(edges, edges[1:]):
+            bar = [e for e in evs if l <= e.x < r]
+            if bar:
+                out.append(SlashBar(page.number, l * sx, r * sx, top * sx, bottom * sx,
+                                    [Event(e.x * sx, e.kind, e.dur, marks=e.marks, heads=e.heads, ties=e.ties,
+                                           curved=e.curved)
+                                     for e in bar]))
+    return out
+
+
+# D1: dynamics glyphs of the exact font EngraverFontSet (fonts starting with "Maestro" also hold an "s" of
+# text); neighbouring glyphs of one word form one token ("f" + "p" = fp)
+DYN_GLYPHS = {"p": "p", "P": "mp", "F": "mf", "f": "f", "ƒ": "ff", "π": "pp", "z": "z", "s": "s"}
+DYN_TOKENS = {"p", "pp", "ppp", "mp", "mf", "f", "ff", "fff", "fp", "sf", "sfz", "fz", "sfp"}
+
+
+def read_dynamics_page(pdf_page, page) -> list[tuple[float, float, str]]:
+    """(x centre, y centre, token) in page pixels of the full-size dynamics of one vector page."""
+    sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
+    spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]
+             if sp["font"].split("+")[-1] == "EngraverFontSet"]
+    full = max((sp["size"] for sp in spans), default=0)
+    out = []
+    for sp in spans:
+        if sp["size"] < 0.8 * full:
+            continue
+        run: list = []
+        for ch in sp["chars"] + [None]:
+            if ch is not None and ch["c"] in DYN_GLYPHS and (not run or ch["bbox"][0] - run[-1]["bbox"][2] < 0.3 * sp["size"]):
+                run.append(ch)
+                continue
+            tok = "".join(DYN_GLYPHS[c["c"]] for c in run)
+            if tok in DYN_TOKENS:
+                x0, x1 = run[0]["bbox"][0], run[-1]["bbox"][2]
+                y0, y1 = min(c["bbox"][1] for c in run), max(c["bbox"][3] for c in run)
+                out.append(((x0 + x1) / 2 * sx, (y0 + y1) / 2 * sx, tok))
+            run = [ch] if ch is not None and ch["c"] in DYN_GLYPHS else []
+    return out
+
+
+def read_dynamics(pdf, pages: list) -> dict[int, list[tuple[float, float, str]]]:
+    """D1: {page number: dynamics} of the vector pages of `pdf` (pages[i] is PDF page i)."""
+    import pymupdf as fitz
+
+    from ..pdfkind import classify_page
+    from ..rasterize import FITZ_LOCK
+    with FITZ_LOCK, fitz.open(pdf) as doc:
+        return {pages[i].number: read_dynamics_page(p, pages[i]) for i, p in enumerate(doc)
+                if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"
+                and any(f[3].split("+")[-1] == "EngraverFontSet" for f in p.get_fonts())}
+
+
+def read_hairpins_page(pdf_page, page) -> list[tuple[float, float, float, float, str]]:
+    """(x0, x1, y0, y1, CRESCENDO | DIMINUENDO) in page pixels of the hairpins of one vector page: a
+    stroked drawing of two slanted lines that meet at the tip (tip right = diminuendo)."""
+    sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
+    out = []
+    for d in pdf_page.get_drawings():
+        ls = [it for it in d["items"] if it[0] == "l"] if d["type"] == "s" else []
+        if len(ls) != 2:
+            continue
+        (a0, a1), (b0, b1) = (ls[0][1], ls[0][2]), (ls[1][1], ls[1][2])
+        tip = next((p for p in (a0, a1) if any(abs(p.x - q.x) < 0.5 and abs(p.y - q.y) < 0.5 for q in (b0, b1))), None)
+        if tip is None:
+            continue
+        ends = [p for p in (a0, a1, b0, b1) if abs(p.x - tip.x) >= 0.5 or abs(p.y - tip.y) >= 0.5]
+        if len(ends) != 2 or abs(ends[0].x - ends[1].x) > 1 or abs(ends[0].x - tip.x) < 5 \
+                or not 1 < abs(ends[0].y - ends[1].y) < 0.25 * abs(ends[0].x - tip.x) + 12:
+            continue
+        x0, x1 = sorted((tip.x, ends[0].x))
+        y0, y1 = min(e.y for e in ends), max(e.y for e in ends)
+        out.append((x0 * sx, x1 * sx, y0 * sx, y1 * sx, "DIMINUENDO" if tip.x > ends[0].x else "CRESCENDO"))
+    return out
+
+
+def read_hairpins(pdf, pages: list) -> dict[int, list]:
+    """D1: {page number: hairpins} of the vector pages of `pdf` (pages[i] is PDF page i)."""
+    import pymupdf as fitz
+
+    from ..pdfkind import classify_page
+    from ..rasterize import FITZ_LOCK
+    with FITZ_LOCK, fitz.open(pdf) as doc:
+        return {pages[i].number: read_hairpins_page(p, pages[i]) for i, p in enumerate(doc)
+                if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"}
+
+
+def _ties(curves, groups: list[list], st, staff_of, right: float):
+    """(column, head) of the tie curves of one staff: a flat curve from a head to the head at the
+    same height in the next column, or off the system end from the last column (#39)."""
+    sp = (st[4] - st[0]) / 4
+    for x0, x1, y0, y1 in curves:
+        yc = (y0 + y1) / 2
+        if y1 - y0 > 2 * sp or staff_of(yc) is not st:
+            continue
+        k = max((k for k, g in enumerate(groups) if g[0][0] + g[0][2] <= x0 + sp), default=None)
+        if k is None or abs(groups[k][0][0] + groups[k][0][2] - x0) > 2 * sp:
+            continue
+        near = [h for h in groups[k] if abs(h[1] - yc) <= 1.5 * sp]
+        if k + 1 < len(groups) and abs(groups[k + 1][0][0] - x1) <= 2 * sp:
+            near = [h for h in near if any(abs(h[1] - g[1]) < 0.3 for g in groups[k + 1])]
+        elif not (k == len(groups) - 1 and x1 >= right - 2 * sp):
+            continue
+        if near:
+            yield k, min(near, key=lambda h: abs(h[1] - yc))
+
+
+def read(pdf, pages: list, drums: bool = False, marks: bool = False) -> list[SlashBar]:
+    """Slash bars (drum-kit bars) of the vector pages of `pdf` (pages[i] is PDF page i)."""
     import pymupdf as fitz
 
     from ..pdfkind import classify_page
     from ..rasterize import FITZ_LOCK
     with FITZ_LOCK, fitz.open(pdf) as doc:
         return [b for i, p in enumerate(doc) if i < len(pages) and p.get_fonts()
-                and classify_page(p, i + 1).kind == "vector" for b in read_page(p, pages[i])]
+                and classify_page(p, i + 1).kind == "vector"
+                for b in (read_marks if marks else read_drum_page if drums else read_page)(p, pages[i])]
 
+
+CENTRED = {"’"}
 
 REPEAT_GLYPHS = {"EngraverFontSet": {"‘": 1, "«": 2}}   # one-bar repeat (%), two-bar repeat
 
@@ -194,7 +468,7 @@ def read_repeats(pdf_page, page) -> list[Repeat]:
         for line in block.get("lines", []):
             for span in line["spans"]:
                 text = "".join(ch["c"] for ch in span["chars"]).strip()
-                if text.isdigit() and span["chars"]:
+                if text.isdecimal() and span["chars"]:
                     numbers.append((span["bbox"][0], span["bbox"][3], int(text)))
                 table = next((t for f, t in REPEAT_GLYPHS.items() if span["font"].startswith(f)), {})
                 for ch in span["chars"]:
@@ -242,9 +516,51 @@ def read_all_repeats(pdf, pages: list) -> list[Repeat]:
                 and classify_page(p, i + 1).kind == "vector" for r in read_repeats(p, pages[i])]
 
 
-def read_systems(pdf_page, page) -> list[tuple[float, list[tuple[float, float]]]]:
-    """(staff top, [(left, right) of every printed bar]) of each staff, in the coordinates of `page`:
-    the exact bar count and bar x ranges of a born-digital page."""
+def read_lines(pdf, pages: list, pattern, left: bool = False) -> list[tuple[int, float, float, str]]:
+    """(page number, centre x (left: left x), top y, text) of every text-layer line of the vector
+    pages that matches `pattern` as a whole, in page coordinates (small labels like "Play" that
+    Audiveris misses)."""
+    import pymupdf as fitz
+
+    from ..pdfkind import classify_page
+    from ..rasterize import FITZ_LOCK
+    out = []
+    with FITZ_LOCK, fitz.open(pdf) as doc:
+        for i, p in enumerate(doc):
+            if i >= len(pages) or not p.get_fonts() or classify_page(p, i + 1).kind != "vector":
+                continue
+            sx = pages[i].width / p.rect.width if p.rect.width else 1.0
+            for block in p.get_text("dict")["blocks"]:
+                for line in block.get("lines", []):
+                    text = "".join(sp["text"] for sp in line["spans"]).strip()
+                    if pattern.match(text):
+                        x0, y0, x1, _ = line["bbox"]
+                        out.append((pages[i].number, (x0 if left else (x0 + x1) / 2) * sx, y0 * sx, text))
+    return out
+
+
+def _time_sigs(chars: list[tuple[float, float, float, str]], st: list[float]) -> list[tuple[float, tuple[str, str]]]:
+    """(x, (beats, beat-type)) of the time signatures printed on staff `st`: music-font digits
+    with their baseline (Finale fonts: the glyph centre) on the second line (beats) over digits on the fourth line, same x."""
+    sp = (st[4] - st[0]) / 4
+
+    def row(y: float) -> list[tuple[float, float, str]]:
+        cs = sorted((x, x + w, c) for x, base, w, c in chars if abs(base - y) < sp / 2)
+        out: list[tuple[float, float, str]] = []
+        for x0, x1, c in cs:        # "12": adjacent digits are one number
+            if out and x0 - out[-1][1] < sp / 2:
+                out[-1] = (out[-1][0], x1, out[-1][2] + c)
+            else:
+                out.append((x0, x1, c))
+        return out
+    dens = row(st[3])
+    return [(x0, (num, den)) for x0, x1, num in row(st[1])
+            for d0, d1, den in dens if abs((x0 + x1) - (d0 + d1)) / 2 < sp]
+
+
+def read_systems(pdf_page, page) -> list[tuple[float, list[tuple[float, float]], list]]:
+    """(staff top, [(left, right) of every printed bar], [(x, time signature)]) of each staff, in the
+    coordinates of `page`: the exact bar count, bar x ranges and printed times of a born-digital page."""
     sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
     hlines, vlines = [], []
     for d in pdf_page.get_drawings():
@@ -258,12 +574,24 @@ def read_systems(pdf_page, page) -> list[tuple[float, list[tuple[float, float]]]
                     vlines.append((a.x, min(a.y, b.y), max(a.y, b.y)))
         if d["type"] == "f" and r.height > 4 * r.width:
             vlines.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
+    # full-size music-font digits (x, baseline, width, char): time signatures and multi-rest counts
+    spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]
+             if sp["font"].split("+")[-1].startswith(("Maestro", "EngraverFontSet"))
+             and "Times" not in sp["font"] and "Percussion" not in sp["font"]]
+    big = max((sp["size"] for sp in spans), default=0)
+    chars = [(c["bbox"][0], c["origin"][1], c["bbox"][2] - c["bbox"][0], c["c"]) for sp in spans
+             if sp["size"] > 0.9 * big for c in sp["chars"] if c["c"].isdigit()]
     out = []
     for st in _staves(hlines):
         left = min(x0 for x0, _, y in hlines if abs(y - st[0]) < 0.2)
         right = max(x1 for _, x1, y in hlines if abs(y - st[0]) < 0.2)
         edges = [left] + _barlines(vlines, st[0], st[4], left, right) + [right]
-        out.append((st[0] * sx, [(a * sx, b * sx) for a, b in zip(edges, edges[1:])]))
+        sp = (st[4] - st[0]) / 4
+        # no bars: the gap inside a repeat barline ":||:" (< 1.5 spaces), the clef / time before a start
+        # repeat and the courtesy signature after the last barline (< 6 spaces at a staff end; Ghost 5 drums)
+        bars = [(a, b) for k, (a, b) in enumerate(zip(edges, edges[1:]))
+                if b - a >= (6 if k in (0, len(edges) - 2) else 1.5) * sp]
+        out.append((st[0] * sx, [(a * sx, b * sx) for a, b in bars], [(x * sx, t) for x, t in _time_sigs(chars, st)]))
     return out
 
 
@@ -276,3 +604,42 @@ def read_all_systems(pdf, pages: list) -> dict[int, list]:
     with FITZ_LOCK, fitz.open(pdf) as doc:
         return {pages[i].number: read_systems(p, pages[i]) for i, p in enumerate(doc)
                 if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"}
+
+
+def read_lyric_marks(pdf, pages: list) -> dict[int, tuple[list, list]]:
+    """U5: page number -> (lyric hyphens: (x centre, y centre) of every "-" text item, horizontal lines:
+    (x0, x1, y)) of the vector pages, in page coordinates. Audiveris pairs syllables by guess ("found" +
+    "by" read as "found-by"); the text layer has every printed hyphen and melisma line."""
+    import pymupdf as fitz
+
+    from ..pdfkind import classify_page
+    from ..rasterize import FITZ_LOCK
+    out = {}
+    with FITZ_LOCK, fitz.open(pdf) as doc:
+        font = _lyric_font(doc)
+        for i, p in enumerate(doc):
+            if i >= len(pages) or not p.get_fonts() or classify_page(p, i + 1).kind != "vector":
+                continue
+            sx = pages[i].width / p.rect.width if p.rect.width else 1.0
+            hyphens = [((sp["bbox"][0] + sp["bbox"][2]) / 2 * sx, (sp["bbox"][1] + sp["bbox"][3]) / 2 * sx)
+                       for block in p.get_text("dict")["blocks"] for line in block.get("lines", [])
+                       for sp in line["spans"] if sp["text"].strip() == "-"]
+            lines = [(r.x0 * sx, r.x1 * sx, r.y0 * sx) for d in p.get_drawings()
+                     if (r := d["rect"]).height < 1 and r.width > 0]
+            # R66: the text-layer words in the lyric font (Audiveris' OCR misses whole lyric lines)
+            spans = [sp for block in p.get_text("dict")["blocks"] for line in block.get("lines", [])
+                     for sp in line["spans"]]
+            words = [(w[0] * sx, w[1] * sx, (w[2] - w[0]) * sx, (w[3] - w[1]) * sx, w[4]) for w in p.get_text("words")
+                     if any(sp["font"] == font[0] and abs(sp["size"] - font[1]) < 0.06 and fitz.Rect(sp["bbox"]).contains(
+                         fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)) for sp in spans)] if font else []
+            out[pages[i].number] = (hyphens, lines, words)
+    return out
+
+
+def _lyric_font(doc) -> tuple[str, float] | None:
+    """The book's most common (font, size) of text spans with three letters or more: the lyrics."""
+    from collections import Counter
+    c = Counter((sp["font"], round(sp["size"], 1)) for p in doc for block in p.get_text("dict")["blocks"]
+                for line in block.get("lines", []) for sp in line["spans"]
+                if sum(ch.isalpha() for ch in sp["text"]) >= 3)
+    return c.most_common(1)[0][0] if c else None

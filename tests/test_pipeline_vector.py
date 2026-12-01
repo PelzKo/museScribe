@@ -42,8 +42,19 @@ def test_patch_octaves_from_loco_8va_until_loco():
     A.patch_octaves([plan], A.Stats())
     octs = [b.notes()[0].findtext("pitch/octave") for b in plan.chosen[0]]
     assert octs == ["4", "5", "5", "4"]
-    assert plan.chosen[0][1].items[0].find("direction-type/octave-shift").get("type") == "down"
-    assert plan.chosen[0][3].items[0].find("direction-type/octave-shift").get("type") == "stop"
+    shift = [[o.get("type") for d in b.items for o in d.findall("direction-type/octave-shift")] for b in plan.chosen[0]]
+    assert shift[1] == ["down"] and shift[3] == ["stop"]
+
+
+def test_add_direction_keeps_order_so_hairpins_pair():
+    from lxml import etree
+    bar = _bar(notes=("C4",))
+    for kind, on in (("crescendo", 0), ("stop", 2)):
+        d = etree.Element("direction")
+        etree.SubElement(etree.SubElement(d, "direction-type"), "wedge", type=kind)
+        B.add_direction(bar, d, on, None)
+    kinds = [w.get("type") for d in bar.items for w in d.findall("direction-type/wedge")]
+    assert kinds == ["crescendo", "stop"]
 
 
 def test_repeat_copies_the_bar_before_by_printed_number():
@@ -71,6 +82,38 @@ def test_copy_ties_from_audiveris_by_onset_and_pitch():
     assert crop.notes()[1].find("tie") is None
 
 
+def test_copy_marks_from_audiveris_only_onto_unmarked_notes():
+    from lxml import etree
+    aud, crop = _bar(notes=("C4", "D4")), _bar(notes=("C4", "D4"))
+    for n, marks in zip(aud.notes(), (["accent", "staccato"], ["tenuto"])):
+        etree.SubElement(etree.SubElement(n, "notations"), "articulations").extend(etree.Element(m) for m in marks)
+    etree.SubElement(etree.SubElement(crop.notes()[1], "notations"), "articulations").append(etree.Element("staccato"))
+    assert B.copy_marks(crop, aud) == 1
+    assert [[a.tag for a in n.find("notations/articulations")] for n in crop.notes()] == [["accent"], ["staccato"]]
+
+
+def test_read_marks_from_glyphs():
+    import pymupdf
+    from types import SimpleNamespace as NS
+
+    def ch(c, x, y, w=7.2):
+        return {"c": c, "bbox": (x, y - 10, x + w, y + 10), "origin": (x, y)}
+    lines = [{"type": "s", "rect": None, "width": 0.5,
+              "items": [("l", pymupdf.Point(50, y), pymupdf.Point(450, y))]} for y in (100, 105, 110, 115, 120)]
+    lines.append({"type": "s", "rect": None, "width": 1.2,
+                  "items": [("l", pymupdf.Point(250, 100), pymupdf.Point(250, 120))]})    # barline
+    chars = [ch("œ", 100, 110), ch(">", 100, 125), ch(".", 102.4, 128, 2.4),     # accent + staccato below
+             ch("œ", 150, 110), ch(".", 160, 107.5, 2.4),                         # augmentation dot
+             ch("œ", 300, 130), ch("-", 300, 125),                                # ledger line
+             ch("œ", 350, 105), ch("ß", 350, 92, 14.4)]                           # accent + staccato (wide)
+    page = NS(rect=NS(width=500), get_drawings=lambda: lines,
+              get_text=lambda kind: {"blocks": [{"lines": [{"spans": [
+                  {"font": "EngraverFontSet", "size": 20, "chars": chars}]}]}]})
+    bars = SL.read_marks(page, NS(number=1, width=1000))
+    assert [b.x0 for b in bars] == [100, 500]
+    assert [[e.marks for e in b.events] for b in bars] == [[["accent", "staccato"], []], [[], ["accent", "staccato"]]]
+
+
 def test_cue_text_of_instrument_parts():
     from types import SimpleNamespace as NS
     pl = NS(line=NS(right=500), staff=NS(left=100))
@@ -90,3 +133,125 @@ def test_single_tremolos():
         etree.SubElement(orn, "tremolo", type=kind).text = "3"
     assert B.single_tremolos([bar]) == 2
     assert [t.get("type") for t in bar.items[0].iter("tremolo")] == ["single"]
+
+
+def test_slash_bar_drum_voices():
+    old = B.rest_bar(1, 8, 2)
+    sb = SL.SlashBar(1, 0, 100, 0, 20, [SL.Event(0, "drum", F(2), voice=1, pos=("C5", "G5"), marks=["accent"]),
+                                        SL.Event(50, "drum", F(2), voice=1, pos=("C5",)),
+                                        SL.Event(0, "drum", F(3), voice=2, pos=("F4",)),
+                                        SL.Event(70, "rest", F(1), voice=2)])
+    assert sb.length == 4
+    bar = A.slash_bar(sb, old, 2)
+    assert [e.tag for e in bar.items] == ["note", "note", "note", "backup", "note", "note"]
+    assert bar.items[3].findtext("duration") == "8"
+    n = bar.items[1]
+    assert n.find("chord") is not None and n.findtext("unpitched/display-step") == "G"
+    assert bar.items[0].find("notations/articulations/accent") is not None and n.find("notations") is None
+    assert bar.items[4].findtext("voice") == "2" and bar.items[4].findtext("stem") == "down"
+    assert bar.items[4].find("dot") is not None and bar.items[5].find("rest") is not None
+
+
+def test_place_sim_from_text_layer_into_the_bar_above():
+    from types import SimpleNamespace as NS
+    st = NS(id=1, top=100, bottom=140, interline=10, part=1)
+    plan = A.SysPlan(NS(page=1, staves=[st], groups=lambda: [[st]]), 0, n=2)
+    plan.xs = [(0, 100), (100, 200)]
+    plan.chosen = {0: [_bar(), _bar()]}
+    A.place_sim([plan], [(1, 150, 150, "sim."), (1, 150, 400, "sim.")])     # the second is no staff's
+    assert [len(b.items) for b in plan.chosen[0]] == [1, 2]
+    assert plan.chosen[0][1].items[0].findtext("direction-type/words") == "sim."
+
+
+def test_apply_sim_uniform_pattern_goes_on_over_longer_bars():
+    from lxml import etree
+    pat = _bar(notes=("E2", "E2"))
+    for n in pat.notes():
+        etree.SubElement(etree.SubElement(n, "notations"), "articulations").append(etree.Element("accent"))
+    bars = [pat, _bar("sim.", notes=("E2", "E2")), _bar(notes=("E2",) * 4), _bar(notes=())]
+    assert B.apply_sim(bars) == 2
+    assert all(n.find("notations/articulations/accent") is not None for b in bars[1:3] for n in b.notes())
+
+
+def test_tie_curves_pair_a_head_with_the_same_height_in_the_next_column():
+    from omrbench.pipeline.vector import _ties
+    st = [100, 105, 110, 115, 120]                         # staff lines, space 5
+    a, b = (10, 112.5, 5, "œ"), (10, 102.5, 5, "œ")        # a chord: two heads
+    c = (40, 112.5, 5, "œ")                                # next column: only the lower one
+    groups = [[a, b], [c], [(70, 110, 5, "œ")]]
+    curves = [(16, 39, 114, 117),                          # a -> c: a tie
+              (16, 39, 98, 101),                           # b -> nothing at its height: no tie
+              (76, 199, 106, 109)]                         # last column off the system end
+    found = list(_ties(curves, groups, st, lambda y: st, right=200))
+    assert found == [(0, a), (2, groups[2][0])]
+
+
+def test_continue_patterns_repeats_a_short_groove_over_a_longer_slash_bar():
+    # R44: a 2/4 groove goes on over the 2/4 and 4/4 slash bars after it
+    from types import SimpleNamespace as NS
+    plan = A.SysPlan(NS(logical={0: 0}), 0, n=3, times=[("2", "4"), ("2", "4"), ("4", "4")])
+    groove = _bar(notes=("D5", "F4"))                      # two quarters at D=4
+    plan.chosen = {0: [groove, B.Bar([], "slash"), B.Bar([], "slash")]}
+    A.continue_patterns([plan], 4, A.Stats())
+    assert [len(b.notes()) for b in plan.chosen[0]] == [2, 2, 4]
+    assert plan.chosen[0][2].source == "pattern"
+
+
+def test_read_systems_skips_repeat_gaps_and_staff_end_signatures():
+    # R44d: staff 0..400 (space 2): start repeat at 10 (clef / time before it), ":||:" at 200 / 202.5,
+    # last barline 395 (courtesy time after it): two bars, 10-200 and 202.5-395
+    from types import SimpleNamespace as NS
+    pt = lambda x, y: NS(x=x, y=y)                                          # noqa: E731
+    lines = [{"type": "s", "rect": NS(height=0, width=400), "width": 0.3,
+              "items": [("l", pt(0, y), pt(400, y))]} for y in (100, 102, 104, 106, 108)]
+    lines += [{"type": "s", "rect": NS(height=8, width=0), "width": 0.3,
+               "items": [("l", pt(x, 100), pt(x, 108))]} for x in (10, 200, 202.5, 395)]
+    page = NS(get_drawings=lambda: lines, rect=NS(width=400), get_text=lambda kind: {"blocks": []})
+    [(top, bars, times)] = SL.read_systems(page, NS(width=400))
+    assert bars == [(10, 200), (202.5, 395)] and times == []
+
+
+def test_scan_slash_bars_of_drum_books():
+    from lxml import etree
+    rest = lambda t: etree.fromstring(f"<note><rest/><duration>2</duration><type>{t}</type></note>")  # noqa: E731
+    assert A._scan_slash(B.Bar([], "audiveris"))                                  # nothing read at all
+    assert A._scan_slash(B.Bar([rest("quarter") for _ in range(4)], "crop"))      # homr: slashes as rests
+    assert not A._scan_slash(B.Bar([rest("whole")], "crop"))                      # a printed rest
+    assert not A._scan_slash(B.Bar([rest("quarter") for _ in range(4)], "audiveris"))
+    assert not A._scan_slash(B.Bar([], "rest"))                                   # multi-rest filler
+    assert not A._scan_slash(_bar())
+
+
+def test_time_sigs_on_staff_lines():
+    # R50a: staff lines 100..120 (space 5); "4" over "4" at x 50, "12" over "8" at x 200, a multi-rest "2" above
+    st = [100, 105, 110, 115, 120]
+    chars = [(50, 105, 4, "4"), (50, 115, 4, "4"), (200, 105, 4, "1"), (204, 105, 4, "2"), (202, 115, 4, "8"),
+             (300, 95, 4, "2")]
+    assert SL._time_sigs(chars, st) == [(50, ("4", "4")), (200, ("12", "8"))]
+
+
+def test_dynamics_glyphs_merge_into_one_token():
+    from types import SimpleNamespace as NS
+    from omrbench.pipeline import vector
+
+    def ch(c, x):
+        return {"c": c, "bbox": (x, 100, x + 8, 110), "origin": (x, 110)}
+    spans = [{"font": "EngraverFontSet", "size": 20, "chars": [ch("f", 10), ch("p", 18), ch("œ", 60)]},
+             {"font": "EngraverFontSet", "size": 20, "chars": [ch("P", 200)]},
+             {"font": "EngraverFontSet", "size": 14, "chars": [ch("F", 300)]},           # cue size
+             {"font": "MaestroTimes", "size": 20, "chars": [ch("s", 400)]}]           # text font
+    page = NS(get_text=lambda kind: {"blocks": [{"lines": [{"spans": spans}]}]}, rect=NS(width=100))
+    got = vector.read_dynamics_page(page, NS(width=200))
+    assert [t for *_, t in got] == ["fp", "mp"] and got[0][0] == (10 + 26) / 2 * 2
+
+
+def test_hairpin_lines_tip_gives_the_kind():
+    from types import SimpleNamespace as NS
+    from omrbench.pipeline import vector
+    P = lambda x, y: NS(x=x, y=y)  # noqa: E731
+    dim = {"type": "s", "items": [("l", P(343, 500), P(447, 503.8)), ("l", P(447, 503.8), P(343, 507.5))]}
+    cresc = {"type": "s", "items": [("l", P(470, 335.8), P(385, 339.5)), ("l", P(385, 339.5), P(470, 343.3))]}
+    beam = {"type": "s", "items": [("l", P(10, 10), P(50, 10)), ("l", P(50, 10), P(50, 30))]}
+    page = NS(get_drawings=lambda: [dim, cresc, beam], rect=NS(width=100))
+    got = vector.read_hairpins_page(page, NS(width=100))
+    assert [k for *_, k in got] == ["DIMINUENDO", "CRESCENDO"] and got[1][:2] == (385, 470)
