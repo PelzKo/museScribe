@@ -372,6 +372,89 @@ def set_bar(score, sid, n, items):
         (bl.addprevious(it) if bl is not None else v.append(it))
 
 
+ANCHORS = ("KeySig", "TimeSig", "BarLine")       # belong to the printed bar number, not to the notes
+MEASURE_ANCHORS = ("startRepeat", "endRepeat")
+
+
+def _shift_spanners(st, n, delta):
+    """Fix <measures> of spanners crossing bar n of staff st before bar n is deleted (delta -1) or a bar is
+    inserted before it (delta +1); old bar numbers."""
+    for b, m in enumerate(st.findall("Measure"), 1):
+        for s in m.iter("Spanner"):
+            for tag, sign in (("next", 1), ("prev", -1)):
+                el = s.find(tag + "/location/measures")
+                if el is None:
+                    continue
+                other = b + int(el.text)
+                lo, hi = sorted((b, other))
+                if (lo < n < hi) if delta < 0 else (lo < n <= hi):
+                    el.text = str(int(el.text) + sign * delta)
+
+
+def _only_rests(m):
+    return m.find(".//Chord") is None and m.find(".//Spanner") is None
+
+
+def _empty_bar(length):
+    m = etree.Element("Measure")
+    E(m, "voice").append(mk_rest(measure=str(length)))
+    return m
+
+
+def _move_bars(score, sids, n, delta):
+    """Delete bar n (delta -1, a bar with rests only; an empty bar is appended at the end) or insert an empty bar
+    before bar n (delta +1; the last bar, rests only, is dropped) in the staves sids. Key / time signatures,
+    barlines and repeats stay at their bar numbers, so they still line up with the other parts; spanners across the
+    gap are fixed. The bar count stays the same."""
+    for sid in sids:
+        st = staff(score, sid)
+        ms = st.findall("Measure")
+        gone = ms[n - 1] if delta < 0 else ms[-1]
+        if not _only_rests(gone):
+            raise ValueError(f"staff {sid} bar {ms.index(gone) + 1} has notes or spanners: not removed")
+        length = bar_len(score, sid, n if delta > 0 else len(ms))
+        _shift_spanners(st, n, delta)
+        anchors = {}
+        for k in range(n, len(ms) + 1):
+            m = ms[k - 1]
+            els = [e for v in m.findall("voice") for e in v if e.tag in ANCHORS]
+            els += [e for e in m if e.tag in MEASURE_ANCHORS]
+            for e in els:
+                e.getparent().remove(e)
+            anchors[k] = els
+        if delta < 0:
+            st.remove(gone)
+            st.append(_empty_bar(length))
+        else:
+            ms[n - 1].addprevious(_empty_bar(length))
+            st.remove(gone)
+        ms = st.findall("Measure")
+        for k, els in anchors.items():
+            m = ms[k - 1]
+            v = m.find("voice")
+            lead = 0
+            while lead < len(v) and v[lead].tag in ("Clef", "eid"):
+                lead += 1
+            for e in els:
+                if e.tag in MEASURE_ANCHORS:
+                    v.addprevious(e)
+                elif e.tag == "BarLine":
+                    v.append(e)
+                else:
+                    v.insert(lead, e)
+                    lead += 1
+
+
+def delete_bar(score, sids, n):
+    """Delete bar n (rests only) of the staves sids, e.g. a wrongly inserted rest bar; see _move_bars."""
+    _move_bars(score, sids, n, -1)
+
+
+def insert_bar(score, sids, n):
+    """Insert an empty bar before bar n of the staves sids (the last bar, rests only, is dropped); see _move_bars."""
+    _move_bars(score, sids, n, +1)
+
+
 def drop_orphans(score, sid, kind):
     """Remove spanner starts / ends of this kind (HairPin, Tie, Slur) on a staff whose partner is gone."""
     def tgt(s, b, t, tag):

@@ -67,11 +67,15 @@ class Staff:
         self.trans = E.transposition(score, sid)
         self.measures = E.staff(score, sid).findall("Measure")
         self.lens, self.notes, self.dyn, self.ferm, self.texts = [], defaultdict(list), [], set(), []
+        self.sigs = {"key": set(), "time": set()}   # bars with a key / time signature
         self.findings = []
         sig = F(1)
         for b, m in enumerate(self.measures, 1):
             for ts in m.iter("TimeSig"):
                 sig = F(int(ts.findtext("sigN")), int(ts.findtext("sigD")))
+                self.sigs["time"].add(b)
+            if m.find(".//KeySig") is not None:
+                self.sigs["key"].add(b)
             ln = F(m.get("len")) if m.get("len") else sig
             self.lens.append(ln)
             for vi, v in enumerate(m.findall("voice")):
@@ -199,6 +203,19 @@ def _drop_pair(score, sid, s, b, t):
     s.getparent().remove(s)
 
 
+SPLIT_DYN = {"sfzp": ("sfz", "p"), "fzp": ("fz", "p"), "sffzp": ("sffz", "p")}   # the truths never use these
+
+
+def _split_dynamic(d):
+    first, second = SPLIT_DYN[d.findtext("subtype")]
+    d.find("subtype").text = first
+    for x in d.findall("velocity"):
+        d.remove(x)
+    n = etree.Element("Dynamic")
+    etree.SubElement(n, "subtype").text = second
+    d.addnext(n)
+
+
 def check_marks(st):
     for b, m in enumerate(st.measures, 1):
         for r in m.iter("Rest"):
@@ -206,6 +223,10 @@ def check_marks(st):
             if arts:
                 st.add(b, "rest-mark", f"{arts[0].findtext('subtype')} on a rest",
                        lambda r=r, a=arts: [r.remove(x) for x in a])
+        for d in m.iter("Dynamic"):
+            if d.findtext("subtype") in SPLIT_DYN:
+                st.add(b, "dynamic", f"{d.findtext('subtype')} -> {' + '.join(SPLIT_DYN[d.findtext('subtype')])} "
+                       "(house style: two dynamics)", lambda d=d: _split_dynamic(d))
     for b, tag, text, el, t in st.texts:
         if LABEL.match(text):
             st.add(b, "text", f'{tag} "{text}": a label (convention: left out)')
@@ -325,6 +346,105 @@ def check_cues(staves):
                 run = []
 
 
+def check_signatures(staves):
+    """A key / time change most staves have at bar b but a staff has a few bars off (a bar inserted / deleted
+    without moving it back) or not at all. Drum staves have no keys."""
+    for kind in ("key", "time"):
+        sts = [s for s in staves if not (kind == "key" and s.drum)]
+        count = Counter(b for s in sts for b in s.sigs[kind] if b > 1)
+        for b, c in sorted(count.items()):
+            if c * 2 <= len(sts):
+                continue
+            for s in sts:
+                if b in s.sigs[kind]:
+                    continue
+                near = [x for x in s.sigs[kind] if 0 < abs(x - b) <= 3 and count[x] * 2 <= len(sts)]
+                s.add(near[0] if near else b, "sig", f"{kind} change at bar {near[0]}, {c} of {len(sts)} staves "
+                      f"at bar {b}" if near else f"no {kind} change at bar {b}, {c} of {len(sts)} staves have one")
+
+
+KIT_FILE = Path(__file__).resolve().parents[1] / "drumkit.yaml"
+HEAD = {"normal": None, "x": "cross"}           # drumkit.yaml notehead -> MuseScore <head>
+
+
+def _legends():
+    """{part name: [(pitch, head, instrument), ...]} of the one- and two-sound percussion kits in drumkit.yaml
+    (MusicXML midi numbers are 1-based: MuseScore pitch = midi - 1). The drum set itself is left to the pipeline."""
+    try:
+        import yaml
+        data = yaml.safe_load(KIT_FILE.read_text()) or {}
+    except (OSError, ImportError):
+        return {}
+    out = {}
+    for show in data.values():
+        for name, kit in ((show or {}).get("kits") or {}).items():
+            if len(kit.get("positions") or {}) != 1:
+                continue
+            pos = next(iter(kit["positions"].values()))
+            out.setdefault(name, [(int(e["midi"]) - 1, HEAD.get(e["notehead"], e["notehead"]), e["instrument"])
+                                  for e in [pos] + (pos.get("also") or [])])
+    return out
+
+
+def _set_drum(st, note, entry, legend):
+    """Give the note the legend's pitch and head, and the part's drum map the legend's sounds."""
+    pitch, head, _ = entry
+    note.find("pitch").text = str(pitch)
+    for h in note.findall("head"):
+        note.remove(h)
+    if head:
+        etree.SubElement(note, "head").text = head
+    _one_line_kit(st, legend)
+
+
+def _one_line_kit(st, legend):
+    """The part's drum map = the legend's sounds only, on a one-line staff (as the truths write these parts)."""
+    inst = st.part.find("Instrument")
+    keep = {str(p) for p, _, _ in legend}
+    for d in inst.findall("Drum"):
+        if d.get("pitch") not in keep:
+            inst.remove(d)
+    for t in st.part.iter("StaffType"):
+        if t.get("group") == "percussion":
+            (t.find("name") if t.find("name") is not None else etree.SubElement(t, "name")).text = "perc1Line"
+            (t.find("lines") if t.find("lines") is not None else etree.SubElement(t, "lines")).text = "1"
+    have = {d.get("pitch") for d in inst.findall("Drum")}
+    for p, h, name in legend:
+        if str(p) not in have:
+            d = etree.SubElement(inst, "Drum", pitch=str(p))
+            etree.SubElement(d, "head").text = h or "normal"
+            etree.SubElement(d, "line").text = "0"
+            etree.SubElement(d, "voice").text = "0"
+            etree.SubElement(d, "name").text = name
+            etree.SubElement(d, "stem").text = "1"
+            have.add(str(p))
+
+
+def check_drums(staves):
+    """Hits of a one-line percussion part (Triangel, Hängendes Becken, ...) whose sound is not in its drumkit.yaml
+    legend: fix-safe gives them the legend's sound (by notehead: x heads -> the legend's x sound)."""
+    legends = _legends()
+    for st in staves:
+        legend = legends.get(st.name)
+        if not st.drum or not legend:
+            continue
+        ok = {p for p, _, _ in legend}
+        extra = {d.get("pitch") for d in st.part.find("Instrument").findall("Drum")} - {str(p) for p in ok}
+        lines = [t.findtext("lines") for t in st.part.iter("StaffType") if t.get("group") == "percussion"]
+        if extra or lines and lines[0] != "1":
+            st.add(1, "drum", f"drum map / staff of {st.name} differ from the drumkit.yaml legend (one line, "
+                   f"{', '.join(n for _, _, n in legend)})", lambda st=st, lg=legend: _one_line_kit(st, lg))
+        for b, notes in sorted(st.notes.items()):
+            for t, pitch, _, note in notes:
+                if pitch in ok:
+                    continue
+                head = note.findtext("head")
+                entry = next((e for e in legend if e[1] == head), legend[0])
+                st.add(b, "drum", f"hit {pitch}{f'({head})' if head else ''} is not a {st.name} sound of the "
+                       f"drumkit.yaml legend -> {entry[2]}", lambda n=note, e=entry, st=st, lg=legend:
+                       _set_drum(st, n, e, lg))
+
+
 def check_doublings(staves):
     single = [s for s in staves if not s.keyboard and not s.drum and sum(x.pidx == s.pidx for x in staves) == 1]
     for i, a in enumerate(single):
@@ -358,6 +478,8 @@ def lint(path, staves=None, fix_safe=False, plain=""):
     check_fermatas(score, sts, {x.strip() for x in plain.split(",") if x.strip()})
     check_cues(sts)
     check_doublings(sts)
+    check_signatures(sts)
+    check_drums(sts)
     want = set(str(staves).split(",")) if staves else None
     kinds, fixed = Counter(), 0
     out = []

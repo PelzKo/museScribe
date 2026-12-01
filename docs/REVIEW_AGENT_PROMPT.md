@@ -29,8 +29,9 @@ Runtime and Codex usage are not a concern; Claude tokens are. So:
   later turn. Look at one system (a `--clip` band) at 150-200 dpi, not whole pages at high dpi; zoom (300 dpi, with
   an x range) only on a bar you still cannot read. Never load the same image twice: write down what you read
   (`review/<book>/notes.md`, one line per bar) and work from the notes.
-- **Subagents run on Sonnet** (Agent tool, `model: "sonnet"`), each for at most 4 pages, so their context stays
-  small. The lead stays short too: it does not read pages itself except to settle structure.
+- **Subagents run on Haiku through the Batches API** (`scripts/review_batch.py`, API key `$CLAUDEAPI`, half price,
+  each turn waits for a batch: slow, but runtime is not a concern), never through the Agent tool. Each job covers at
+  most 4 pages, so its context stays small. The lead stays short too: it does not read pages itself except to settle structure.
 - **No tool building.** `review_tool.py`, `review_lint.py`, `review_edit.py` cover the edits seen so far. A one-off
   loop over their helpers is fine; a missing helper goes into the report, not into a new script.
 - Read only this prompt and `review/plan.md`; `docs/CORRECTION_INFORMATION.md` only for a rule question this prompt
@@ -83,7 +84,7 @@ python $T pack $R/work results/anastasia/<SONG>/combined_checked.mscz
 python $T render "data/anastasia/pdfs/Violin 1.pdf" 25 $R/img/vl1-25a.png --dpi 200 --clip 0,0.2          # one system
 python $T render "data/anastasia/pdfs/Violin 1.pdf" 25 $R/img/vl1-25z.png --dpi 300 --clip 0.05,0.15,0.4,0.7  # zoom
 python scripts/review_codex.py $R/work/combined.mscx 12,13 "data/anastasia/pdfs/Keyboard 2.pdf" 32-38 $R/codex/kb2 \
-  --song <SONG> --label "staves 12, 13 = Keyboard 2 (right / left hand)" [--skip K] [--letters 49A-B] [--passes 2]
+  --song <SONG> --label "staves 12, 13 = Keyboard 2 (right / left hand)" [--skip K] [--letters 49A-B]
 ```
 
 - `dump` prints written pitch (as printed in the part; drum staves: the drum instrument name and notehead),
@@ -98,18 +99,26 @@ python scripts/review_codex.py $R/work/combined.mscx 12,13 "data/anastasia/pdfs/
 - `lint` lists per staff: wrong bar lengths, notes out of range, double accidentals, clef changes in wind / string
   parts, slurs / hairpins over more than 4 bars, spanner halves without partner, duplicate hairpins and ties,
   articulations on rests, repeated system text, a tempo word copied as staff text into 3+ parts, labels and playing
-  words, fermatas most parts have, a keyboard playing the other keyboard's line, doubling parts that disagree.
+  words, fermatas most parts have, a keyboard playing the other keyboard's line, doubling parts that disagree, a key
+  / time change a few bars off from most parts (`[sig]`), one-line percussion hits whose sound is not in their
+  `drumkit.yaml` legend (`[drum]`), dynamics the truths write as two (`sfzp` -> `sfz` + `p`).
   `--fix-safe 1` applies the safe ones (marked `[fix-safe]`: whole-bar rest lengths, duplicate hairpins, rest marks,
   repeated system text, a tempo word as staff text in 3+ parts -> one system text on the top staff, fermatas 2/3 of
-  the parts have at the same position). A hairpin ending at the end of the last bar has two end halves in `.mscx`:
+  the parts have at the same position, the legend sound / one-line staff for `[drum]` parts, `sfzp` split into
+  `sfz` + `p`). A hairpin ending at the end of the last bar has two end halves in `.mscx`:
   that is how MuseScore writes it, not an error. Pass the workbook `plainArticulation` parts as `--plain` (part names, comma-separated).
 - `review_codex.py` renders the pages at 200 dpi, sends every 2 pages with the staves' `dump` and a short conventions
   list to Codex in an empty folder (Codex never sees the repository) and writes `codex-p<a>-<b>.txt`: lines
   `bar | staff | transcription has | page shows | kind | sure/unsure`, ending with `covered | <bars> | unreadable:
-  <bars>`. Bars of your pages outside `covered`, and the `unreadable` ones, are yours to read. `--passes 2` adds an
-  independent second reading (`*.r2.txt`): a point both passes report is very likely real. It retries a failed call
+  <bars>`. Bars of your pages outside `covered`, and the `unreadable` ones, are yours to read. It runs Codex as
+  `gpt-6.1-terra` at effort `medium` (`--model` / `--effort` to change; never the global Codex config) and prints the
+  tokens per call. One pass only: a second pass (`--passes 2`) found nothing new on song 5. It retries a failed call
   once; a file saying `FAILED` means: work on that book without Codex and say so in the report. Never stop Codex
   processes by name.
+- `review_batch.py <jobs.json> <out dir> [--effort medium] [--thinking on]` runs Haiku agents (`claude-haiku-5-5`) on
+  the Batches API: `jobs.json` = `[{"id": "kb1-a", "prompt": "Follow ...", "after": "<id>"}]` (`after` optional). Each
+  agent has `bash` (in `~/museScribe`, venv active) and `view_image`; every round sends the next turn of all running
+  jobs as one batch. Out: `<id>.txt` (reply), `<id>.json` (conversation), `usage.json` (tokens, $, time).
 - `PianoReduction.pdf` has exact text: `fitz.open(pdf)[page-1].get_text("words")`.
 
 **Editing** (`scripts/review_edit.py`, read its docstring; positions are bar + `Fraction` of a whole note):
@@ -124,6 +133,7 @@ E.artic(E.chords(score, 13, 25)[0], "articTenutoAbove");  E.del_artics(chord, {"
 E.add_tie(score, 13, 25, -1);  E.add_slur(score, 13, (25, 0), (26, 2));  E.add_fermata(score, 13, 25, F(1, 2))
 E.add_arpeggio(chord);  E.add_gliss(score, 13, (25, 0, 0, 60), (25, 0, 1, 67), sid2=None);  E.add_barline(score, 13, 25)
 E.set_lyric(chord, "dreams", "end");  E.del_spanner(score, 13, "Slur", 25);  E.drop_orphans(score, 13, "Tie")
+E.delete_bar(score, [17, 18], 83);  E.insert_bar(score, [17, 18], 83)   # one part's staves; signatures stay put
 E.add_text(score, 1, 21, F(1, 4), "Attacca")   # kind="SystemText" (default, top staff) / "StaffText" / "PlayTechAnnotation"
 E.save(tree, path)
 ```
@@ -155,26 +165,28 @@ E.save(tree, path)
 
 ## Workflow
 
-You are the **lead**. You own the structure, start Codex and the subagents, and splice their work back.
+You are the **lead**. You own the structure, start Codex and the Haiku batch jobs, and splice their work back.
 
 **Phase 1 (lead): structure.**
 1. Read the workbook sheet; `extract`; `parts`; `check --bars <N>`. Make a table: part, staff ids, book, PDF pages,
    skip, bar count, wrong-length bars.
 2. Bar count: for a part with too many / too few bars, find where it drifts (printed bar numbers at system starts,
    rehearsal letters, multi-rest counts, page turns, cut marks, lettered bars; use `dump` first, a system image only
-   to confirm). Insert / delete bars **in that part's staves only**, so every part ends with `<N>` bars and the key
-   / time changes and rehearsal letters line up across parts.
+   to confirm). Insert / delete bars **in that part's staves only** with `E.insert_bar` / `E.delete_bar` (they keep
+   key / time signatures, barlines and repeats at their bar numbers and fix spanners across the gap; never move
+   `<Measure>` elements by hand), so every part ends with `<N>` bars and the key / time changes and rehearsal letters
+   line up across parts; `lint` `[sig]` lines must be gone.
 3. Time and key signatures against the workbook rows (key transposed for the part; drums have none).
 4. Global marks, once for all parts: render the systems of one simple single-staff book of the song once (60-110
    dpi, the whole song often fits one image) and read the tempo headings and transitions, double barlines and cuts
    ("[to] 16"), "Attacca", the final barline. Apply them now: tempo / system text once on the top staff
-   (`E.add_text`), staff-text copies of them removed, barlines in every staff. Subagents and Codex skip these.
+   (`E.add_text`), staff-text copies of them removed, barlines in every staff. Haiku jobs and Codex skip these.
 5. `lint --fix-safe 1`, then `lint` again and keep its list. `check`, `pack`. Write `review/plan.md`: the table,
    the workbook facts (meter, keys, bars, letters), the conventions that matter for this song, and per book the
    `lint` lines of its staves. Start `review/progress.md`.
 
 **Phase 2 (lead): Codex first reading of every book.** One `review_codex.py` call per book (staves of that book,
-its pages, `--skip` and `--letters` from the workbook, `--passes 2` for keyboards, drum book and singers), all books
+its pages, `--skip` and `--letters` from the workbook), all books
 at once in the background (`&`, then `wait`), output to `review/codex/<book>/`. The `--label` is all Codex knows
 about the book: name each staff and its instrument; for doubling books where the printed labels switch; for the drum
 book the staff of each instrument and, for the kit, the `drumkit.yaml` positions; for singers which printed label
@@ -182,11 +194,12 @@ goes to which part (duets to both); "no articulations / dynamics / hairpins / sl
 `plainArticulation` part; and always "tempo texts, barlines, Attacca and key signatures are handled elsewhere: do not
 report them". This takes a while; Claude does nothing meanwhile.
 
-**Phase 3 (subagents, Sonnet): verify and fix, one book or up to 4 pages each.** Up to 4 at once; subagents of
-the same staves (a long book split by pages) run one after the other on the same copy; small books (one page each)
-can share a subagent up to 4 pages. Write the brief below once to `review/brief.md` (with <SONG> filled in, the global
-marks of phase 1 named as "skip, the lead did them"); each Agent prompt is then two lines: "Follow
-`review/brief.md`" plus the brackets (parts, staves, book, pages, skip, folder, Codex folder). The brief:
+**Phase 3 (Haiku batch jobs): verify and fix, one book or up to 4 pages each.** All jobs of a round go into one
+`review_batch.py` run; jobs of the same staves (a long book split by pages) run one after the other on the same
+copy (`"after"` in `jobs.json`); small books (one page each) can share a job up to 4 pages. Write the brief below
+once to `review/brief.md` (with <SONG> filled in, the global marks of phase 1 named as "skip, the lead did them");
+each job prompt is then two lines: "Follow `review/brief.md`" plus the brackets (parts, staves, book, pages, skip,
+folder, Codex folder). The brief:
 
 > Check and fix the part(s) [names] (staves [ids]) of Anastasia <SONG>, `data/anastasia/pdfs/[book].pdf` pages
 > [pages] (skip the first [k] systems of the first page). Read `docs/REVIEW_AGENT_PROMPT.md` sections Budget, Rules,
@@ -196,7 +209,7 @@ marks of phase 1 named as "skip, the lead did them"); each Agent prompt is then 
 > Your list of points: the Codex answers `review/codex/[book]/codex-p*.txt` for your pages and the `lint` lines of
 > your staves. For each point: render that system once (`--clip`, 200 dpi), read it, write one line to
 > `review/[book]/notes.md`, then fix it, reject it (Codex / lint wrong), or list it as a doubt. Codex misreads too:
-> fix only what the page confirms; a point both Codex passes report (`*.txt` and `*.r2.txt`) is very likely real.
+> fix only what the page confirms.
 > Bars of your pages outside Codex's `covered` line or listed `unreadable` you read yourself. [Keyboard 1 and
 > drum book only:] Then go through your pages system by system yourself (same system images, no second load)
 > for what Codex missed: bar lengths, pitches and accidentals, ties, missing notes and voices, dynamics, hairpins,
@@ -204,17 +217,20 @@ marks of phase 1 named as "skip, the lead did them"); each Agent prompt is then 
 > Run `check` after each page and `lint --staves [ids]` at the end. Reply in at most 15 lines: staff ids, fixes per
 > kind (counts), Codex points used / rejected, last `check` result, doubts (bar, what, why).
 
-Wait until all subagents of a round are done (no turn per finished subagent), then splice all their staves in one
+Start the round in the background (`python scripts/review_batch.py $R/batch/r1/jobs.json $R/batch/r1`, Bash
+with `run_in_background`) and do nothing until it exits (it can take hours; no polling). Each job's reply is in
+`$R/batch/r1/<id>.txt`, cost and time in `usage.json`; a stopped run continues when started again with the same
+command. Then splice all their staves in one
 shell command (one `splice` per book), `check`, `pack`, update `progress.md`. If `check` is no longer OK, splice the
 books one by one to find the cause, or leave that book out and list it.
 
 Book order (largest gain first): Keyboard 1, Keyboard 2, Drums-Percussion, PianoReduction singers, then strings,
-reeds, brass. Single-staff books without Codex points and without `lint` lines need no subagent.
+reeds, brass. Single-staff books without Codex points and without `lint` lines need no job.
 
 **Phase 4 (lead): whole score.** Second Codex round for keyboards, drum book and singers: `review_codex.py` again
 on the spliced score into `review/codex2/<book>/`; give the new points (not those already decided in the book's
-`notes.md`) to one short Sonnet subagent per book, same brief. A new point that contradicts a decision in `notes.md`
-(Codex says X, the subagent decided not-X): the lead looks at it once (zoom on that bar) and decides. Then `lint` on the whole score (fermatas, repeated texts, keyboards playing each
+`notes.md`) to one short Haiku batch job per book (`$R/batch/r2/`), same brief. A new point that contradicts a decision in `notes.md`
+(Codex says X, the job decided not-X): the lead looks at it once (zoom on that bar) and decides. Then `lint` on the whole score (fermatas, repeated texts, keyboards playing each
 other's lines, doubling parts that disagree): fix what the page confirms (one system image per point). Same
 rehearsal letters, key / time changes, double barlines and repeats as printed in each book. Final `check` (must say
 OK), `pack`, report.
@@ -250,11 +266,10 @@ rests (fermatas excepted).
   keeps all its marks, except a part marked in the workbook column `plainArticulation`: it keeps only notes, ties,
   dots, tuplets, tremolos and playing words (no articulations, dynamics, hairpins, slurs, fermatas, tempo marks).
   Marcato (^) = strong accent, accent (>) = accent.
-- **Hairpins:** start on the note under the open end. A hairpin that leads straight into a printed dynamic (no rest
-  between) ends **where that dynamic is** (the start of its note, e.g. `->18@0` for an `f` on beat 1 of bar 18),
-  even when the printed tip stops a little earlier. A hairpin over a single held note starts on that note.
-  Otherwise it ends at the **end of the last note under the tip** (often the barline), never at the start of that
-  note. `dump` shows every hairpin's end as `cresc(->bar@quarters)`: check it against this rule.
+- **Hairpins:** start on the note under the open end and end **where the printed tip ends**: on the note under the
+  tip (its start, e.g. `->18@2` for a tip over beat 3 of bar 18) or at the barline when the tip reaches it
+  (`->19@0`). A hairpin that leads straight into a printed dynamic ends where that dynamic is. A hairpin over a
+  single held note starts on that note. `dump` shows every hairpin's end as `cresc(->bar@quarters)`.
 - **Clefs:** as printed, also an unusual one (a drum-book timpani staff in treble clef until its bass clef).
 - **Tempo and system text:** tempo headings and transitions as printed ("Moderato", "Con mosso (In 1)", "Slower",
   "rit.", "a tempo", "Attacca", metronome marks): once per score, as system text / tempo on the top part, at the bar
@@ -268,7 +283,8 @@ rests (fermatas excepted).
   out; "pizz." and "Arco" stay. Expression words as printed, as staff text: "cresc.", "molto cresc.", "poco a poco
   cresc.", "rall.", "poco a poco rit.", "molto". A printed "Safety" repeat gets the system text
   "Sicherheitswiederholung". Dynamics only as MuseScore dynamics (p ... fff, fp, sf, sfz, sffz, fz, ...); a printed
-  token MuseScore lacks ("sfzp") -> the closest one, listed as a doubt. Patch and doubling labels ("Harp", "Eng Hn",
+  printed "sfzp" / "fzp" -> two dynamics `sfz` + `p` / `fz` + `p` on the same note (as the truths write it;
+  `lint --fix-safe 1` splits them); another token MuseScore lacks -> the closest one, listed as a doubt. Patch and doubling labels ("Harp", "Eng Hn",
   "Solo", "LH: Tuba", "snares on") left out. Keyboards carry no expression text. Boxed bar numbers dropped, letters
   kept.
 - **"sim." and % signs:** as printed (keep the % sign, keep "sim." without copying the marks).

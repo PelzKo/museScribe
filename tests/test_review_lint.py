@@ -60,3 +60,51 @@ def test_tempo_staff_text_to_one_system_text_and_cross_staff_gliss(tmp_path):
     assert "[span]" not in L.lint(f)
     f.write_text(f.read_text().replace(g1, ""))
     assert "cross-staff Glissando start without its partner on staff 1" in L.lint(f)
+
+
+def test_delete_insert_bar_keep_signatures_and_spanners():
+    import review_edit as E
+    from lxml import etree
+    rest = "<Rest><durationType>measure</durationType><duration>3/4</duration></Rest>"
+    slur = ('<Spanner type="Slur"><Slur/><next><location><measures>{m}</measures></location></next></Spanner>')
+    end = ('<Spanner type="Slur"><prev><location><measures>-{m}</measures></location></prev></Spanner>')
+    ch = "<Chord><durationType>half</durationType><dots>1</dots><Note><pitch>{p}</pitch><tpc>14</tpc></Note></Chord>"
+    bars = [f"<voice>{TS}{slur.format(m=2)}{ch.format(p=60)}</voice>", f"<voice>{rest}</voice>",
+            f"<voice>{end.format(m=2)}{ch.format(p=62)}</voice>",
+            f"<voice><KeySig><concertKey>1</concertKey></KeySig>{ch.format(p=64)}</voice>",
+            f"<voice>{ch.format(p=65)}<BarLine><subtype>end</subtype></BarLine></voice>", f"<voice>{rest}</voice>"]
+    xml = "<museScore><Score><Staff id='1'>" + "".join(f"<Measure>{b}</Measure>" for b in bars) + "</Staff></Score></museScore>"
+    score = etree.fromstring(xml).find("Score")
+    E.delete_bar(score, [1], 2)
+    ms = E.staff(score, 1).findall("Measure")
+    assert len(ms) == 6 and ms[1].findtext(".//pitch") == "62"           # content moved up one bar
+    assert ms[3].find(".//KeySig") is not None and ms[2].find(".//KeySig") is None   # key stays at bar 4
+    assert ms[4].find(".//BarLine") is not None                           # barline stays at bar 5
+    assert ms[0].findtext(".//next/location/measures") == "1"            # slur 1 -> 2 now
+    assert ms[5].find(".//Chord") is None
+    E.insert_bar(score, [1], 2)
+    ms = E.staff(score, 1).findall("Measure")
+    assert ms[2].findtext(".//pitch") == "62" and ms[0].findtext(".//next/location/measures") == "2"
+    assert ms[3].find(".//KeySig") is not None and ms[4].find(".//BarLine") is not None
+    try:
+        E.delete_bar(score, [1], 1)
+        raise AssertionError("bar with notes deleted")
+    except ValueError:
+        pass
+
+
+def test_one_line_percussion_gets_legend_sound(tmp_path):
+    legend = L._legends().get("Triangel")
+    assert legend, "drumkit.yaml has a Triangel kit"
+    part = ("<Part><Staff><StaffType group='percussion'><name>perc5Line</name></StaffType></Staff>"
+            "<trackName>Triangel</trackName><Instrument><instrumentId>metal.triangle</instrumentId>"
+            "<Drum pitch='36'><head>normal</head><line>0</line><name>Bass Drum</name></Drum></Instrument></Part>")
+    bar = ("<Measure><voice><TimeSig><sigN>3</sigN><sigD>4</sigD></TimeSig><Chord><durationType>half</durationType>"
+           "<dots>1</dots><Note><pitch>64</pitch><tpc>18</tpc></Note></Chord></voice></Measure>")
+    f = tmp_path / "d.mscx"
+    f.write_text(f"<museScore><Score>{part}<Staff id='1'>{bar}</Staff></Score></museScore>")
+    assert "[drum]" in L.lint(f)
+    L.lint(f, fix_safe=True)
+    xml = f.read_text()
+    assert "[drum]" not in L.lint(f) and f"<pitch>{legend[0][0]}</pitch>" in xml
+    assert "<lines>1</lines>" in xml and "Bass Drum" not in xml
