@@ -2402,6 +2402,23 @@ def parse_transpose(spec) -> tuple[int, int, int]:
     return d, c, o
 
 
+def bar_index(plans: list[SysPlan], pages: list[Page]) -> list[dict]:
+    """Where each output bar is printed: sheet (page of the book's subset PDF, 1-based), system, x range and the
+    staves' y ranges as fractions of the page (review_tool render --clip takes them as they are)."""
+    size = {p.number: (p.width or 1, p.height or 1) for p in pages}
+    out, pos = [], 0
+    for p in plans:
+        sy = p.system
+        w, h = size.get(sy.page, (1, 1))
+        for i in range(p.n):
+            x0, x1 = p.xs[i] if i < len(p.xs) else (None, None)
+            out.append({"bar": pos + i + 1, "printed": p.printed.get(i), "sheet": sy.page, "system": sy.id,
+                        "x": None if x0 is None else [round(x0 / w, 4), round(x1 / w, 4)],
+                        "staves": [[round(st.top / h, 4), round(st.bottom / h, 4)] for st in sy.staves]})
+        pos += p.n
+    return out
+
+
 @dataclass
 class OutPart:
     name: str

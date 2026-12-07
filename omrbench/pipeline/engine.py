@@ -558,6 +558,9 @@ class Pipeline(Engine):
                  f"{dict(stats.bars)}; {stats.multirest_bars_added} multi-rest and "
                  f"{stats.alignment_bars_added} alignment rest bars added")
         self.last_plans = plans
+        if workdir:
+            # shortcut: one bars.json per work dir, a later reassembly overwrites it; per-run copies if runs differ
+            (workdir / "bars.json").write_text(json.dumps(A.bar_index(plans, pages)))
         summary = {**stats.to_dict(), "divisions": D,
                    "systems_bars": [p.n for p in plans],
                    "instruments": [i["name"] for i in instruments],
