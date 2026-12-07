@@ -2,7 +2,9 @@
 
 python scripts/review_codex.py <work/combined.mscx> <staff ids> "<book pdf>" <pages> <out dir>
        [--skip K] [--per 2] [--jobs 3] [--dpi 200] [--bars 1-80] [--label "staff 3 = Flöte 1, 5 = Piccolo"]
-       [--song 5] [--letters 49A-B] [--passes 2] [--model gpt-6.1-terra] [--effort medium]
+       [--song 5] [--letters 49A-B] [--passes 2] [--model gpt-6.1-terra] [--effort medium] [--llama http://127.0.0.1:8080]
+
+--llama: send the same prompt and images to a local llama-server instead of Codex (use --jobs 1).
 
 pages: PDF pages (1-based) of the book, e.g. "3-8" or "3,5,7-9"; skip: systems at the top of the first page that
 belong to the previous song. Every `per` pages go to one Codex call (run `jobs` at once) in its own empty temp folder,
@@ -31,6 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_tool as T  # noqa: E402
 
 MODEL, EFFORT = "gpt-6.1-terra", "medium"   # never inherit the global Codex config (it may be xhigh)
+THINK = False  # local model: let it reason before answering (Qwen3.5 / Gemma thinking templates)
+LLAMA = None   # --llama URL: a local llama-server (OpenAI chat API) instead of Codex; never a remote host
 
 PROMPT = """Do not read or search any files and do not run commands; use only the attached images and the text below.
 
@@ -85,8 +89,35 @@ def _dump(mscx, ids, bars, letters=None):
     return buf.getvalue()
 
 
+def _call_llama(prompt, images, answer, log, max_tokens=4096):
+    """One request to the local llama-server; the response JSON (timings, usage) goes to log."""
+    import base64
+    import urllib.request
+    answer.unlink(missing_ok=True)
+    content = [{"type": "image_url", "image_url": {"url": "data:image/png;base64,"
+                                                  + base64.b64encode(Path(i).read_bytes()).decode()}}
+               for i in images] + [{"type": "text", "text": prompt}]
+    body = {"messages": [{"role": "user", "content": content}], "max_tokens": max_tokens, "temperature": 0,
+            "chat_template_kwargs": {"enable_thinking": THINK}}   # thinking off (templates without it ignore it)
+    t = time.time()
+    try:
+        req = urllib.request.Request(LLAMA.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json"})
+        r = json.load(urllib.request.urlopen(req, timeout=3600))
+    except OSError as e:
+        log.write_text(f"{type(e).__name__}: {e}\n")
+        return False
+    text = r["choices"][0]["message"]["content"] or ""
+    log.write_text(json.dumps({"wall_s": round(time.time() - t, 1), "usage": r.get("usage"),
+                               "timings": r.get("timings"), "finish": r["choices"][0].get("finish_reason")}))
+    answer.write_text(text)
+    return any(x.strip().lower().startswith("covered") for x in text.splitlines())
+
+
 def _call(prompt, images, answer, log, model=MODEL, effort=EFFORT):
     """One Codex run; True when it wrote an answer that ends with the 'covered' line."""
+    if LLAMA:
+        return _call_llama(prompt, images, answer, log)
     answer.unlink(missing_ok=True)                 # never take a stale answer for a fresh one
     try:
         with tempfile.TemporaryDirectory(prefix="codex-") as tmp:   # empty folder: Codex sees only the images
@@ -147,7 +178,7 @@ def run_chunk(dump, pdf, chunk, out, skip, dpi, label, song, first, run=1, model
             (out / f"{stem}.usage.json").write_text(json.dumps({**_usage(log), "model": model, "effort": effort}))
             return (f"pages {a}-{b}{f' pass {run}' if run > 1 else ''}: {len(lines)} differences -> {answer} "
                     f"({_tokens(log)} tokens, {model} {effort})")
-        if attempt == 1:
+        if attempt == 1 and not LLAMA:
             time.sleep(120)
     answer.write_text("FAILED: see " + log.name + "\n")
     return f"pages {a}-{b}: FAILED (see {log}; last lines: {' / '.join(log.read_text().splitlines()[-2:])})"
@@ -164,6 +195,10 @@ def main(argv):
     if len(args) != 5:
         raise SystemExit(__doc__)
     mscx, ids, pdf, pages, out = args
+    global LLAMA
+    LLAMA = opts.get("llama")
+    if LLAMA and not LLAMA.startswith(("http://127.0.0.1", "http://localhost")):
+        raise SystemExit("--llama must be a local server (http://127.0.0.1:PORT)")
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     pages = sorted(set(_pages(pages)))

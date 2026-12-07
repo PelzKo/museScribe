@@ -1,7 +1,7 @@
 from .audiveris import Audiveris
 from .base import Engine, EngineResult
 from .clarity import Clarity
-from .pagewise import Homr, Mozart, Oemer, SmtFp, Transcoda
+from .pagewise import Homr, Legato, Mozart, Oemer, SmtFp, Transcoda
 
 KINDS: dict[str, type[Engine]] = {
     "audiveris": Audiveris,
@@ -11,6 +11,7 @@ KINDS: dict[str, type[Engine]] = {
     "transcoda": Transcoda,
     "smt-fp": SmtFp,
     "mozart": Mozart,
+    "legato": Legato,
 }
 
 

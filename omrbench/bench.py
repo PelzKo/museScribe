@@ -170,9 +170,14 @@ def _previous(bench_root: Path, this: Path) -> dict:
     runs = sorted((d for d in bench_root.iterdir() if d.is_dir() and d != this
                    and (d / "scores.json").exists()),
                   key=lambda d: (d / "scores.json").stat().st_mtime) if bench_root.is_dir() else []
-    if not runs:
+    data = None
+    while runs and data is None:
+        try:
+            data = json.loads((runs[-1] / "scores.json").read_text(encoding="utf-8"))
+        except ValueError:   # another bench is still writing it
+            runs.pop()
+    if data is None:
         return {}
-    data = json.loads((runs[-1] / "scores.json").read_text(encoding="utf-8"))
     return {"_id": runs[-1].name, **{(r["song"], r["truth"]): (r.get("edits") or {}).get("penalty")
                                     for r in data["rows"]}}
 

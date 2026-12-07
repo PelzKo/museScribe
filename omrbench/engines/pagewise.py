@@ -265,6 +265,37 @@ class ClarityStaff(PagewiseEngine):
             cmd += ["--beam-width", str(self.cfg["beam_width"])]
         return [*cmd, *images]
 
+class Legato(PagewiseEngine):
+    """LEGATO 2 (docker/legato): page images -> ABC -> MusicXML in the container. As a page engine its own
+    YOLO segmenter cuts the systems and the whole book is read chained (`--pages`); as a pipeline crop
+    recognizer (pipeline/recognizer.py) every crop is read on its own, or `chain: true` each staff group's
+    crops in system order, conditioned on the ones before. fp32 by default (the RTX 2070 has no bf16)."""
+    kind = "legato"
+    container_image = "legato"
+    container_exe = "legato"
+
+    def _args(self) -> list[str]:
+        a = ["--device", self.device, "--beam", str(int(self.cfg.get("beam", 1)))]
+        return a + (["--fp16"] if self.cfg.get("fp16") else [])
+
+    def batch_cmd(self, images, out_dir):
+        return [self.container_exe, "--out", out_dir, *self._args(), "--pages", *images]
+
+    def crops_cmd(self, images: list[Path], out_dir: Path) -> list:
+        return [self.container_exe, "--out", out_dir, *self._args(),
+                *(["--chain"] if self.cfg.get("chain") else []), *images]
+
+    def find_output(self, image, out_dir):
+        # --pages: only the whole-book merge is valid (Legato's merge_abc needs the first system's voice
+        # header, so the per-page files of pages 2+ come out empty); it stands for the first page.
+        # shortcut: pages 2+ are then logged as "failed", fix if page-level Legato results are ever needed
+        book = out_dir / "book.musicxml"
+        if book.exists():
+            return book if image.stem == min(p.stem for p in out_dir.glob("page*.png")) else None
+        p = out_dir / f"{image.stem}.musicxml"
+        return p if p.exists() else None
+
+
 class Mozart(KernPages):
     """Classic-CV floor: one treble staff at a time, its own text format."""
     kind = "mozart"

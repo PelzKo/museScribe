@@ -289,7 +289,8 @@ def penalty(pred_parts: list[etree._Element], truth_part: etree._Element,
             _bar_cost(_EMPTY, t, detail)
         return {"penalty": scratch, "from_scratch": scratch, "ratio": 1.0, "bars_insert": 0,
                 "bars_delete": 0, "bars_changed": sum(1 for t in truth if t != _EMPTY), "bars_to_fix":
-                sum(1 for t in truth if t != _EMPTY), "bars_truth": len(truth), "shift": 0, "by_cat": dict(+detail)}
+                sum(1 for t in truth if t != _EMPTY), "bars_truth": len(truth), "shift": 0, "by_cat": dict(+detail),
+                "bad_bars": {j + 1: {"part": 1} for j, t in enumerate(truth) if _bar_cost(_EMPTY, t)}}
     cost, path = _align(pred, truth)
     shift = 0
     s = _best_shift(pred, truth)
@@ -301,16 +302,21 @@ def penalty(pred_parts: list[etree._Element], truth_part: etree._Element,
     sections, pred = _octave_regions(pred, truth, path)
     detail: Counter = Counter(octave=sections)
     ins = dele = changed = 0
+    per_bar: dict[int, Counter] = {}    # output bar (1-based; truth bar for inserts) -> cost by category
     for i, j in path:
+        d: Counter = Counter()
         if i is None:
             ins += 1
-            detail["bars"] += 1
-            _bar_cost(_EMPTY, truth[j], detail)
+            d["bars"] += 1
+            _bar_cost(_EMPTY, truth[j], d)
         elif j is None:
             dele += 1
-            detail["bars"] += 1
-        elif _bar_cost(pred[i], truth[j], detail):
+            d["bars"] += 1
+        elif _bar_cost(pred[i], truth[j], d):
             changed += 1
+        detail.update(d)
+        if +d:
+            per_bar.setdefault(i + 1 if i is not None else j + 1, Counter()).update(+d)
     if shift:
         detail["shift"] += 1
     assert sum(detail.values()) <= cost, (dict(detail), cost)    # sections only ever save actions
@@ -320,7 +326,7 @@ def penalty(pred_parts: list[etree._Element], truth_part: etree._Element,
     return {"penalty": cost, "from_scratch": scratch, "ratio": cost / scratch if scratch else None,
             "bars_insert": ins, "bars_delete": dele, "bars_changed": changed,
             "bars_to_fix": ins + dele + changed, "bars_truth": len(truth), "shift": shift,
-            "by_cat": dict(+detail)}
+            "by_cat": dict(+detail), "bad_bars": {b: dict(c) for b, c in sorted(per_bar.items())}}
 
 
 # --------------------------------------------------------------------------- system items

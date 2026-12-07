@@ -39,6 +39,8 @@ IMAGES = {
                                                    "SMT_MODEL": "PRAIG/smt-grandstaff",
                                                    "SMT_REVISION": "fd3d512a64aab51ee4048435d44c0455d6cc0abd"}),
     "zeus": ("omrbench/zeus:c8569eb", "zeus", {"BASE_IMAGE": "omrbench/base:cuda11"}),
+    # LEGATO 2: gated weights baked in at build time (BuildKit secret hf_token, see build_cmd)
+    "legato": ("omrbench/legato:2.0-052c3b9", "legato", {"BASE_IMAGE": "omrbench/base:cpu"}),
     "mozart": ("omrbench/mozart:a51c9d7", "mozart", {"BASE_IMAGE": "omrbench/base:cpu"}),
     # layout component (P6): built on the Clarity image (Ultralytics + CUDA torch already there)
     "ola": ("omrbench/ola:2.0", "ola", {"BASE_IMAGE": "omrbench/clarity:c6bb8a4"}),
@@ -86,6 +88,9 @@ def build_cmd(name: str) -> list[str]:
     cmd = ["docker", "build", "-t", tag, "-f", str(REPO_DOCKER / ctx / "Dockerfile")]
     for k, v in args.items():
         cmd += ["--build-arg", f"{k}={v}"]
+    token = Path(os.environ.get("HF_TOKEN_PATH", Path.home() / ".cache" / "huggingface" / "token"))
+    if token.exists():   # gated Hugging Face weights (legato); unused secrets are ignored
+        cmd += ["--secret", f"id=hf_token,src={token}"]
     return cmd + [str(REPO)]
 
 

@@ -15,7 +15,7 @@ work dirs copied into `h71`, reassembled with unchanged code; current truths). T
 the old metric: +980 = grace 219, hairpin ends 181, slur ends 177, technique (stopped) 164, ties without stop 59,
 bowings 41, lyric syllabic / melisma 34, ornaments 33, pedals 27, dashes 16, arpeggios 14, glissandi 7, chord
 degrees 7. User answers of the same day: section 3, "Answers". Accepted the same day (section 5): staff order /
-short names / key fix (neutral), D2, D9, D12, D7, D1, D4: D4 on drum books (-11) and Ghost vector hairpins (-29): `r82-ref` = 9 665. 2026-11-26: singer labels S12 (section 5): **current reference `r83-lab2` = 9 629** (Anastasia 6 948, Ghost 2 681; copied into `results/<show>/<song>/`).
+short names / key fix (neutral), D2, D9, D12, D7, D1, D4: D4 on drum books (-11) and Ghost vector hairpins (-29): `r82-ref` = 9 665. 2026-11-26: singer labels S12 (section 5): `r83-lab2` = 9 629 (Anastasia 6 948, Ghost 2 681; copied into `results/<show>/<song>/`). 2026-12-07: percussion staves take homr's bars first (P6, section 5): **current reference `r84-perc` = 9 527** (not yet copied into `results/<show>/<song>/`).
 Born-digital books (Ghost, Anastasia piano reduction): what the PDF itself gives and the pipeline does not read is in
 `docs/BORN_DIGITAL_IMPROVEMENTS.md` (B1-B13, TB1-TB4; sharpens D1, K2, K9, S1, P2).
 
@@ -242,7 +242,7 @@ Totals are comparable only inside one block; the blocks differ in songs, truths 
 | 2026-11-01/02 | `r4-t` 11 026 (truth marcatos +64) -> `r4-ref` 11 259 (`playtech`, `instrument` scored +233) -> `r4-k` 10 662 -> `r5-b` 9 766 | metric additions |
 | 2026-11-02, + Anastasia 3 | `r6-ref` 13 735 -> `r6-a3` 13 060 -> `r12-a` 11 998 | song 3 linked |
 | 2026-11-09, 12 songs | `r13-ref` 13 863 -> `r14-h70` 13 555 -> `r14-h71` 12 243 -> ... -> `r69-a` **9 111** | song 5 added, `plainArticulation` flags of songs 1 / 2 / 4 / 4A removed, Klavierauszug piano not scored |
-| 2026-11-15, 13 songs, metric M1-M4 | `r70-ref` 9 941 -> `r71-d2` 9 912 -> `r72-d9` 9 852 -> `r73-d12` 9 837 -> `r78-ref` 9 748 (+ D7, D1) -> `r79-d4` 9 705 -> `r82-ref` 9 665 -> `r83-lab2` **9 629** | 5A added (work dirs from run `20261114-102221` in `h71`), truths of 3 / 5 / 5A fixed by the user, grace notes / curve ends / lyric syllabic / ornaments scored (+980 on the same outputs) |
+| 2026-11-15, 13 songs, metric M1-M4 | `r70-ref` 9 941 -> `r71-d2` 9 912 -> `r72-d9` 9 852 -> `r73-d12` 9 837 -> `r78-ref` 9 748 (+ D7, D1) -> `r79-d4` 9 705 -> `r82-ref` 9 665 -> `r83-lab2` 9 629 -> `r84-perc` **9 527** | 5A added (work dirs from run `20261114-102221` in `h71`), truths of 3 / 5 / 5A fixed by the user, grace notes / curve ends / lyric syllabic / ornaments scored (+980 on the same outputs) |
 
 ## 5. What worked (accepted)
 
@@ -273,6 +273,12 @@ Singer labels of the vocal scores, 2026-11-26 (Anastasia 7 / 8 transcription)
   Black Marketeer #3 and Group 2: workbook truth cells Black Marketeer #3=Frauen, Group 2=Frauen, Group 1=Männer
   (was Frauen + Männer) and `male_voices: [Dmitry, Vlad, Group 1]`. Ghost 4 Sam -3, Anastasia 4 Männer -26,
   Frauen -7. A label naming several singers by number ("DRUNKS 2 & 4") still needs `singer_groups`.
+
+Percussion staves, 2026-12-07 (Legato 2 evaluation, `results/legato-eval/REPORT.md`)
+- P6 **-102** (`r84-perc` = 9 527, worst part +6 Ghost 20 Drums): percussion staves take the crop reader's (homr's)
+  bars first, Audiveris second (`percussion_prefer: crop`, now the default; `audiveris` = old rule, bench entry
+  `pipeline-audiveris-perc`). Anastasia 4 Schlagzeug -68, Kastagnetten -11. R49's +180 for the same idea was
+  measured before the kit repairs (R45) existed.
 
 Marks placed by image x (homr `imgpos`), the pattern that paid most in November
 - R51 `.omr` articulations onto homr notes by x (staccatos only from ctx-grade 0.8; kit accents too): **-263**.
@@ -343,7 +349,7 @@ Metric-neutral user requests, done (2026-11-11 / 12)
 | `.omr` marks naively on keyboards / drum books (R40) | keyboards +176, drums +11 | cue staves, vocal line; see D2 |
 | Marcato from the `.omr` shape (R46) | +1 | Audiveris reads the same accent; only homr's token or a crop shape check could tell |
 | Audiveris staccatos copied (R5 `r7-a`, R50c) | -4 with parts +13 / +12 | made-up dots; use grade 0.8 by x (R51) |
-| homr bars first on percussion staves (R49) | +180 (second candidate +60) | Audiveris first is better there |
+| homr bars first on percussion staves (R49) | +180 (second candidate +60) | Audiveris first is better there. Re-measured 2026-12-07 on `r83-lab2` (`pipeline-homr-perc`, `by_type: {drums: {percussion_prefer: crop}}`): **-102 on all 13 songs, worst part +6**: accepted as P6, default since `r84-perc` |
 | Kit rebuild also on equal hits (R45h); kit accents by onset (kacc) | +33; +20 / +6 | filled readings beat x-placed onsets; carry accents by x |
 | Kit default for the lower staff (R45d); unpitched bars to the kit (R68) | +0; +0 / +10 | the kit bars there do not match the truth anyway |
 | Cut mark split off any following text (R45g-a) | +313 | only when the rest is dynamics |
@@ -362,6 +368,13 @@ Metric-neutral user requests, done (2026-11-11 / 12)
 | homr 0.7.1 as a plain bump; margin-3 crops | +253; song 1 538 against 413 | see R49; retry order 5, 4, 3 is right |
 | sheet_reader as engine or per-bar vote | 6 440 against 1 387 | ERRORS section 5 |
 | Zeus, SMT, Clarity, Oemer as readers; OLA, EasyOCR, docTR, Paddle, Qwen as components; fp16 homr on GPU | all worse than homr on CPU + Audiveris + Tesseract | `docs/PLAN.md` section 7, `docs/engine-benchmark.md` |
+| Legato 2 (2026-12-07, report `results/legato-eval/REPORT.md`, engine `legato`, crop reader `recognizer: legato`): raw whole-book reading | Anastasia 4 15 840 / Ghost 20 6 136, against homr 11 580 / 5 743 and Audiveris 18 187 / 5 620 | between homr and Audiveris on scans, last on Ghost; 57 min for one 7-page book on the RTX 2070 (fp32, no bf16) |
+| Legato 2 as crop reader in homr's slot (A4 + G20, base 4 466) | replace homr +5 290; homr where Legato fails +4 919; chained with the earlier systems as prefix +5 349; repairs off 14 146 against homr's 9 739 | homr reads pitched staves better (bar-aligned note F1 Violine 1 0.90 / 0.68, Keyboard 2 0.75 / 0.49, Ghost piano 0.92 / 0.69), articulations worse |
+| Legato 2 in the per-bar vote with homr (`ensemble: [legato]`) | agree +280; fallback +40; agree-keep +216; weighted +142; only on drum books +45 | a second reader that is worse on pitched staves only adds wrong candidates |
+| Legato 2 on percussion staves (`by_type: {drums: ...}`, `percussion_prefer: crop`) | +42 (Schlagzeug +23, Ghost Drum Kit +29) | Legato's much better bar-aligned F1 on percussion (Schlagzeug 0.64 / 0.07, Pauken 0.89 / 0.37) does not survive the assembly; per-book choice only helps Ghost Guitar (-18) |
+| Local VLM as reviewer instead of Codex (2026-12-07, `results/local-review/REPORT.md`; Anastasia 5 `base1`, bar-level labels from `edits.bad_bars`) | Qwen3.5-4B per system: P 0.13 / R 0.25 (chance level; Codex terra 0.82 / 0.65, astra 0.83 / 0.75 on the same books); Qwen2.5-VL-7B echoes the transcription; thinking runs into the token cap | none of Qwen3.5-4B / 9B, Gemma 4 E4B, Qwen2.5-VL-7B reads pitch from a 300 dpi bar crop (0-2 of 25 bars, homr 23) |
+| Local VLM reading dynamics per bar (Qwen3.5-4B / 9B, 626 bars of 6 books) | where model and pipeline differ: model right 15 / 12, pipeline right 6 / 5; without the final `sfzp` / `sffz` bars 6 / 6 and 6 / 5 | finds as many missed dynamics as it invents; crops must stop below the system above, multi-rest bars skipped |
+| Legato 2 failure modes | rest-only systems repeat `z8 \|` up to max_length (51 of 1 164 crops, up to 11 of 69 systems per book); `merge_abc` needs the first system's voice header, so per-page ABC of pages 2+ converts to nothing | the adapter treats max_length as a failure; `Legato.find_output` takes only the whole-book merge |
 | D4 add-only, no overlap suppression (`r74-d4b`); with removal but no suppression (`r77-d4x`) | -1; -11 with Klarinette 2 +8 | `fz` inside `sfz`, `p` inside `mp`: two tokens from one glyph |
 | D6 top-most-staff rule across instruments (simulated on `r71-d2`) | truths keep 573, lack 260 of the dynamics a higher part has | the truths do not follow it (asked the user) |
 | A second `.omr` dynamic (grade >= 0.8) in a bar that has one (simulated 2026-11-15) | 31 right / 33 wrong | the bar's own dynamic is often the same glyph read as another token; needs the detector (D4) |

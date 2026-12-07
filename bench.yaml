@@ -26,6 +26,7 @@ engines:
   pipeline:               # audiveris-meta layout + homr per staff group + repairs
     type: pipeline
     prefer: auto          # scans: crop (recognizer) bars first; vector PDFs: audiveris bars first
+    # percussion_prefer: crop   # percussion staves: crop reader's bars first (default; `audiveris` = old rule)
     # recognizer: homr    # crop recognizer (pipeline/recognizer.py)
     # auto_beam: true     # beam unbeamed eighths and shorter by beat (else MuseScore shows flags)
     # max_wedge_bars: 2   # hairpins longer than this are misread pairings and dropped
@@ -80,6 +81,23 @@ engines:
   pipeline-smt-raw: {type: pipeline, recognizer: smt-sys, repairs: false}
   pipeline-transcoda-raw: {type: pipeline, recognizer: transcoda, repairs: false}
   pipeline-clarity-raw: {type: pipeline, recognizer: clarity, repairs: false}
+  # LEGATO 2 (2026-12, docker/legato; gated weights, Llama 3.2 licence). Crop variants are read from existing
+  # work dirs: scripts/read_crops.py --reader legato [--engine pipeline-legato-chain], then reassemble.
+  pipeline-legato: {type: pipeline, recognizer: legato, crop_source: crops-legato}            # replace homr
+  pipeline-legato-fb: {type: pipeline, recognizer: legato, crop_source: [crops-legato, crops]}  # homr where legato failed
+  pipeline-legato-chain: {type: pipeline, recognizer: legato, legato: {chain: true}, crop_source: crops-legato-chain}
+  pipeline-legato-raw: {type: pipeline, recognizer: legato, crop_source: crops-legato, repairs: false}
+  pipeline-legato-ens: {type: pipeline, ensemble: [legato]}                                   # homr + legato per-bar vote
+  pipeline-legato-ensfb: {type: pipeline, ensemble: [legato], ensemble_pick: fallback}     # legato only where neither fills the bar
+  pipeline-legato-enskeep: {type: pipeline, ensemble: [legato], ensemble_pick: agree-keep}
+  pipeline-legato-ensw: {type: pipeline, ensemble: [legato], ensemble_weights: {crop: 0.9, audiveris: 0.5, "alt:legato": 0.7}}
+  # per-book choice (by_type, reassembly only): legato on drum books, percussion staves from the crop reader
+  pipeline-drums-legato: {type: pipeline, by_type: {drums: {crop_source: [crops-legato, crops], percussion_prefer: crop}}}
+  pipeline-drums-legato-ens: {type: pipeline, by_type: {drums: {ensemble: [legato]}}}
+  pipeline-audiveris-perc: {type: pipeline, percussion_prefer: audiveris}   # old default: Audiveris bars first on percussion staves
+  legato:                 # LEGATO 2 whole book: its own YOLO systems, read chained over all pages (GPU fp32)
+    type: legato
+    # beam: 1               # greedy (repo default); fp16: false (bf16 weights, no bf16 on the 2070)
   clarity:                # Clarity-OMR, whole PDF -> MusicXML; piano-tuned (container only)
     type: clarity
     # beam_width: 5         # default 5; 2 is ~2x faster on CPU

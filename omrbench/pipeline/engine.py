@@ -395,7 +395,8 @@ class Pipeline(Engine):
         plans = A.plan_systems(pages, aud_bars, crop_bars, D, prefer, stats, raw=not repairs, extra_votes=votes,
                                  alts=alts, pick_mode=self.cfg.get("ensemble_pick", "agree"),
                                  weights=self.cfg.get("ensemble_weights"), song_time=song_time,
-                                 vector_bars=None if is_scan(sample.pdf) else SL.read_all_systems(sample.pdf, pages))
+                                 vector_bars=None if is_scan(sample.pdf) else SL.read_all_systems(sample.pdf, pages),
+                                 perc_crop=self.cfg.get("percussion_prefer", "crop") == "crop")
         A.tag_read_dynamics(plans)              # D9: the dynamics homr / the Audiveris export read
         if not is_scan(sample.pdf) and sample.score_type != "piano_reduction":
             drums = sample.score_type == "drums"
@@ -557,6 +558,9 @@ class Pipeline(Engine):
                  f"{dict(stats.bars)}; {stats.multirest_bars_added} multi-rest and "
                  f"{stats.alignment_bars_added} alignment rest bars added")
         self.last_plans = plans
+        if workdir:
+            # shortcut: one bars.json per work dir, a later reassembly overwrites it; per-run copies if runs differ
+            (workdir / "bars.json").write_text(json.dumps(A.bar_index(plans, pages)))
         summary = {**stats.to_dict(), "divisions": D,
                    "systems_bars": [p.n for p in plans],
                    "instruments": [i["name"] for i in instruments],
@@ -592,7 +596,23 @@ class Pipeline(Engine):
 
     def reassemble(self, sample: Sample, workdir: Path):
         """Re-run only the assembly on an existing work dir (development aid).
-        Returns (score, summary, split files)."""
+        Returns (score, summary, split files). `by_type: {<score type> | scan | vector: {options}}`
+        overrides options per book (per-book reader choice, e.g. drums: {crop_source: crops-legato})."""
+        over = {}
+        for key, opts in (self.cfg.get("by_type") or {}).items():
+            if key == sample.score_type or key == ("scan" if is_scan(sample.pdf) else "vector"):
+                over.update(opts)
+        if not over:
+            return self._reassemble(sample, workdir)
+        # shortcut: by_type only on reassembly (crops already read); transcribe still uses one recognizer
+        base = self.cfg
+        self.cfg = {**base, **over}
+        try:
+            return self._reassemble(sample, workdir)
+        finally:
+            self.cfg = base
+
+    def _reassemble(self, sample: Sample, workdir: Path):
         omr_src = workdir / "audiveris" / "out"
         pages = layout.load(omr_src)
         self.regroup(sample, pages)
@@ -601,10 +621,21 @@ class Pipeline(Engine):
             images = rasterize(sample.pdf, workdir.parent.parent / "_pages" / sample.id / f"{dpi}dpi", dpi=dpi)
             self.add_ocr_text(pages, images, workdir / "ocr", sample.pdf)
         roots = {}
-        # the main crop before its retries with smaller margins (s01-g1 before s01-g1-m4)
-        for f in sorted((workdir / "crops").glob("s*-g*.musicxml"), key=lambda f: (len(f.stem), f.stem)):
-            k, g = f.stem[1:].split("-g")
-            key = (int(k) - 1, int(g.split("-")[0]) - 1)
-            roots.setdefault(key, musicxml.load(f))
+        # `crop_source`: crop folders to read, first one with a crop wins (e.g. [crops-legato, crops]:
+        # another reader's crops, homr's where it failed); the main crop before its retries with
+        # smaller margins (s01-g1 before s01-g1-m4)
+        src = self.cfg.get("crop_source") or ["crops"]
+        for d in [src] if isinstance(src, str) else src:
+            got = {}
+            for f in sorted((workdir / d).glob("s*-g*.musicxml"), key=lambda f: (len(f.stem), f.stem)):
+                k, g = f.stem[1:].split("-g")
+                key = (int(k) - 1, int(g.split("-")[0]) - 1)
+                if key in roots or key in got:
+                    continue
+                try:
+                    got[key] = musicxml.load(f)
+                except Exception as e:  # noqa: BLE001 - an unreadable crop is no reading
+                    LOG.debug(f"{d}/{f.name}: {e}")
+            roots.update(got)
         stats = A.Stats()
         return self.assemble(sample, pages, sorted(omr_src.rglob("*.mxl")), roots, stats, workdir)
