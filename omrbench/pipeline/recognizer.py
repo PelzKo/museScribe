@@ -8,7 +8,7 @@ the other groups go to the `fallback` recognizer.
 Recognizers: `homr` (any group); `zeus` (single staves and grand staves, a model for each); `clarity`
 (Clarity-OMR's staff reader on single staves and grand staves split in two);
 the pianoform kern models on grand staves (2-staff groups): `smt-sys` (SMT system-level
-grand-staff model), `transcoda`, `smt-fp` (page models, here on one system).
+grand-staff model), `transcoda`, `smt-fp` (page models, here on one system); `legato` (LEGATO 2, any group).
 
 Config (bench.yaml): `recognizer: homr` (default) and `fallback: homr` in the pipeline
 entry; a recognizer's own options under its name (`homr: {workers: auto, threads: 2}`).
@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 from .. import log as logmod
-from ..engines.pagewise import ClarityStaff, Homr, SmtFp, SmtSys, Transcoda, Zeus
+from ..engines.pagewise import ClarityStaff, Homr, Legato, SmtFp, SmtSys, Transcoda, Zeus
 from ..monitor import RunStats, run_monitored
 
 
@@ -149,6 +149,24 @@ class ZeusRecognizer(BatchRecognizer):
         return self.output(img, crop_dir)
 
 
+class LegatoRecognizer(BatchRecognizer):
+    """LEGATO 2 on any staff group. `chain: true`: one call per staff-group index, crops in system
+    order, each read conditioned on the ABC of the ones before (as Legato reads a page)."""
+    staves = None
+
+    def commands(self, jobs, crop_dir):
+        if not self.engine.cfg.get("chain"):
+            return [(jobs, self.engine.crops_cmd([j[3] for j in jobs], crop_dir))]
+        out = []
+        for gi in sorted({j[1] for j in jobs}):
+            part = sorted((j for j in jobs if j[1] == gi), key=lambda j: j[0])
+            out.append((part, self.engine.crops_cmd([j[3] for j in part], crop_dir)))
+        return out
+
+    def written(self, img, crop_dir):
+        return self.output(img, crop_dir)
+
+
 class WithFallback:
     """`main` on the staff groups it reads, `fallback` on the others."""
 
@@ -172,7 +190,8 @@ class WithFallback:
 
 
 BATCH = {"zeus": (ZeusRecognizer, Zeus), "clarity": (ZeusRecognizer, ClarityStaff), "smt-sys": (BatchRecognizer, SmtSys),
-         "transcoda": (BatchRecognizer, Transcoda), "smt-fp": (BatchRecognizer, SmtFp)}
+         "transcoda": (BatchRecognizer, Transcoda), "smt-fp": (BatchRecognizer, SmtFp),
+         "legato": (LegatoRecognizer, Legato)}
 KNOWN = ["homr", *BATCH]
 
 

@@ -288,13 +288,15 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                  stats: Stats, raw: bool = False, extra_votes: dict | None = None,
                  alts: dict | None = None, pick_mode: str = "agree",
                  weights: dict | None = None, song_time: list | None = None,
-                 vector_bars: dict | None = None) -> list[SysPlan]:
+                 vector_bars: dict | None = None, perc_crop: bool = False) -> list[SysPlan]:
     """raw: the crop reader's bars as read (no vote with Audiveris, no repairs); Audiveris
     bars only for groups whose crop failed. For comparing readers without homr tuning.
     extra_votes: {system index: bar count} of another layout provider (OLA), one more vote.
     alts: {reader name: crop bars like `crop`} of more crop readers (ensemble). Their bars join the
     candidates of systems where they read the planned bar count; among the candidates that fill
     their bar, the one that agrees most with all others wins (ties: crop, audiveris, alts).
+    perc_crop: percussion staves take the crop reader's bars first (default: Audiveris first; homr
+    reads them as pitched, LEGATO 2 reads them well).
     pick_mode "agree": score = own weight + sum of other readings' weight x agreement (weights per
     source: crop, audiveris, alt:<name>; default 1); "fallback": alts only where neither crop nor
     Audiveris fills the bar; "agree-keep": like agree, the crop reading always takes part."""
@@ -452,8 +454,8 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                 # homr reads percussion staves as pitched (often with a C clef): its bars only
                 # where Audiveris lacks the system's bar count (Ghost 20 Drums: 1180 vs 695 notes;
                 # homr 0.7.1, two voices: homr first +180, homr as second candidate +60)
-                order = ["audiveris", "crop"]
-                hb = None if ab else hb and [B.to_unpitched(b) for b in hb]
+                order = ["crop", "audiveris"] if perc_crop else ["audiveris", "crop"]
+                hb = None if ab and not perc_crop else hb and [B.to_unpitched(b) for b in hb]
             options = {"crop": hb, "audiveris": ab}
             alt_opts = {f"alt:{name}": [B.to_unpitched(b) for b in v] if perc else v
                         for name, d in (alts or {}).items() if (v := d.get((k, gi))) and len(v) == n}

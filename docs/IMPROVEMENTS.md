@@ -343,7 +343,7 @@ Metric-neutral user requests, done (2026-11-11 / 12)
 | `.omr` marks naively on keyboards / drum books (R40) | keyboards +176, drums +11 | cue staves, vocal line; see D2 |
 | Marcato from the `.omr` shape (R46) | +1 | Audiveris reads the same accent; only homr's token or a crop shape check could tell |
 | Audiveris staccatos copied (R5 `r7-a`, R50c) | -4 with parts +13 / +12 | made-up dots; use grade 0.8 by x (R51) |
-| homr bars first on percussion staves (R49) | +180 (second candidate +60) | Audiveris first is better there |
+| homr bars first on percussion staves (R49) | +180 (second candidate +60) | Audiveris first is better there. Re-measured 2026-12-07 on `r83-lab2` (`pipeline-homr-perc`, `by_type: {drums: {percussion_prefer: crop}}`): **-102 on all 13 songs, worst part +6, passes the rule**; not the default yet (user decides) |
 | Kit rebuild also on equal hits (R45h); kit accents by onset (kacc) | +33; +20 / +6 | filled readings beat x-placed onsets; carry accents by x |
 | Kit default for the lower staff (R45d); unpitched bars to the kit (R68) | +0; +0 / +10 | the kit bars there do not match the truth anyway |
 | Cut mark split off any following text (R45g-a) | +313 | only when the rest is dynamics |
@@ -362,6 +362,11 @@ Metric-neutral user requests, done (2026-11-11 / 12)
 | homr 0.7.1 as a plain bump; margin-3 crops | +253; song 1 538 against 413 | see R49; retry order 5, 4, 3 is right |
 | sheet_reader as engine or per-bar vote | 6 440 against 1 387 | ERRORS section 5 |
 | Zeus, SMT, Clarity, Oemer as readers; OLA, EasyOCR, docTR, Paddle, Qwen as components; fp16 homr on GPU | all worse than homr on CPU + Audiveris + Tesseract | `docs/PLAN.md` section 7, `docs/engine-benchmark.md` |
+| Legato 2 (2026-12-07, report `results/legato-eval/REPORT.md`, engine `legato`, crop reader `recognizer: legato`): raw whole-book reading | Anastasia 4 15 840 / Ghost 20 6 136, against homr 11 580 / 5 743 and Audiveris 18 187 / 5 620 | between homr and Audiveris on scans, last on Ghost; 57 min for one 7-page book on the RTX 2070 (fp32, no bf16) |
+| Legato 2 as crop reader in homr's slot (A4 + G20, base 4 466) | replace homr +5 290; homr where Legato fails +4 919; chained with the earlier systems as prefix +5 349; repairs off 14 146 against homr's 9 739 | homr reads pitched staves better (bar-aligned note F1 Violine 1 0.90 / 0.68, Keyboard 2 0.75 / 0.49, Ghost piano 0.92 / 0.69), articulations worse |
+| Legato 2 in the per-bar vote with homr (`ensemble: [legato]`) | agree +280; fallback +40; agree-keep +216; weighted +142; only on drum books +45 | a second reader that is worse on pitched staves only adds wrong candidates |
+| Legato 2 on percussion staves (`by_type: {drums: ...}`, `percussion_prefer: crop`) | +42 (Schlagzeug +23, Ghost Drum Kit +29) | Legato's much better bar-aligned F1 on percussion (Schlagzeug 0.64 / 0.07, Pauken 0.89 / 0.37) does not survive the assembly; per-book choice only helps Ghost Guitar (-18) |
+| Legato 2 failure modes | rest-only systems repeat `z8 \|` up to max_length (51 of 1 164 crops, up to 11 of 69 systems per book); `merge_abc` needs the first system's voice header, so per-page ABC of pages 2+ converts to nothing | the adapter treats max_length as a failure; `Legato.find_output` takes only the whole-book merge |
 | D4 add-only, no overlap suppression (`r74-d4b`); with removal but no suppression (`r77-d4x`) | -1; -11 with Klarinette 2 +8 | `fz` inside `sfz`, `p` inside `mp`: two tokens from one glyph |
 | D6 top-most-staff rule across instruments (simulated on `r71-d2`) | truths keep 573, lack 260 of the dynamics a higher part has | the truths do not follow it (asked the user) |
 | A second `.omr` dynamic (grade >= 0.8) in a bar that has one (simulated 2026-11-15) | 31 right / 33 wrong | the bar's own dynamic is often the same glyph read as another token; needs the detector (D4) |
