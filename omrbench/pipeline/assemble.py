@@ -1634,7 +1634,10 @@ def _multirest_evidence(pt: T.PageText, by_sys: dict) -> None:
             i = _bar_at(plan, cx)
             l, r = plan.xs[i]
             if l + 0.2 * (r - l) <= cx <= r - 0.2 * (r - l):
-                plan.mr.setdefault(i, ("count", n, n))
+                old = plan.mr.setdefault(i, ("count", n, n))
+                if old[0] == "range" and old[2] - old[1] + 1 != n and old[2] >= n:
+                    # "81-84" read as "1-84" (OCR lost a digit): the count wins, the end stays
+                    plan.mr[i] = ("range", old[2] - n + 1, old[2])
 
 
 def _multirest_counts(plans: list[SysPlan], crop: dict, stats: Stats) -> dict[tuple[int, int], int]:

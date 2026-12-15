@@ -207,6 +207,24 @@ def _is_lyrics(ln: Line) -> bool:
     return all(a.role == "Lyrics" or a.kind in ("syllable", "hyphen") for a in ln.atoms)
 
 
+_TEMPO_END = re.compile(r'(?:[=:"“”]|\bJ|♩|\bq)\s*$')
+
+
+def _tempo_number(ln: Line, t: str, page_lines: list[Line], il: float) -> bool:
+    """A lone number just right of a tempo text on its row ('Driven, tense "2"' + '92'),
+    or repeated at the end of it ('... "2" J: 92'): a metronome value OCR split off."""
+    for o in page_lines:
+        if o is ln or not (o.top < ln.bottom and ln.top < o.bottom) or o.x >= ln.x:
+            continue
+        if not re.search(r"[^\W\d_]{3,}", o.text):
+            continue
+        if o.right <= ln.x + il and ln.x - o.right < 6 * il and _TEMPO_END.search(o.text):
+            return True
+        if re.search(r"[=:]\s*" + re.escape(t) + r"\s*$", o.text):
+            return True
+    return False
+
+
 def _prose(text: str) -> bool:
     """Dialogue: a sentence, not a direction ("(+1 SOP 8va)", "cresc.")."""
     t = text.strip()
@@ -430,6 +448,8 @@ def classify(page: Page, vocal: bool = False, running: set[str] | None = None) -
         elif lm := LETTERED.match(t.replace(" ", "")):
             res.lettered.append((pl, (int(lm.group(1)), lm.group(2))))
         elif NUMBER.match(t):
+            if above and _tempo_number(ln, t, page_lines, il):
+                continue        # 'tense "2" J=92' with the note glyph lost: no rest count
             if above and ln.x < staff.left + 4 * staff.interline:
                 res.rehearsals.append((pl, t))       # boxed number at the system start
             else:
