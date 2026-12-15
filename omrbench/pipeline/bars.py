@@ -816,7 +816,7 @@ def restaff(sources: list[tuple[Bar, list[int]]]) -> Bar:
                         c2.set("number", str(mapping[s]))
                         a.append(c2)
                 if len(a):
-                    extras.append((cur, mapping[int(a[0].get("number"))], a))
+                    extras.append((cur, int(a[0].get("number")), a))   # number already mapped above
     n = new_no
     out = Bar([], src_name, max(n, 1), clefs, key, time,
               max((b.multirest for b, _ in sources), default=0),

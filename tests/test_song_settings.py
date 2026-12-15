@@ -350,3 +350,10 @@ def test_numbered_singers_are_no_spellings_of_each_other():
     plans = [NS(singers={(0, 0): [(0, "DRUNK 3"), (0, "DRUNK 3")], (0, 1): [(0, "DRUNK 1")]})]
     assert A._canonical_singers(plans)["DRUNK 1"] == "DRUNK 1"
     assert A._known("DRUNK 1", {"DRUNK 3"}) == "DRUNK 1"
+
+
+def test_lettered_bars_before_bar_one():
+    """No. 19: printed intro bars A-D (4/4) before bar 1 (3/4) = letters 0A-D, no pickup."""
+    spec = bar_map("0A: 4/4, 1: 3/4")
+    pos = A.song_positions(spec, [(0, c) for c in "ABCD"], False, 6)
+    assert pos == ["4/4"] * 4 + ["3/4"] * 2

@@ -473,8 +473,9 @@ class Pipeline(Engine):
         if repairs:
             A.expand_multirests(plans, crop_bars, D, stats)
         if repairs and self.cfg.get("align_bar_numbers", True):
-            # the song's last bar: workbook `bars` counts a pickup bar ("0:" in the time row) too
-            pickup = any(b == 0 for b, _, _ in song_time) if song_time else None
+            # the song's last bar: workbook `bars` counts a pickup bar ("0:" in the time row) too;
+            # "0A:" is a lettered bar before bar 1 (No. 19's printed A-D), not a pickup
+            pickup = any(b == 0 and not ltr for b, ltr, _ in song_time) if song_time else None
             end = int(sample.meta["song_bars"]) - bool(pickup) if sample.meta.get("song_bars") else None
             A.align_bars(plans, D, stats, LOG, letter_list(sample.meta["song_letters"])
                          if sample.meta.get("song_letters") else None, end, pickup)
