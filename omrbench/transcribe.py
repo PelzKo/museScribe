@@ -101,11 +101,25 @@ def find_musescore(configured: str | None) -> str | None:
     return str(WINDOWS_MUSESCORE) if WINDOWS_MUSESCORE.exists() else None
 
 
+def saved_in_full(mscz: Path, src: Path) -> bool:
+    """The .mscz can be read and holds every note of the MusicXML it was made from."""
+    try:
+        with zipfile.ZipFile(mscz) as z:
+            if z.testzip():
+                return False
+            score = etree.fromstring(z.read(next(n for n in z.namelist() if n.endswith(".mscx"))))
+        want = sum(n.find("rest") is None for n in musicxml.load(src).iter("note"))
+    except (OSError, zipfile.BadZipFile, StopIteration, etree.XMLSyntaxError):
+        return False
+    return sum(1 for _ in score.iter("Note")) == want
+
+
 def to_mscz(src: Path, out: Path, exe: str) -> bool:
     """Convert with the MuseScore CLI; a Windows MuseScore (from WSL) gets Windows paths.
 
     Returns False if MuseScore only saved it with -f (it calls a score "corrupted" when
-    parts differ in bar count or bar length, and fills the gaps itself).
+    parts differ in bar count or bar length, and fills the gaps itself). A crash after the file
+    was saved in full (seen while MuseScore closes) counts as saved.
     """
     def arg(p: Path) -> str:
         if not exe.lower().endswith(".exe"):
@@ -117,6 +131,9 @@ def to_mscz(src: Path, out: Path, exe: str) -> bool:
         r = subprocess.run([exe, *(["-f"] if force else []), "-o", arg(out), arg(src)],
                            capture_output=True, text=True, timeout=600)
         if r.returncode == 0 and out.exists():
+            return not force
+        if out.suffix == ".mscz" and saved_in_full(out, src):
+            LOG.warning(f"{out.name}: MuseScore crashed after saving (exit {r.returncode}); the file is complete")
             return not force
     raise RuntimeError(f"MuseScore exit {r.returncode}: {(r.stderr or r.stdout).strip()[-300:]}")
 
@@ -186,6 +203,7 @@ def combine(files: list[tuple[str, Path]], out: Path, layout: dict | None = None
     layout = layout or {}
     order = staff_order(labels, files_of, layout.get("staff_order") or [])
     score = musicxml.merge_parts(roots, order)
+    musicxml.pad_parts(score)
     labels = [labels[i] for i in order]
     short = layout.get("short_names") or {}
     # title/credits of the first piece don't describe the combination

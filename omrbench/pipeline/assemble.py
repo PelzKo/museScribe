@@ -2966,6 +2966,12 @@ def write_score(parts: list[OutPart], times: list, credits: list[T.Line], D: int
                 B.rewind_voices(bar, length)
                 while B.cut_long_bar(bar, length):     # each voice segment that ends past the bar
                     pass
+                if B.settle_voices(bar, length, D):
+                    B.settle_voices(bar, length, D)        # a cut note can leave another tuplet incomplete
+                    if beam:
+                        B.auto_beam(bar, t, D)
+                    if stats is not None:
+                        stats.notes.append(f"{p.name}: bar {g + 1} laid out again (voices overlapped or did not fit)")
             B.attach_wedges(bar)
             if bar.source == "crop" and bar.read_key is not None and key is not None and not perc \
                     and bar.read_key != key and abs(int(bar.read_key) - int(key)) < 7:

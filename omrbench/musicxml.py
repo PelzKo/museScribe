@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import re
 import zipfile
+from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -154,6 +155,51 @@ def merge_parts(roots: list[etree._Element], order: list[int] | None = None) -> 
         part_list.append(sp)
         out.append(part)
     return out
+
+
+def pad_parts(score: etree._Element) -> int:
+    """Parts with fewer bars than the longest one get rest bars at the end: MuseScore calls a score with
+    parts of different length corrupt. Returns the number of bars added."""
+    parts = {p: p.findall("measure") for p in score.findall("part")}
+    longest = max(parts.values(), key=len, default=[])
+    times, beats = [], Fraction(4)
+    for m in longest:
+        t = m.find("attributes/time")
+        if t is not None and t.findtext("beats") and t.findtext("beat-type"):
+            beats = sum(Fraction(b) for b in t.findtext("beats").split("+")) * 4 / Fraction(t.findtext("beat-type"))
+        times.append((t, beats))
+    added, ends = 0, Counter()
+    for ms in parts.values():
+        ends.update(ms[-1].xpath("barline[@location='right'][not(repeat)]/bar-style/text()") if ms else [])
+    for p, ms in parts.items():
+        D = int(next((d.text for m in reversed(ms) for d in m.findall("attributes/divisions")), "1"))
+        staves = int(p.findtext("measure/attributes/staves") or 1)
+        for i in range(len(ms), len(longest)):
+            m = etree.SubElement(p, "measure", number=longest[i].get("number", str(i + 1)))
+            t, beats = times[i]
+            if t is not None:
+                etree.SubElement(m, "attributes").append(copy.deepcopy(t))
+            dur = str(int(beats * D))
+            for s in range(1, staves + 1):
+                if s > 1:
+                    etree.SubElement(etree.SubElement(m, "backup"), "duration").text = dur
+                n = etree.SubElement(m, "note")
+                etree.SubElement(n, "rest", measure="yes")
+                etree.SubElement(n, "duration").text = dur
+                etree.SubElement(n, "voice").text = str(4 * s - 3)
+                if staves > 1:
+                    etree.SubElement(n, "staff").text = str(s)
+            added += 1
+    if added and ends:                             # the song ends where the longest part does
+        for p, ms in parts.items():
+            last = p.findall("measure")[-1]
+            if ms and ms[-1] is not last:
+                for bl in ms[-1].xpath("barline[@location='right'][not(repeat)]"):
+                    ms[-1].remove(bl)
+            if last.find("barline[@location='right']") is None:
+                bl = etree.SubElement(last, "barline", location="right")
+                etree.SubElement(bl, "bar-style").text = ends.most_common(1)[0][0]
+    return added
 
 
 PLAY_WORDS = re.compile(r"pizz|arco|gedämpft|offen|\bdiv|unis|\bsul\b|solo|tutti|sord|col legno|harm|^zu ", re.I)
