@@ -2528,6 +2528,7 @@ def build_parts(plans: list[SysPlan], split: bool, instruments: list[dict],
     lower = next((x["name"] for x in instruments if x.get("lower_staff")), None)
     kit = next((x["name"] for x in instruments if x.get("kit")), None)
     hits: dict[tuple[int, int], tuple[str, int]] = {}    # (track, bar) -> (instrument, onset)
+    last_perc: str | None = None     # the percussion instrument of the last bar that had one, on any track
 
     def unused(cls: str | None = None) -> str | None:
         return next((x["name"] for x in instruments if x["name"] not in used
@@ -2566,9 +2567,13 @@ def build_parts(plans: list[SysPlan], split: bool, instruments: list[dict],
                 elif cls and track_cls.get(L) and cls != track_cls[L] and cur.get(L):
                     back = max((n for (t, n) in played if t == L and klass.get(n) == cls),
                                key=lambda n: played[(L, n)], default=None)
-                    cur[L] = ((back or unused(cls)) if declared else unused()) or cur[L]
+                    cur[L] = ((back or unused(cls)) if declared else unused()) \
+                        or (last_perc if cls == "perc" else None) or cur[L]     # played on the other staff (26, 29)
                 if cur.get(L) is None:
-                    cur[L] = (lower if L > 1 else None) or unused() or instruments[0]["name"]
+                    # a new percussion staff under a pitched one goes on with what the drummer just played
+                    # (Triangle, Anastasia 6), else with the next percussion instrument, never with the Timpani
+                    cur[L] = (lower if L > 1 else None) or (last_perc or unused(cls) if cls == "perc" else None) \
+                        or unused() or instruments[0]["name"]
                 if (gi, i) in p.pending:
                     pend[L] = p.pending[(gi, i)]
                 name = cur[L]
@@ -2579,6 +2584,8 @@ def build_parts(plans: list[SysPlan], split: bool, instruments: list[dict],
                 owner[L][pos + i] = name
                 if name not in used:
                     used.append(name)
+                if klass.get(name) == "perc":
+                    last_perc = name
                 if not bar.rest_only:
                     played[(L, name)] += 1
                     if cls:
@@ -2731,22 +2738,30 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
     first: dict[int, str] = {}
     for p in plans:
         for (gi, i), labels in sorted(p.singers.items(), key=lambda t: t[0][1]):
-            if labels and gi in p.chosen and gi != p.system.piano_group:
+            if labels and gi in p.chosen and gi != p.system.piano_group and gi not in p.system.cue_groups:
                 name = min(labels, key=lambda t: t[0])[1]
                 first.setdefault(p.system.logical[gi], canon.get(name, name))
     cue_lines = {p.system.logical[gi] for p in plans for gi in p.cue_groups}
     voices: dict[str, OutPart] = {}
     cur: dict[int, str] = {}
-    texts: dict[int, list[etree._Element]] = {}
-    clashes = 0
+    texts: dict[int, list[tuple[int, etree._Element]]] = {}      # bar -> (onset, direction) for the top voice
+    clashes = cues = 0
     pos = 0
     for p in plans:
         for i, els in p.voice_text.items():
             g = pos + min(i, p.n - 1) if p.n else pos - 1     # system left empty: previous bar
             if 0 <= g < total:
-                texts.setdefault(g, []).extend(els)
+                texts.setdefault(g, []).extend((0, el) for el in els)
         for gi, g in enumerate(p.system.groups()):
             if gi not in p.chosen:
+                continue
+            if gi in p.system.cue_groups:       # nobody sings it, the truths leave it out; tempo and letters stay
+                cues += sum(not bar.rest_only for bar in p.chosen[gi])
+                for i, bar in enumerate(p.chosen[gi]):
+                    texts.setdefault(pos + i, []).extend(
+                        (on, el) for on, el in B.onsets(bar) if el.tag == "direction" and (
+                            el.get("system-text") or el.find("direction-type/rehearsal") is not None
+                            or el.find("direction-type/metronome") is not None))
                 continue
             if gi == p.system.piano_group:
                 for i, bar in enumerate(p.chosen[gi]):
@@ -2793,8 +2808,10 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
         top = parts[0]
         if top.bars[g] is None:
             top.bars[g] = B.rest_bar(1, B.bar_length(times[g], D), D)
-        for el in els:
-            B.add_direction(top.bars[g], el, 0, None)
+        for on, el in els:
+            B.add_direction(top.bars[g], el, on, None)
+    if cues:
+        stats.notes.append(f"vocal: {cues} bar(s) of the small orchestra cue staff left out")
     if clashes:
         stats.notes.append(f"vocal: {clashes} bar(s) where two staves had the same singer "
                            "(the upper one kept)")

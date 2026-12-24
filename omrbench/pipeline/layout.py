@@ -67,6 +67,16 @@ class System:
         return [st for gi, g in enumerate(self.groups()) if gi != self.piano_group for st in g]
 
     @property
+    def cue_groups(self) -> set[int]:
+        """Vocal score: orchestra cues, a staff printed at 3/4 size right above the piano (246 staves in the two
+        shows; every other staff has the size of the piano's)."""
+        groups = self.groups()
+        if self.piano_group is None or self.piano_group >= len(groups):
+            return set()
+        full = min(s.bottom - s.top for s in groups[self.piano_group])
+        return {gi for gi, g in enumerate(groups) if all(s.bottom - s.top < 0.88 * full for s in g)}
+
+    @property
     def top(self) -> float:
         return min(s.top for s in self.staves)
 
