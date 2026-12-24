@@ -19,6 +19,10 @@ page, puts every item into its truth bar and compares with truth and with the `r
 - It is first-try code (`results/errors/2026-11-15-vector/`, section 7). Where it loses against the output this
   says little; where it wins the gain is real.
 
+**2026-12-23:** Ghost truths corrected (TB1, TB3 and the bars 65, 74, 123, 130 of TB2 in part, see TRUTH_DEVIATIONS) and B1 (pitches
+only), B2, B7 and more measured in real reassemblies: `docs/IMPROVEMENTS.md`, section "Ghost, born-digital pages"
+(G1-G17). G1-G10 are in the pipeline since 2026-12-23 (section 5 there), B3 and B5 since 2026-11.
+
 ## 1. Rules
 
 The acceptance rule of `docs/IMPROVEMENTS.md` section 1 holds for every item. Two more for this file:

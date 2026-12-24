@@ -47,6 +47,7 @@ from ..project import bar_map, letter_list
 from ..rasterize import rasterize
 from . import assemble as A
 from . import dynamics as DY
+from . import vector_place as VP
 from . import bars as B
 from . import chords as CH
 from . import vector as SL
@@ -410,7 +411,8 @@ class Pipeline(Engine):
         if repairs and is_scan(sample.pdf):
             A.place_arts(plans, pages, stats)    # R51: .omr articulations onto homr's notes by imgpos
         if not is_scan(sample.pdf) and sample.score_type != "drums":
-            A.place_marks(plans, SL.read(sample.pdf, pages, marks=True), stats)
+            stats.vector_pitches = VP.place_pitches(plans, pages, sample.pdf)
+            A.place_marks(plans, SL.read(sample.pdf, pages, marks=True), pages, stats)
         if not is_scan(sample.pdf) and not vocal:
             A.place_vector_dynamics(plans, pages, SL.read_dynamics(sample.pdf, pages), D, stats)   # D1
             # D1: the hairpins of the vector drawing replace the .omr ones and the readers'
@@ -445,8 +447,11 @@ class Pipeline(Engine):
         estimate = self.cfg.get("text_onset", "bar") == "estimated"
         # chord symbols of born-digital pages from the PDF text layer (Audiveris misses them)
         symbols = [] if is_scan(sample.pdf) else CH.read(sample.pdf, pages)
-        if sample.score_type != "piano_reduction":     # the truths have no chord symbols there
-            A.place_chords(plans, pages, symbols, D, stats)
+        # piano reductions: the symbols at the piano, not those over the cue staff or the voices
+        A.place_chords(plans, pages, symbols, D, stats, piano_only=sample.score_type == "piano_reduction")
+        if not is_scan(sample.pdf):
+            VP.place_doubles(plans, pages, sample.pdf)
+            VP.place_fermatas(plans, pages, sample.pdf, D)
         # "cont. in same style ... still fingerpicking": the written pattern goes on over the slashes
         # (after the chord symbols, which take their beat from the slashes)
         # drum books (R44): the groove written over the slash bars that follow it

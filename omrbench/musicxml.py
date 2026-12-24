@@ -580,6 +580,31 @@ _TECHNIQUES = [(re.compile(r"^\W*pizz(?:icato)?\W*$", re.I), ("pizzicato", "yes"
                (re.compile(r"^\W*offen\W*$", re.I), ("mute", "off"))]
 
 
+def slash_style(root: etree._Element) -> int:
+    """Rhythm slashes as MuseScore's own slash notation (<measure-style><slash>): on import the notes are
+    muted and sit on the middle line, so only the chord symbols sound, as in the truths. Without it every
+    strum plays the B it is written on. A diamond on the middle line is a hollow slash. Percussion is left alone. Returns the runs marked."""
+    def style(kind):
+        a = etree.Element("attributes")
+        etree.SubElement(etree.SubElement(a, "measure-style"), "slash", {"type": kind, "use-stems": "yes"})
+        return a
+    n = 0
+    for m in root.iter("measure"):
+        notes = m.findall("note")
+        run = False
+        for note in notes:
+            head = note.findtext("notehead", "").strip()
+            slash = note.find("pitch") is not None and (head == "slash" or head == "diamond" and
+                    note.findtext("pitch/step") + note.findtext("pitch/octave") == "B4")
+            if slash != run:
+                note.addprevious(style("start" if slash else "stop"))
+                n += slash
+                run = slash
+        if run:
+            notes[-1].addnext(style("stop"))
+    return n
+
+
 def play_techniques(root: etree._Element) -> int:
     """Give every direction whose words are a playing word its <sound> technique. Returns the count."""
     n = 0
@@ -849,14 +874,14 @@ CATEGORIES = [
     "ornaments",      # trills, wavy lines, mordents, turns (M4)
     "glissandi",      # glissando / slide starts (M4)
     "bowings",        # up / down bow (M4)
-    "technique",      # stopped (+), harmonic, open string, snap pizzicato (M4)
+    "technique",      # stopped (+), open (o), harmonic, open string, snap pizzicato (M4)
     "dashes",         # cresc. / dim. dash lines (M4)
     "pedals",         # pedal marks (M4)
 ]
 
 _ORNAMENTS = ("trill-mark", "mordent", "inverted-mordent", "turn", "inverted-turn", "delayed-turn", "shake",
               "schleifer")
-_TECHNIQUE = ("stopped", "harmonic", "open-string", "snap-pizzicato")
+_TECHNIQUE = ("stopped", "open", "harmonic", "open-string", "snap-pizzicato")
 _STEP_MIDI = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 _NAV = ("segno", "coda", "dacapo", "dalsegno", "fine", "tocoda")
@@ -1154,7 +1179,7 @@ def part_staves(part: etree._Element, pi: int = 0, name: str = "") -> list[Staff
                 _sound(el, st(1), mi, cur)
                 changed |= el.find("instrument-change") is not None
             elif tag == "harmony":
-                s = st(int(_txt(el, "staff", "1") or 1))
+                s = st(1)       # MuseScore exports a chord symbol of the left hand without its staff
                 off = el.find("offset")
                 onset = cur + (Fraction(off.text.strip()) / divisions
                                if off is not None and off.text else 0)

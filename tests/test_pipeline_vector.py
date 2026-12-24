@@ -255,3 +255,18 @@ def test_hairpin_lines_tip_gives_the_kind():
     page = NS(get_drawings=lambda: [dim, cresc, beam], rect=NS(width=100))
     got = vector.read_hairpins_page(page, NS(width=100))
     assert [k for *_, k in got] == ["DIMINUENDO", "CRESCENDO"] and got[1][:2] == (385, 470)
+
+
+def test_hollow_slashes_hold_the_chord_instead_of_the_pattern():
+    def slashes(*evs):
+        return A.slash_bar(SL.SlashBar(1, 0, 1, 0, 1, list(evs)), B.rest_bar(1, 16, 4), 4)
+    pattern = _bar(notes=("C4", "D4"))
+    for n in pattern.notes():
+        n.find("duration").text = "8"
+    held = slashes(SL.Event(0, "slash", F(4), hollow=True))
+    strummed = slashes(*[SL.Event(k, "slash", F(1)) for k in range(4)])
+    plan = A.SysPlan(type("S", (), {"logical": [0]})(), 0, n=3)
+    plan.times, plan.chosen = [("4", "4")] * 3, {0: [pattern, held, strummed]}
+    A.continue_patterns([plan], 4, A.Stats())
+    assert [n.findtext("notehead") for n in plan.chosen[0][1].notes()] == ["diamond"]
+    assert [n.findtext("pitch/step") for n in plan.chosen[0][2].notes()] == ["C", "D"]

@@ -1,169 +1,293 @@
-# Error overview: output vs truth
+# Where the remaining errors come from
 
-What is still wrong in the pipeline output, how often, and what it costs. State **2026-11-14, run `r69-a`**
-(`results/<show>/runs/r69-a`, reassembled from the `h71` work dirs, homr 0.7.1). The plan that follows from it is in
-`docs/IMPROVEMENTS.md`. The version before this rewrite (state `r3-f`, 2026-10-18, with the full per-part lists) is
-`docs/archive/ERRORS-2026-11-14.md`.
+State **2026-12-23**: Ghost run `r85-vec`, Anastasia run `r84-perc` (both benched on today's truths and metric:
+bench ids `r85-vec`, `r85-anas`). This file says for every song what is still wrong, at which step it goes wrong and
+what kind of change could fix it. The work items with their numbers (G.., D.., K.., P..) are in
+`docs/IMPROVEMENTS.md`. The version before (state `r69-a`, error kinds over all songs) is
+`docs/archive/ERRORS-2026-12-23.md`.
 
-Reproduce (about 1 minute; writes `results/errors/r69-a/errors.md` and `errors.json` with every location):
+Three words used below:
+- **Action** = one point of the score: a MuseScore step that turns the output into the truth (`omrbench bench`).
+- **Difference** = one note or mark that differs in an aligned bar. Origins (which step lost it) are counted in
+  differences; they add up to roughly, not exactly, the actions.
+- **Reader** = homr or Audiveris. The pipeline picks one reader per bar, then repairs it.
+
+Kinds of fix: **PREP** better preparation (scans, page ranges, truths), **INFO** something we could tell the tool in
+advance (workbook row), **RUN** a better decision during the run (which reader, which staff), **POST** a repair after
+reading that is missing or does harm, **TOOL** needs another method, **TRUTH** the output matches the print and the
+truth does not.
+
+"measured" = probe run over the whole show, not accepted yet. "estimate" = counted, not run.
+
+## 1. Summary
+
+**8 879 actions** (Anastasia 6 836 = 15.2 % of typing the parts in, Ghost 2 043 = 9.6 %).
+
+| song | actions | left | note F1 | largest categories |
+|---|---|---|---|---|
+| Anastasia 1 | 267 | 13.6 % | 0.952 | notes 44, articulations 33, slurs 26, dynamics 26 |
+| Anastasia 2 | 266 | 16.5 % | 0.934 | notes 43, slurs 34, barlines 27, repeat start 25 |
+| Anastasia 3 | 2 033 | 15.5 % | 0.956 | articulations 533, notes 410, dynamics 188, hairpins 174 |
+| Anastasia 4 | 3 389 | 16.4 % | 0.908 | notes 985, articulations 788, hairpins 258, dynamics 253 |
+| Anastasia 4A | 62 | 7.2 % | 0.983 | articulations 24 |
+| Anastasia 5 | 737 | 11.0 % | 0.840 | notes 142, articulations 100, hairpins 82, slurs 82 |
+| Anastasia 5A | 82 | 12.5 % | 0.962 | barlines 28 |
+| Ghost 1a | 60 | 8.2 % | 0.993 | chords 14, slurs 12 |
+| Ghost 4 | 529 | 9.2 % | 0.669 | notes 162, chords 65, lyrics 52, bars 50 |
+| Ghost 5 | 547 | 24.0 % | 0.808 | notes 227, articulations 74, words 44 |
+| Ghost 11a | 87 | 15.3 % | 0.856 | notes 30, fermatas 11, chords 11 |
+| Ghost 13 | 85 | 4.3 % | 0.933 | barlines 16, bars 12 |
+| Ghost 20 | 735 | 7.0 % | 0.953 | notes 241, slurs 128, articulations 110, ties 85 |
+
+"left" is over the part rows (without the song-wide text). Anastasia 3 and 4 hold 61 % of everything.
+
+### Where the wrong notes come from
+
+Note differences in aligned bars, by the step that is to blame:
+
+| origin | Anastasia | Ghost | meaning |
+|---|---|---|---|
+| both readers wrong | 484 | 233 | only a better or a third reading helps (TOOL) |
+| no reader has the bar | 333 | 103 | the staff was not found, not labelled, or the page was missing (PREP, INFO, RUN) |
+| the other reader was better | 321 | 239 | wrong choice between two readings we already have (RUN) |
+| right after the choice, broken later | 201 | 26 | our own repairs (POST) |
+| only one reader has the bar, and it is wrong | 200 | 77 | mostly bar count of the other reader differs |
+
+So **about a third of the wrong notes (787 of 2 217) are already read correctly or better by a reader we run**, and are
+lost by the choice or by a repair.
+
+### Where the wrong marks come from
+
+Missing = in the truth, not in the output. Differences:
+
+| | missing, no reader saw it | missing, a reader had it | made up, from a reader | made up, by the pipeline |
+|---|---|---|---|---|
+| Anastasia articulations | 388 | 85 | 1 020 | 115 |
+| Anastasia dynamics | 154 | 78 | 307 | 83 |
+| Anastasia hairpins | 326 | 41 | 37 | 436 (`.omr` wedges) |
+| Anastasia slurs | 136 | 85 | 388 | 21 |
+| Anastasia ties | 103 | 62 | 54 | 23 |
+| Anastasia tremolos | 165 | 0 | 0 | 25 |
+| Anastasia grace notes | 193 | 1 | 93 | 31 |
+| Ghost articulations | 99 | 44 | 47 | 38 |
+| Ghost dynamics | 34 | 37 | 8 | 33 |
+| Ghost slurs | 102 | 42 | 103 | 26 |
+| Ghost ties | 68 | 48 | 24 | 54 |
+| Ghost chord symbols | 64 | 0 | 8 | 75 |
+
+Words, lyrics and playing techniques come from text recognition, not from the readers: missing 141 / 151 / 102 on
+Anastasia.
+
+### Are the "made up" marks really made up?
+
+Checked by eye on random bars of Anastasia, without the six sparse truth parts. The samples are small, so read the
+shares as "about half", not as exact numbers.
+
+| mark | sample | on the page as we output it | really wrong |
+|---|---|---|---|
+| dynamics | 24 | 16 (the truth lacks it, or has it on the other staff or another beat) | 8: `sffz` read as `ff`, `mp` doubled by a `ppp`, wrong beat |
+| articulations | 24 | 10 | 14: **the dot of a fermata read as a staccato (5)**, wedge for tenuto, a dot shifted to the next note |
+| slurs | 12 | 8, of which 5 are open "let ring" curves | 4 |
+| hairpins | 12 | 2 missing in the truth | 9 are the right hairpin with another start or end note, 1 invented |
+
+Missing marks, same method: of 12 missing dynamics 8 are printed clearly and simply not read (mostly `sffz`, `sfz`,
+`fp`, single `mp` / `mf`), the others are a wrong truth or the other staff.
+
+## 2. Directions, ranked
+
+| # | direction | kind | evidence | size | first step |
+|---|---|---|---|---|---|
+| 1 | **Finish the truths**: the six sparse parts, then the printed marks the other truths lack | TRUTH | sparse parts hold 1 346 actions; elsewhere about 171 dynamics, 213 articulations and 229 slurs are printed but not in the truth (sample share x count, rough) | up to about 1 500 | user; a list per part can be made from the outputs ("mark is in the output and in another book on the same beat") |
+| 2 | **Read Keyboard 2 again** | PREP | the scan was replaced on 2026-10-28 and now has the two missing pages (song 3 bars 218-229, song 4 bars 196-206); every run since still uses the old reading in `h71` | **song 3: -86 measured** (its Keyboard 2 326 -> 229). Song 4: +44 for now: Keyboard 2 +22, probably because the truth still has rests in 196-206, and +1 in most other books from one shared decision (not traced) | complete the truth of song 4 bars 196-206, then read songs 1-4A again into the reference work dirs |
+| 3 | **Choose the reader by the printed note heads** | RUN | a bar where Audiveris lost most notes is filled with rests, so it "adds up" and beats homr's complete bar. Counting printed heads finds these bars | Ghost **-110 measured** (two-staff books only). Anastasia only **-20 measured** (heads found by Audiveris on a scan are less reliable): Keyboard 1 of songs 3 / 5 / 1 -23 / -14 / -6, but Keyboard 2 of songs 3 / 5 +11 / +15, so it would fail the acceptance rule there | port the probe for vector pages only; singers excluded (they got worse by 17) |
+| 4 | **Stop our own repairs from destroying notes** | POST | three rules cause nearly all of the 201 lost notes, section 3 | about -100 to -150 (estimate; -53 of it measured in one part) | start with the cue rule |
+| 5 | **Tell the tool the song's structure** | INFO | repeats, double barlines, fermatas, voice staves and who sings on them are voted from the pages; one wrong vote costs an action in every part | about 150 for structure, about 150 for singers (estimate) | new workbook rows, section 4 |
+| 6 | **Chord symbols: attach to the next bar** when printed just left of the barline | POST | **-49 measured** on Ghost | -49 | port the probe |
+| 7 | **Notes from the vector drawing** for two-staff Ghost books | TOOL | 233 notes both readers miss; the PDF holds every head, stem and beam exactly (G11) | up to -200 | after 3, which takes the easy part |
+| 8 | **Drum kit reader for scans** | TOOL | Schlagzeug 3 and 4 cost 664, half of typing them in; both readers fail on two voices, x heads, diamonds and rolls on one staff | up to -350 | detect heads by shape and staff position instead of reading "music" |
+| 9 | **Small-symbol detector for scans**: tremolo strokes, `sffz` / `sfz` / `fp`, tenuto, low ledger lines | TOOL | 165 tremolos, 154 dynamics and 388 articulations no reader sees. Template matching already works for dynamics (D4) | -150 to -300 | tremolo strokes first: all missing, one simple shape |
+| 10 | **Hairpin start and end** | POST | 71 start one note after the truth's start, 132 have only another end note: the page prints them after the dynamic, the truth starts them on it | up to -200 | snap the start to the dynamic's note, the end to the next dynamic or the last note under it |
+| 11 | **Text**: arco / pizz., instrument changes, melisma lines | POST + INFO | playing techniques 128 (almost all missing `arco` / `pizz.`), Ghost instrument changes 24 missing | -100 (estimate) | word list with fuzzy match on the text boxes already found |
+
+Order I would take: 2, 4, 3 + 6 (all small, inside the present design), then 5, 10, 11, then one of the larger tools
+(8 for the band books, 7 for Ghost). Direction 1 runs in parallel and makes every later measurement cleaner.
+
+What does not look worth trying again: a third general reader, vision language models, copying marks between books,
+more scan resolution (all measured, `docs/IMPROVEMENTS.md` section 6).
+
+## 3. Our own repairs that lose right notes
+
+Found by tracing every repair step and comparing with the truth (Anastasia; Ghost loses only 26).
+
+| repair | what happens | loss | fix |
+|---|---|---|---|
+| cue rule (`_rested_cues` in `assemble.py`) | If one voice of a staff rests the whole bar, the other voice is taken for a cue and deleted. But many bars are written that way: 4 Schlagzeug 31 (eight snare hits over a bass drum rest), 4 Keyboard 2 bar 3 (held note over a rest) | about 80 notes; switching the rule off gives **-53 on 4 Keyboard 2**, -11 on drums, but +42 in other books, where it is right: -24 in total | keep the rule only when a cue is likely: another instrument's name above, or small heads |
+| key repair (`respell_key`) | homr read the bar in the wrong key; the repair re-reads all notes in the right key. homr's file does not say which accidentals are printed, so a printed natural becomes a flat again. Seen on the page: 4 Violine 1 bars 6 and 8, Violine 2 bar 31 | about 60 notes | let the homr container write the printed accidentals. Using Audiveris' accidentals instead gives only **-12 measured** |
+| singer rules (`keep_span`, `dedupe_unison`) | a passage given to one singer is cut at the label; two voices on one head become one | about 45 | with the voice rows of section 4 |
+| bar cut (`cut_long_bar`) | a misread tuplet makes the bar too long and its end is cut off (1 Violine 1 bar 1) | 9 | repair the tuplet first |
+
+## 4. What we could tell the tool in advance
+
+| workbook row | what it would replace | songs | actions it covers |
+|---|---|---|---|
+| `structure`: repeat starts and ends, double barlines, final barline, fermata bars, once per song | a vote over all books that repeats one mistake in every part | A1 fermatas 31-32 (14), A2 repeat start 30 (25), Ghost 13 double barlines (16) | about 55 clear errors; the other half of these rows is a truth question (A2 bar 74, A5A bar 21, Ghost 5 bar 12) |
+| `voices`: which staff belongs to whom, per bar range ("Ghost 5, 25-34: staff 1 Frauen, staff 2 Männer"; "A4, 202-211: Dmitry and Vlad sing with the choir") | labels that are printed once, abbreviated or not at all | A3, A4, Ghost 4, 5 | about 150 |
+| `percussion`: which head and line is which instrument, with bar ranges (diamond on the top line = Tamburin) | guessing from the words "tamb.", "sn.", "Glock" | A3, A4 | part of the 664 of both kits |
+| `patches` for two-staff keyboards (instrument, bars, hand) | text recognition of boxed labels | Ghost 1a, 4, 5, 20 | about 50 |
+
+## 5. Anastasia
+
+Scans. The six sparse truth parts (song 3 Kontrabass 80, Trompete 175, Posaune 150, Keyboard 2 326; song 4 Trompete in
+B 338, Posaune 277) hold 1 346 actions, 675 of them articulations. They stay in the score until the user has completed
+them.
+
+### Anastasia 1 (267)
+
+| what | size | where it comes from | fix |
+|---|---|---|---|
+| Fermatas on the last two bars (31, 32) missing in seven or more books | 15 | printed clearly, 11 of 15 were read by a reader, then lost in the vote | INFO `structure`, or POST: lower the vote for rests |
+| Keyboard 1 | 52 | dense chords: both readers wrong (9); bars 27 and 30: the cue rule deletes a held chord | POST cue rule |
+| Violine 1 bar 1 | about 20 | triplet and sextuplet misread, then the bar is cut | POST bar cut, TOOL |
+| Hairpins | 25 | 22 seen by no reader, or the start is another note | POST hairpin start |
+| Dynamics, articulations | 59 | half of the made-up ones are printed | TRUTH |
+
+### Anastasia 2 (266)
+
+| what | size | where it comes from | fix |
+|---|---|---|---|
+| Repeat start at bar 30 missing in every part | 25 | **not printed**; the page has only the repeat end after bar 73 | INFO `structure`; or a rule "a repeat end without a start begins at the last double barline" |
+| Double barline at bar 74 (printed 72B) | about 19 | printed as we output it | TRUTH |
+| Slurs made up | 31 | open "let ring" curves (Crotales, Keyboard 1 bar 48) and printed short slurs | decide once how open curves are written |
+| Triangel, Schlagzeug: no output | about 20 | the Triangel is printed in the lower part of bar 1, not split off | INFO `percussion` |
+| Keyboard 1 | 59 | 16 of 28 note differences: the other reader was better, but the head count does not find these bars (probe: 0) | RUN, needs another sign than the head count |
+| Lyrics of Young Anastasia | 16 | syllables without a matching note | RUN |
+
+### Anastasia 3 (2 033)
+
+| what | size | where it comes from | fix |
+|---|---|---|---|
+| Sparse parts | 731 | 421 articulations come straight from a reader, and most of them stand in another book as well | TRUTH |
+| Keyboard 2 bars 218-229 empty | 57 notes and their marks | the page was missing in the old scan; it is in the PDF now | **PREP: read again, -97 measured** |
+| Schlagzeug | 262 (52 % of typing) | 53 of 126 note differences: a bar rebuilt from the groove instead of read; slash bars ("etc."), roll plus bass drum in one bar | TOOL drum reader |
+| Keyboard 1 | 206 | 47 of 76 note differences: the other reader was better | RUN reader choice, **-23 measured** |
+| Männer 153 (58 %), Frauen 112 | 265 | syllables on the wrong staff, 25 notes both readers get wrong, made-up lyrics 63 | INFO `voices` |
+| Tremolos | 69 | no reader reports the strokes (Violine 2, cymbal rolls) | TOOL small symbols |
+| Hairpins, all books | 174 | 60 unread; the rest mostly another start or end note | POST hairpin start |
+
+### Anastasia 4 (3 389, the largest)
+
+| what | size | where it comes from | fix |
+|---|---|---|---|
+| Sparse parts Trompete and Posaune | 615 | truth | TRUTH |
+| Schlagzeug | 402 (46 %) | notes 168, grace notes 81: flams are missing or written without the slash; bars 179-182: x heads above the staff of a two-staff system are not found; bar 31: cue rule | TOOL drum reader, POST cue rule |
+| Keyboard 1 | 382 | 87 notes both readers get wrong: octaves far below the staff, inner voices, chords written for the other hand; 27 lost after the choice; double barlines missing in this book only (21) | TOOL ledger lines, POST barline copy |
+| Keyboard 2 | 257 | **43 of 115 note differences are lost by the cue rule**; bars 196-206 were not in the old scan | POST cue rule, PREP |
+| Wrong accidentals, single-staff books | about 100 notes | the key repair flattens printed naturals (Violine 1 and 2, Oboe, Klarinette 2, Violoncello) | POST key repair |
+| Finale 202-211 | about 45 notes | choir staves; the truth also writes them into Dmitry and Vlad | INFO `voices` |
+| `arco` / `pizz.` | 78 | small italics the text recognition misses | POST word list |
+| Marcato read, accent in the truth | 58 (all songs) | seen on the page: printed as marcato (Fagott 70, Flöte 2 207) | TRUTH (already listed in TRUTH_DEVIATIONS) |
+| Xylophon key signatures | 17 | the drum staff has no key, the truth part has one | POST: write the song key into pitched split parts |
+
+### Anastasia 4A (62)
+
+Nearly done. 24 articulations, 22 of them seen by no reader (Violine 1: 19 actions). TOOL small symbols.
+
+### Anastasia 5 (737)
+
+| what | size | where it comes from | fix |
+|---|---|---|---|
+| Keyboard 1 | 215 | notes 112: both readers wrong 48, other reader better 39, broken later 25 (cue rule bars 126, 132, key repair bar 118) | RUN reader choice **-14 measured**, POST |
+| Tremolos | 44 | strokes read with the wrong count or not at all (both violins, cymbal rolls) | TOOL small symbols |
+| Fermatas | 30 | 20 seen by no reader; **their dot is often read as a staccato** (Fagott 2 and 155) | POST: no staccato on a note whose fermata is printed; about 50 such dots over all songs |
+| Dynamics | 62 | 34 unread, mostly `sffz` in the last bar | TOOL small symbols |
+| Slurs | 82 | 67 made up; sampled ones are open curves or printed slurs | TRUTH, open-curve decision |
+| Mark Tree: no output | 14 | printed in the drum book from bar 88, not split off | INFO `percussion` |
+
+Vlad (14) only speaks; no output is right.
+
+### Anastasia 5A (82)
+
+28 actions are one question: the last barline (bar 21, "Attacca") is a final barline in our output and a double
+barline in the truth. The scan shows two lines, the second slightly thicker, so it can be read both ways: decide once
+(TRUTH). The Schlagzeug (20, 91 % of typing) uses a circled x head with a roll that no reader knows (TOOL drum reader).
+
+## 6. Ghost
+
+Born-digital PDFs: everything on the page is exact in the file. What is left is therefore a matter of using it, not of
+recognition quality.
+
+### Ghost 1a (60)
+
+Nearly done. 14 chord-symbol actions: symbols printed just left of the barline land in the bar before (**-9 measured**
+together with the reader choice). 12 slurs, half of them wrong end notes.
+
+### Ghost 4 (529)
+
+| what | size | where it comes from | fix |
+|---|---|---|---|
+| Elektrisches Piano | 102 (34 %) | 43 of 69 note differences: homr was right, Audiveris' half-empty bar was taken | RUN reader choice, **-43 measured** |
+| Klavier | 129 | notes 42, chords 32, bars 30 (one badly read stretch counts as deleted and inserted bars) | RUN + chord rule, **-22 measured** |
+| Electric Guitar | 64 | chords one bar early (33), slurs of the picking pattern (25) | POST chord rule **-29 measured**; G17 |
+| Sam 89, Molly 42 | 131 | bars 45-46: two voices on one staff with 16ths, both readers wrong (23); melisma lines (`_`) missing or extra | TOOL vector notes, POST lyric lines |
+| Drum Kit | 55 | one wrong decision: the accent of the pattern sits a quarter of a beat early and is copied into bars 20-36 (about 17) | POST: take the accent's place from the vector drawing |
+
+### Ghost 5 (547, the weakest Ghost song: 24 % left)
+
+| what | size | where it comes from | fix |
+|---|---|---|---|
+| Piano | 145 | bars 3-6 have one-bar repeat signs ("continue arpeggio figure") that are not written out; bars 1-2 and 41: homr right, Audiveris taken; two-voice stretches both miss | POST: write out the repeat signs of two-staff parts; TOOL vector notes |
+| Electric Piano | 125 (45 %) | bars 43-44 empty, no reader has them; 17 notes better in the other reader; articulations 37 no reader sees | TOOL vector notes and marks |
+| Frauen | 72 (89 %) | bars 25-34: two choir staves without a label; Männer gets its staff, the upper one gets lost | INFO `voices` |
+| Repeat at bar 12 | 17 | printed (with "On to m. 13") as we output it | TRUTH |
+| Words | 44 | instrument changes missing, stage dialogue taken as playing text | INFO `patches`, POST |
+
+The probe for reader choice makes this song worse by 14: the choir and the drum kit must stay out of it.
+
+### Ghost 11a (87)
+
+Piano 59: all 30 note differences are a wrong reader choice (bar 10 alone 14); **-21 measured**. Fermatas 11: in bars
+2-3 a reader had them, the vote dropped them.
+
+### Ghost 13 (85)
+
+Notes are done (388 of 392 bars). Left: double barlines at bars 25, 33, 39, 81, 97, 149, 153 and 161 (16), because only
+a few books place them on the same bar; the repeats 56-59 and 72-73 (8), which the Cello book writes out while the
+truth has repeat signs. INFO `structure` settles all of it; otherwise G13.
+
+### Ghost 20 (735)
+
+| what | size | where it comes from | fix |
+|---|---|---|---|
+| Piano | 304 | notes 129 (84 both readers wrong, 38 other reader better), articulations 54, ties 40, slurs 39. Bars 50 and 58: two voices per staff, eighths with slurs | TOOL vector notes; the reader choice alone gives only **-3** here |
+| Electric Piano | 135 | bars 10, 18, 55, 63 taken from the wrong reader | RUN, **-35 measured** |
+| Electric Guitar | 107 | strummed slashes mixed with written chords (bars 13, 15, 50); ties across them (19) | TOOL vector notes, G15 |
+| Slurs | 128 | 79 come from a reader with the wrong end, 45 are not read | POST: use the curves of the drawing also for two-staff books |
+| Articulations | 110 | 43 were read by a reader and dropped, 42 made up; most of the made-up ones match a mark in another book on the same beat | POST placement |
+| Dynamics | 25 | 14 of 21 missing ones were read and then dropped by the "lone mark" rule | POST: on vector pages a printed dynamic is never dropped |
+
+## 7. sheet_reader
+
+External vector reader (a friend's project, never edited from here). As an engine it scored 6 440 actions against 1 387
+for the pipeline on 14 Ghost parts (2026-10-16). Decision of the user: no engine, no vote; ideas are ported into
+`pipeline/vector.py`, requests go to `docs/sheet_reader_requests.md`. Details: `docs/archive/ERRORS-2026-11-14.md`.
+
+## 8. Decisions that shape the counts
+
+- A curve joining two neighbouring notes of the same pitch is a tie (applied when a truth is loaded). Double barlines
+  stay as printed.
+- "sim." and %-bars: Ghost writes them out with the marks of the pattern bar; Anastasia keeps them as printed.
+- Typographic quotes count as plain ones. Lyrics: verse 1 only.
+- The Anastasia Klavierauszug piano is not generated and not scored (user 2026-11-09).
+- Spoken parts (Anastasia 3 Empress, 5 Vlad) have no output on purpose.
+
+## 9. Reproduce
 
 ```bash
 source ~/.local/share/omrbench/env.sh
-python scripts/error_report.py anastasia,ghost --run r69-a
+python scripts/error_report.py ghost --run r85-vec --out results/errors/r85-ghost        # every difference, by bar
+python scripts/error_report.py anastasia --run r84-perc --out results/errors/r85-anas
 ```
 
-Two numbers are used below. Do not mix them.
-- **Actions** = edit penalty (`omrbench bench`, `results/<show>/bench/r69-a/scores.json`): MuseScore actions to turn
-  the output into the truth. This is the score.
-- **Differences** = error report: every note and mark compared one to one inside the aligned bars. One note can
-  count twice (wrong pitch + wrong length). It says what is wrong, not what it costs.
-
-## 1. Totals
-
-**9 111 actions** (Anastasia 6 762, Ghost 2 349); 9 441 differences; 12 songs, 174 truth parts, 40 301 truth notes.
-Typing everything in by hand would be 64 134 actions, so 14 % of the hand work is left.
-
-| song | actions | left | note F1 | bars insert / delete | worst parts (actions) |
-|---|---|---|---|---|---|
-| Anastasia 1 | 260 | 13.7 % | 0.952 | 5 / 5 | Keyboard 1 49, Violine 1 28 |
-| Anastasia 2 | 244 | 15.9 % | 0.935 | 4 / 4 | Keyboard 1 57; Triangel and Schlagzeug have no output |
-| Anastasia 3 | 2 165 | 17.2 % | 0.954 | 63 / 63 | Keyboard 2 328, Schlagzeug 230, Kontrabass 193, Trompete 184, Keyboard 1 172, Posaune 159, Männer 154 |
-| Anastasia 4 | 3 291 | 16.2 % | 0.899 | 74 / 75 | Schlagzeug 392, Keyboard 1 376, Trompete 334, Posaune 274, Keyboard 2 242, Violoncello 167, Männer 165 |
-| Anastasia 4A | 62 | 8.4 % | 0.985 | 0 / 0 | |
-| Anastasia 5 | 740 | 11.4 % | 0.838 | 1 / 2 | Keyboard 1 198; Mark Tree and Vlad have no output |
-| Ghost 1a | 83 | 11.8 % | 0.993 | 0 / 0 | |
-| Ghost 4 | 652 | 11.4 % | 0.663 | 24 / 24 | Klavier 178, Elektrisches Piano 123 |
-| Ghost 5 | 679 | 30.0 % | 0.782 | 10 / 10 | Piano 240, Electric Piano 130 |
-| Ghost 11a | 112 | 20.3 % | 0.786 | 5 / 5 | Piano |
-| Ghost 13 | 97 | 6.1 % | 0.933 | 7 / 7 | |
-| Ghost 20 | 726 | 7.5 % | 0.950 | 9 / 9 | Piano 286, Electric Guitar 128, Electric Piano 115 |
-
-Bar counts: right in every part with an output but Anastasia 4 Keyboard 1 (212 / 211) and Anastasia 5 Keyboard 1
-(157 / 156). No output at all: Anastasia 2 Triangel and Schlagzeug, 3 Empress, 5 Mark Tree, 5 Vlad.
-
-## 2. Where the actions are
-
-By category (part rows; rehearsal / tempo / system text are scored once per song):
-
-| category | Anastasia | Ghost | total | share |
-|---|---|---|---|---|
-| notes (incl. drum hits) | 1 746 | 756 | 2 502 | 27 % |
-| articulations | 1 599 | 280 | 1 879 | 21 % |
-| dynamics | 641 | 128 | 769 | 8 % |
-| slurs | 388 | 191 | 579 | 6 % |
-| hairpins | 500 | 65 | 565 | 6 % |
-| bars (insert / delete) | 296 | 110 | 406 | 4 % |
-| words | 270 | 105 | 375 | 4 % |
-| ties | 217 | 116 | 333 | 4 % |
-| barlines | 203 | 117 | 320 | 4 % |
-| lyrics | 242 | 55 | 297 | 3 % |
-| chords | 0 | 212 | 212 | 2 % |
-| tremolos | 174 | 12 | 186 | 2 % |
-| playtech | 122 | 7 | 129 | 1 % |
-| fermatas 93, clefs 90, system text 79, keys 67, structure 62, instruments 55, tuplets 31, rest 82 | 364 | 195 | 559 | 6 % |
-
-By kind of book (the same 9 111; 107 system items left out):
-
-| books | parts | actions | left | largest categories |
-|---|---|---|---|---|
-| Anastasia single-staff parts (strings, winds, brass) | 71 | 3 200 | 13.3 % | articulations 1 070, notes 456, dynamics 420, hairpins 294, slurs 229, words 216, playtech 122 |
-| Anastasia keyboards | 12 | 1 522 | 11.7 % | notes 602, articulations 348, hairpins 136, ties 111, dynamics 104, slurs 98 |
-| Anastasia drums / percussion | 33 | 1 100 | **43.8 %** | notes 475, dynamics 97, articulations 94, tremolos 83, bars 82, hairpins 62 |
-| Anastasia singers | 14 | 864 | 21.5 % | lyrics 242, notes 213, articulations 87, bars 74 |
-| Ghost piano reductions (piano) | 5 | 812 | 15.8 % | notes 352, articulations 125, chords 116, bars 50 |
-| Ghost single-staff parts | 22 | 424 | 6.9 % | barlines 70, dynamics 65, slurs 60, notes 52, hairpins 41 |
-| Ghost keyboards (Utility) | 5 | 384 | 16.6 % | notes 156, articulations 78, slurs 32, words 30 |
-| Ghost guitar | 5 | 317 | 11.8 % | chords 95, notes 79, slurs 51 |
-| Ghost singers | 4 | 207 | 17.2 % | notes 71, lyrics 55, bars 30 |
-| Ghost drums | 3 | 174 | 5.8 % | notes 46, articulations 40, dynamics 24 |
-
-**The six sparse truth parts** (Anastasia 3 Kontrabass, Trompete, Posaune, Keyboard 2; Anastasia 4 Trompete in B,
-Posaune) hold **1 472 actions = 16 % of the score**: articulations 773 (41 % of all articulation actions), notes 193,
-dynamics 142, hairpins 104, slurs 68. 928 of their about 1 000 "made-up" marks are in another truth part at the same
-bar and beat, so they are gaps in the truth, not reading errors (`docs/TRUTH_DEVIATIONS.md` section 4). The user
-completes these truths (2026-11-14); until then they stay in the score and inflate every "made up" row below.
-
-## 3. Error kinds (differences), by cause
-
-"sparse" = the six parts above. Classes: single = single-staff parts, keys = keyboards and Ghost pianos, perc =
-drums / percussion.
-
-| # | error | differences | where | cause | actions |
-|---|---|---|---|---|---|
-| 1 | articulations made up | 1 206: staccato 475, accent 377, tenuto 278, marcato 67 | sparse 714, single 225, keys 160, singers 54, perc 46 | truth gaps (sparse); the rest: Audiveris / homr dots, printed marks the truth leaves out | part of 1 879 |
-| 2 | notes missing | 915 (825 notes, 90 chord notes) | keys 528, singers 144, sparse 110, single 80, guitar 48 | keyboards: dense two-voice bars, low ledger notes, homr drops a voice or a hand; singers: label routing, missing passages | part of 2 502 |
-| 3 | articulations missing | 568: accent 264, staccato 180, tenuto 100 | keys 241 (Ghost 5 Piano 74), single 161, perc 66 | marks no reader finds (thin tenuto dashes, lower staff); Ghost pianos: glyphs not read on two-staff systems | part of 1 879 |
-| 4 | pitch wrong | 756: more than a third 187, accidental missing 161 / made up 125, one or two steps 144, octave 125 | keys 315 + 67 + 40, single 220, singers 80 | keyboards: Ghost 5 / 20 Piano clef return missed, ledger notes; accidentals: crop key / carried accidentals | part of 2 502 |
-| 5 | dynamics missing | 432: mp 119, mf 79, p 77, f 56, sfz 34, fp 23 | single 225, perc 98, keys 57, sparse 29 | no reader has them (not misplaced: only 4 of 409 have the same token made up in a neighbour bar); drum books and keyboards get no `.omr` dynamics | 769 with #6 |
-| 6 | dynamics made up | 305: mp 64, f 62, mf 55, p 46, sfz 32 | sparse 110, single 100, keys 67 | truth gaps (sparse); homr misreads on keyboards / brass | |
-| 7 | hairpins missing | 298 (cresc. 193, dim. 105) | keys 104, single 100, perc 59, sparse 28 | keyboards and drum books are left out of the `.omr` hairpins (R40); single: no reader finds them | 565 with #8, #9 |
-| 8 | hairpins made up | 162 | sparse 70, single 65 | truth gaps; `.omr` wedges on the wrong staff | |
-| 9 | hairpins at the wrong beat | 105 | single 91 | start note chosen by x; the stop is not scored at all | |
-| 10 | drum hits missing / made up / wrong position | 279 / 126 / 62 | Anastasia 4 Schlagzeug 113 / 65 / 13, 3 Schlagzeug 64 / 44, 4 Tamburin 27 | two voices on one staff, grace notes read as hits, slash bars, kit bars routed to another instrument, kit 2-5 bars off around 180-206 | 475 + 46 |
-| 11 | bars: missing / extra and their contents | 661: extra with notes 173, notes inside a missing bar 172, missing empty 145, marks inside 73, missing with notes 57 | singers 171, sparse 132, single 124, perc 121, keys 103 | mostly not bar errors: the alignment trades a badly read bar for delete + insert (drum kit bars, singers on the wrong staff, Ghost 4 Klavier 2-10) | 406 |
-| 12 | slurs made up | 329 | single 131, keys 75, sparse 61 | printed 2-note slurs the truths leave out (TRUTH_DEVIATIONS), grace-note slurs, Audiveris pairing a tie end as a slur | 579 with #13 |
-| 13 | slurs missing | 210 | single 97, keys 54, guitar 42 (Ghost 4 Electric Guitar 36) | not read; Ghost: Finale curves between different heads are not read from the drawing | |
-| 14 | ties missing / made up / read as a slur | 211 / 87 / 24 | keys 72 / 41 (Anastasia 3 Keyboard 2 32), perc 35, singers 35 | keyboards: chords and second voices; over system breaks | 333 |
-| 15 | barlines: double made up / missing | 184 / 116 | all books (a vote decision repeats in every part) | about 10 song-level decisions; Ghost 13 Cello / Bass 24 missing; made up: printed double barlines the truth lacks (Anastasia 3 bars 4, 22, 46, 87; 5 bar 124) | 320 |
-| 16 | words made up / missing | 177 / 170 | single 108 / 91 | made up: "solo" 23, "to clarinet / flute / oboe" 12, "= 160 (in 3)" 7; missing: "arco" 38, "pizz." 31, "offen" 12, "gedämpft" 6 | 375 + playtech 129 |
-| 17 | lyrics missing / made up / wrong | 154 / 96 / 37 | Anastasia 3 Frauen 35 / Männer 48, 4 Männer 24, Ghost 4 Sam 20, 5 Frauen 20 | choir syllables ("ah", "dah") on the wrong staff; a stray text line counted as a verse | 297 |
-| 18 | rhythm | 254: x2 too long 67, onset shifted 52, 1/2 too short 46 | keys 59, single 56, perc 51 | Ghost 5 Piano 16ths read as 8ths; drum onsets | part of 2 502 |
-| 19 | chords missing / made up / wrong beat | 134 / 71 / 34 | Ghost 4 Klavier 59 / 26, Ghost 20 Electric Guitar 21 wrong beat | piano reduction chord symbols (Ghost 20 truth has none: open user question), beat from x on an eighth grid | 212 |
-| 20 | tremolos missing | 153 (+22 three strokes instead of one, Anastasia 5 Violins) | perc 83 (Schlagzeug 3 / 4, Becken 5), single 65 (Anastasia 3 Violine 2 21) | no reader sees the strokes; homr's token has no stroke count | 186 |
-| 21 | playing techniques missing | arco 38, pizz 32, open 13 | Anastasia 4 Violine 1 20, Violoncello 16, Violine 2 14 | the word is not read; each costs 2 (word + technique) | 129 |
-| 22 | fermatas missing / made up | 69 / 15 | spread, 1-3 per part | the vote needs 3 books; lower-staff fermatas not seen | 93 |
-| 23 | clefs made up | 50 | keys 29, singers 13 | keyboard clef changes misread | 90 |
-| 24 | system text made up | 66 | Anastasia 3: 19, 5: 15, 4: 8 | "tempo", "cresc.", "poco", "colla voce" taken as system text | 79 |
-| 25 | small: structure 59 (repeat start missing 32), instruments 55, keys 53, tuplets 33, rehearsal 17, tempo 14 | | Ghost keyboards: instrument changes missing 24; singers: made-up instrument changes 30 | | 200 |
-
-Reading it: without the sparse parts the largest real causes are (1) **keyboard notes and pitches** (about 1 100
-actions over Anastasia keyboards and Ghost pianos), (2) **dynamics and hairpins** (about 1 100 actions without the
-sparse parts; the user's worst pain, 2026-11-14), (3) **the Anastasia drum kit** (Schlagzeug 3 / 4: 622 actions,
-half of typing them in), (4) articulations on keyboards and single-staff parts (about 1 100), (5) the singers
-(lyrics + routing, about 1 070 over both shows).
-
-## 4. Not in the score today, but hand work
-
-The user wants all four groups scored (2026-11-14). Counts are XML elements in the truths / in the `r69-a` outputs,
-not measured errors. Plan: `docs/IMPROVEMENTS.md` M1-M4.
-
-| element | truths | outputs | today |
-|---|---|---|---|
-| grace notes | about 400 (221 with a slash) | 190 | left out of the note comparison; homr reads many as real 16ths (then scored as made-up notes) |
-| curve end points (slur, tie, hairpin) | every curve | | only the start counts: a slur that ends on the wrong note, a tie without a stop, a hairpin of the wrong length cost 0; so does a mark on the wrong voice at the same beat |
-| lyric hyphens and melisma lines | 935 syllabic begin / middle / end, 137 extenders | 1 098 / 161 | only verse and text count |
-| arpeggio lines | 215 | 56 | not scored |
-| "stopped" marks (+) | 162 | 0 | not scored |
-| cue notes | 160 | 0 | left out |
-| bowings (up / down) | 79 | 61 | not scored |
-| cresc. / dim. dash lines | 62 | 0 | not scored |
-| trills and wavy lines | 51 | 13 | not scored |
-| octave lines | 30 | 15 | scored only through the pitches (1 action per section) |
-| chord degrees (add9, ...) | 35 | 0 | C and Cadd9 compare equal |
-| glissandi | 18 | 0 | not scored |
-| pedal marks | 4 | 29 | not scored (25 made up) |
-
-Also outside the score: `%` signs (`<measure-repeat>`, none in truths or outputs yet), the MuseScore instrument after
-import (checked by the bench's "Percussion instruments" report, not counted), syllable hyphen display, and anything
-in parts with no truth (Anastasia 5A, 6, the Klavierauszug piano).
-
-## 5. sheet_reader (external vector reader, tested 2026-10-16)
-
-`~/sheet_reader` (a friend's project, never edited from here) reads born-digital PDFs from the font glyphs. As an
-engine on 14 Ghost parts it scored 6 440 actions against 1 387 for the pipeline (first test 7 111 / 1 341); bars
-note-perfect only in sheet_reader: 15 of 1 132. It has no multi-rests, no grand staff, no transposition, one system
-per page. Better than the pipeline only on dynamics (33 against 58 actions), repeats / voltas (all 8 found) and
-mid-line key changes (22 against 36). The glyphs themselves are exact (Ghost 13 Cello: marcatos PDF 42 = truth 42,
-pipeline 26 at the time; dynamics PDF 9, truth 10, pipeline 5). Decision (user 2026-10-16): no engine, no vote, no
-code in its repo; ideas are ported into `pipeline/vector.py`, requests go to `docs/sheet_reader_requests.md`.
-Details: archive file, section "sheet_reader".
-
-## 6. Decisions that shape the counts
-
-- A curve joining two neighbouring notes of the same pitch is a tie (applied when a truth is loaded). Double
-  barlines stay as printed.
-- "sim." and %-bars: Ghost writes them out with the pattern bar's marks; Anastasia keeps them as printed (truths not
-  changed yet, TRUTH_DEVIATIONS table 1).
-- Typographic quotes count as plain ones. Lyrics: verse 1 only.
-- The Anastasia Klavierauszug piano is not generated and not scored (user 2026-11-09).
-- The sparse parts stay in the score until the user has completed them (2026-11-14).
+The one-off scripts behind the origin tables, the traced repairs and the page samples (with the images that were
+judged) are in `results/errors/2026-12-23-analysis/`; the probe code is `probe.patch` there. Their paths point to a
+temporary folder and need editing before a rerun.

@@ -110,7 +110,10 @@ Truth songs (12, 174 scored parts, 40 301 notes):
 
 No truth yet: Anastasia 5A, 6 (sheets made; outputs in `results/anastasia/`), all later songs.
 
-**Reference: `r69-a` = 9 111 actions** (Anastasia 6 762, Ghost 2 349; 14 % of typing everything in; 2026-11-13).
+**Current reference (2026-12-23): Ghost `r85-vec` 2 043 + Anastasia `r84-perc` 6 836 = 8 879 actions** (13 songs, corrected
+Ghost truths; `docs/IMPROVEMENTS.md` sections 4 and 5).
+
+Older reference: `r69-a` = 9 111 actions (Anastasia 6 762, Ghost 2 349; 14 % of typing everything in; 2026-11-13).
 Outputs `results/<show>/runs/r69-a`, bench id `r69-a`, work dirs `results/<show>/runs/h71/pipeline/` (homr 0.7.1
 crops of the 12 truth songs). History of the reference: `docs/IMPROVEMENTS.md` section 4.
 
@@ -124,8 +127,8 @@ bar of the wrong length = 1 (`barlen`). A whole part transposed = 1 (`shift`); a
 (`octave`). Playing techniques (`playtech`) and the part's instrument (`instrument`) = 1 each. Rehearsal marks,
 tempi and system text once per song. Slash noteheads: rhythm only; drums: by staff position.
 
-Not scored yet (the user wants them in, 2026-11-14; IMPROVEMENTS M1-M4): grace notes, curve end points, lyric
-hyphens / melisma lines, ornaments and technique marks, chord degrees. Counts: ERRORS section 4.
+Grace notes, curve end points, lyric hyphens / melisma lines, ornaments and technique marks and chord degrees are
+scored since 2026-11-15 (IMPROVEMENTS M1-M4). Where the remaining errors come from, per song: `docs/ERRORS.md`.
 
 `omrbench bench` also reports note F1 (by bar index and bar-aligned), element F1 per category, bars to fix,
 runtime, and the "Percussion instruments" check after the MuseScore round trip.
@@ -155,7 +158,8 @@ Pipeline
 More learnings and every rejected experiment: `docs/IMPROVEMENTS.md` sections 6 and 7.
 
 Open workbook / data items
-- Keyboard 2 scan lacks printed p. 11 of No. 3 (bars 218-229) and p. 12 of No. 4 (about 196-206).
+- Keyboard 2 was scanned again on 2026-10-28 and now has printed p. 11 of No. 3 (bars 218-229) and p. 12 of No. 4
+  (196-206), but the work dirs in `h71` (songs 1-4A) still hold the old scan: read them again.
   `Keyboard 1.pdf` ends at No. 14 (Act Two book missing).
 - Later songs: Violin 2 plays Viola (alto clef) in No. 11 and 26; Bass "Acoustic Bass" in No. 26; No. 24A not in
   the PianoReduction TOC.

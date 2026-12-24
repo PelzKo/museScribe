@@ -46,6 +46,19 @@ truth (scratch script) and every hit looked up on the page; slurs, ties, hairpin
 4 Violin 78–79, 5 Drums 36 / 39 / 43, 20 PianoReduction 130 / 131. The open Ghost rows, in German for the person
 correcting the truths: `docs/GHOST_TRUTH_FIXES.pdf` (generator `results/errors/2026-11-15-dynamics/ghost_truthfix_pdf.py`).
 
+**Ghost fix pass 2026-12-23** (one-time user permission, done by Claude in the .mscz files; backups
+`*.mscz.bak-20261223` next to each file): every row marked "korrigieren" in `docs/GHOST_TRUTH_FIXES.pdf` was checked on
+the page, fixed and removed here (Ghost 1a, 4, 5, 11a, 13, 20), including the 199 chord symbols of the Ghost 20 piano:
+only the symbols printed between the piano staves (bars 29–134); those at 9–20 and 54–65 stand over the guitar cue staff.
+**Second pass, same day** (`.bak-20261223b` = state before): Ghost 20 double barlines at 4, 49, 99 (all staves), Drums
+36–45 hi-hat marks (+ and o), Electric Piano 56 upper accent; Ghost 4 plain barline at 43 (MuseScore had drawn a double
+one there before the clarinet's key change), 13 doubled slurs of the Guitar removed. **"sim." goes on after a "Fill"**
+(user 2026-12-23).
+
+**Not changed, decided by the user:** Ghost 11a Electric Piano bars 1–3 and Piano bars 1–6 are only cues, so they get no
+fermata in bar 3. The rows "entscheiden" and "prüfen" are untouched and still open below; the PDF is outdated for the
+rest. Ghost 13 Cello 38 / 44 removed: the drawing has no double barline there (it is at 39, as in the truth).
+
 Status in table 1: `mistake` = probable truth error, `question` = a convention decision is needed, `open` = known,
 not decided.
 
@@ -57,46 +70,28 @@ not decided.
 | Anastasia | 3, 4 | Kontrabass, Trompete, Posaune, Keyboard 2 (song 3); Trompete in B, Posaune (song 4) | whole parts | articulations, dynamics, hairpins, slurs | about half of them missing | to fix: sparse parts, the user completes them (2026-11-14); counts and the check against the top-most-staff rule in section 4. 2026-11-15: 3 Kontrabass articulations done, its dynamics / hairpins not; 3 Violoncello, 3 / 4 Fagott, 4 Klarinette 2, 4 Keyboard 2 lack marks too (PDF) |
 | Anastasia | 3 | Posaune | 38, 47, 57, 63–65 | mp + hairpin (38), mf (47, 57), cresc. 63–64 to f (65) | no dynamics | open: sparse part (incomplete truth, user 2026-11-10); only the tenutos of 63 were added |
 | Anastasia | 4 | Fagott, Posaune, Keyboard 2, Klarinette 2, Flöte 2 | section 3 "plain rows" (Fagott 31, 32, 42, 43, 70, 85, 93, 135, 136, 177, 185, 202, 206; ...) | marcato (^) | accent (&gt;) | to fix: these rows were skipped in the 2026-11-01 marcato fix because the parts were `plain`; the flags are gone since 2026-11-09, so `r69-a` charges 65 "marcato instead of accent" (Fagott 38, Posaune 7, Keyboard 2 7) |
-| Anastasia | 4 | Keyboard 2 | 196–206 | not in the scan (PDF page 29 is already 4A, printed page 30 missing) | rests | open: unverifiable |
+| Anastasia | 4 | Keyboard 2 | 196–206 | in the scan since 2026-10-28 (PDF page 30; the first scan lacked it) | rests | to fix: the page has notes in all bars but a few |
+| Anastasia | 2 | all | 74 (printed 72B) | double barline at the end of the bar | normal barline | open: printed in Violine 1, about 19 actions |
+| Anastasia | 2 | all | 30 | no repeat start (only the repeat end after 73) | repeat start | fine; the output needs a rule or a workbook row for it (25 actions) |
+| Anastasia | 5A | all | 21 | two lines, the second slightly thicker ("Attacca") | double barline | open: the output has a final barline (28 actions) |
+| Ghost | 5 | all but Violin | 12 | one-bar repeat ("On to m. 13") | no repeat | open: 17 actions |
 | Anastasia | 4 | Trompete | 52–55 (and more, R65) | 2-note slurs (52 B♭–A, 53 A–B♭, 54 A–G, E–F) | no slurs | to fix in the truth (user 2026-11-13): add the printed slurs; the pipeline keeps them (18 made-up slurs in the part; other parts may lack printed 2-note slurs too, R65) |
 | Anastasia | 4 | Männer | 65–71 | "(BASS SOLO:)" over a plain treble staff, bar 66 starts C5 | in Männer (treble-8vb) at C3 sounding: two octaves below the print | open: which octave (user checks later) |
 | Anastasia | 5A | all | 1, 16, 21 | "Slightly Relaxed Tempo (In 3)" (1), "Con mosso (In 1) (Transition)" (16), "Slower" and "Attacca" (21) | no tempo text, no tempo mark | decided (user 2026-11-26): tempo headings and transitions are kept as printed; the truths that lack them deviate. Was: 4A and 5 also lack the heading tempo words (4A has only a ♩ = 120 mark), but song 5 keeps "rit.", "rall.", "a tempo" and "Applause segue", so at least "Slower" and "Attacca" may be missing |
 | Anastasia | 5A | Keyboard 1 | 21 | wavy glissando line from the last LH chord up to the top of the RH staff | none | open |
 | Anastasia | 5A | Pauken | 18–20 | treble staff with rests up to 19, bass clef at the end of 19 (box "Timpani" at 20) | clef change at the start of 18 | open (minor) |
 | Anastasia | 5A | Schlagzeug | 1–2, 16–18 | ⊗ head with tremolo for the rolls (1, 17), x heads with l.v. curves (2, 16, 18) | Ride Cymbal, same head for all, no l.v. | not verified (minor): head / instrument convention |
-| Ghost | 1a | all | 8 | double barline at the end of 8 (key change) | plain barline | mistake |
-| Ghost | 1a | Clarinet in Bb | 17 | p ("molto legato") | no dynamic | mistake |
-| Ghost | 1a | Electric Guitar | 10, 14; 16 | tie G eighth to G half (10, 14); no fermata in 16 | no tie; fermata on the half of 16 | mistake |
-| Ghost | 1a | Electric Piano | 10, 12, 14 | fermatas over both staves | none | mistake |
-| Ghost | 1a | Piano | 10; 12, 14; 16, 22 | fermatas over the rests of both hands (10), also over the LH rest (12, 14); none in 16, 22 | none in 10, RH only in 12, 14; fermata on the half in 16, 22 | mistake |
 | Ghost | 4 | Bass | 15–16 | G3 dotted half tied to a quarter, straight slide line into C3 | tie + slur G3–C3 | question (minor): slide as slur? |
-| Ghost | 4 | Drums | 61, 62 | one cresc. hairpin (61); crash on beat 1 without accent (62) | two stacked hairpins; accent on the crash | mistake (minor) |
-| Ghost | 4 | Molly | 16 | mf before the entry | no dynamic | mistake |
-| Ghost | 4 | PianoReduction (Klavier) | 62 | f | fz | mistake |
 | Ghost | 4 | PianoReduction (Klavier) | 76–77 | dim. hairpin (76) and mp (77) belong to the cue staff (Cl.) | hairpin in the piano, no mp | question |
 | Ghost | 4 | PianoReduction | whole part | — | — | only the bars the checks reported were looked at; no bar-by-bar comparison of marks (also Ghost 5, 20) |
-| Ghost | 4 | Violin, Cello | 39–40 | dim. hairpin ends on the quarter of 40 | ends at the end of 39 | mistake (minor) |
-| Ghost | 5 | Drums | 38, 40; 41 | sub. p; ^ over the ⊗ of 41 | p; no mark | question (minor); mistake (minor) |
+| Ghost | 5 | Drums | 38, 40 | sub. p | p | question (minor) |
 | Ghost | 5 | Reed, Trumpet | 13, 18 | "flt." | tremolo, no word | question (minor) |
-| Ghost | 5 | Utility | 35–36 | cresc. hairpin ends at the barline, ff on beat 1 of 36 | hairpin runs to the end of 36, ff at the end of 36 | mistake (minor) |
 | Ghost | 11a | all | 6 | "Moderato (♩=c.108)" | written so, but MuseScore exports only the metronome sign ("c." is not a number) | open (minor; same in Ghost 1a "♩ = c. 72"; nothing to fix in the file) |
-| Ghost | 11a | Bass, Utility, Piano, Violin, Cello | 3 | fermata in bar 3 (Bass: over the rest; the others: in the cue, Clarinet, Guitar) | fermatas only in 2 and 5 | mistake (fermatas are copied to every part) |
-| Ghost | 11a | Clarinet in Bb | 1 | p | no dynamic | mistake |
-| Ghost | 13 | Bass, Cello | 1 | fermata over bar 1 (cue "Util: SFX") | whole rest without fermata | mistake |
-| Ghost | 13 | Cello | 38, 44 | double barline (pipeline reading) | plain | not checked on the page |
-| Ghost | 20 | all | 65, 74, 123, 130 | double barline at the end of the bar | plain barline | mistake |
-| Ghost | 20 | Bass, Guitar, Drums (1); Drums (46); Utility (5, 115); Trumpet (25, 70) | see parts | f | no dynamic | mistake |
-| Ghost | 20 | Cello, Utility, Guitar, Piano | 100 | mf | no dynamic | mistake (Guitar 92 mp and Piano 29 / 110 f: reader hits, not seen on the page) |
+| Ghost | 20 | Guitar (92); PianoReduction (29, 110) | see parts | mp (92); f (29, 110), reader hits | no dynamic | not checked on the page |
 | Ghost | 20 | Drums | 1, 46 | "Open H.H." | every hi-hat note Closed Hi-Hat (G5, x head) | open (pipeline follows the truth) |
-| Ghost | 20 | Drums | 3, 8, 11, 130, 135 | accent on the last eighth | none (9, 17, 19, 61 have it) | mistake |
-| Ghost | 20 | Guitar | 47, 48, 130 | accent on the E♭ quarter (47), on the last eighth (48, 130) | none | mistake |
 | Ghost | 20 | PianoReduction | 5–28 | piano staves labelled "Util: (Str. Ens), Vln, Vc" | notes kept | question: also other-instrument notes? (bars 1–3 "Gtr." / "Bs." were removed 2026-11-11) |
-| Ghost | 20 | PianoReduction | 9–134 | a chord symbol under almost every bar (PianoReduction.pdf pages 257–274) | none (the truth guitar has 105) | truth deviation (user 2026-11-15): chord symbols belong where the sheet prints them; the truth must get them |
 | Ghost | 20 | PianoReduction | 134 | pdf_truth_check: no F6 | F5 + F6 on the last eighth | not checked on the page (130 / 131 A4 is right: chord symbol F) |
 | Ghost | 20 | Trumpet | 135 | slanted line (scoop) into the last note | none | not verified (minor) |
-| Ghost | 20 | Utility | 50, 52, 56, 58, 60, 64; 109; 131 | staccato dots on both voices; accent under the bell whole note (109); no accent in 131 | no staccatos; no accent; accent on the tied notes of 131 | mistake (56–64 by glyph count) |
-| Ghost | 20 | Violin, Cello | 7, 13, 15, 52, 58, 60; 131 | no f (only at 5 and 50); no accent in 131 (only on the eighth of 130) | f in each of these bars; accent on the tied dotted half | mistake |
-| Ghost | 20 | Violin | 108, 109 | trill (tr + wavy line) on the whole note; accent on the eighth of 109 | tremolo + text "Tremolo"; no accent | mistake |
 
 ## 2. Conventions
 
@@ -114,10 +109,10 @@ not decided.
 | Ghost | 4 | Guitar | 15–38, 47–57, 60–74 | slashes + chord symbols ("cont. in same style … ad lib.") after a written fingerpicking pattern | the last written pattern continued over the slash bars | user 2026-10-18: the pipeline continues the last written pattern as long as the slashes last |
 | Ghost | 4, 5 | Reed, Guitar, Utility | e.g. 4 Reed 7–22, 4 Utility 39, 44 (clarinet patch: written a tone up with key signature), 49, 58, 5 Reed 30 | doubling labels (FLUTE / CLARINET) and patch labels (HARP, STR. ENS., ...) | one part with instrument changes ("Zu Flöte", Harfe, Streichinstrumente, ...) | doublings stay in one part in Ghost, are split per instrument in Anastasia (user 2026-10-18; show.yaml `doublings: one_part` in Ghost) |
 | Ghost | 11a | PianoReduction | 1–5 | right hand Cl. line in full size, G4 whole 4–5 ("+Util. (Strings), Vln, Vc."), left hand Gtr diamond slashes | rests | the piano plays only its own part (user 2026-10-18) |
-| Ghost | 1a, 4, 11a | PianoReduction | | chord symbols above the piano staff | chord symbols | Ghost piano reductions keep them (Anastasia's have none; user 2026-10-18); Ghost 20 still missing them (table 1) |
+| Ghost | 1a, 4, 11a | PianoReduction | | chord symbols above the piano staff | chord symbols | Ghost piano reductions keep them (Anastasia's have none; user 2026-10-18); Ghost 20 since 2026-12-23 |
 | Ghost | 13, 20 | all | e.g. 20 Drums 6, 7, 14; 13 Bass 115–129; 13 Cello 27–33, 99–105 | one- and two-bar repeat signs (%), "sim." after a marked bar | the bars written out, with the articulations of the pattern bar | user 2026-10-16; pipeline writes %-bars out, copying the marks is IMPROVEMENTS #47 |
 | Ghost | 13 | Bass | | Bass, sounding 8vb | "Elektrischer Bass", written an octave above sounding | output uses `transpose: 8vb` |
-| Ghost | 4, 5, 11a, 20 | Guitar | 20: 9, 10, 17, 18, 28, 54, 55, 62, 63; 5: 36–37, 42–44; 11a: 2–5; 4: 39–40, 58–61, 74–80 | hollow (half / whole) rhythm slashes | diamond noteheads on B | the diamonds stand for the hollow slashes, no harmonics (2026-10-16; all Ghost songs, user 2026-11-11) |
+| Ghost | 4, 5, 11a, 20 | Guitar | 20: 9, 10, 17, 18, 28, 54, 55, 62, 63; 5: 36–37, 42–44; 11a: 2–5; 4: 39–40, 58–61, 74–80 | hollow (half / whole) rhythm slashes | diamond noteheads on B | the diamonds stand for the hollow slashes, no harmonics; muted (no playback) in the truths since 2026-12-23 (2026-10-16; all Ghost songs, user 2026-11-11) |
 | Ghost | all | PianoReduction | e.g. 4: 41–46, 5: 3–7, 34–35, 20: 1–3, 1a: 9–10, 11a: 1–5 | notes labelled as another instrument ("Gtr.", "Bs.", "Strings", "Util: (Bn.)", "Cl.") | rests | the piano reduction has only its own part; the other notes are a reference (user 2026-11-11) |
 | Ghost | all | all | e.g. 5 Drums 9–22, 5 Violin 8–12, 20 Drums 45 | slash bars ("ad lib.", "Fill") | a copy of the bar before: same notes, accents, staccatos | "Fill" = continue exactly the same (user 2026-11-11) |
 | Ghost | 20 | Utility | 21–49, 66–91, 115–135 | patch label "STR. ENS. (loco & 8va)" at 21, 66, 115, no 8va line | 8va line over staff 1, notes an octave up until "(loco)" | pipeline copies it (spans checked 2026-10-16) |

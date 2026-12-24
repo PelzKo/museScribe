@@ -426,8 +426,30 @@ def cut_long_bar(bar: Bar, length: int) -> bool:
 SIM = re.compile(r"^\(?sim(ile)?\.?\)?$", re.I)
 
 
+TECHNICAL = ("up-bow", "down-bow", "stopped", "open")       # <technical>; every other mark is an <articulations>
+
+
+def put_marks(note: etree._Element, marks: list[str]) -> None:
+    """Write marks ("accent", "stopped", ...) onto a note; bowings / hi-hat marks replace the ones there."""
+    nt = note.find("notations")
+    if nt is None:
+        nt = etree.SubElement(note, "notations")
+    for tag, mine in (("technical", [m for m in marks if m in TECHNICAL]),
+                      ("articulations", [m for m in marks if m not in TECHNICAL])):
+        if mine:
+            for old in nt.findall(tag) if tag == "technical" else ():
+                nt.remove(old)
+            etree.SubElement(nt, tag).extend(etree.Element(m) for m in mine)
+
+
+def _marks(n: etree._Element) -> list[etree._Element]:
+    """The <articulations> and the bowing / hi-hat <technical> elements of a note."""
+    return n.findall("notations/articulations") + [t for t in n.findall("notations/technical")
+                                                   if any(x.tag in TECHNICAL for x in t)]
+
+
 def _marked(bar: Bar) -> list[etree._Element]:
-    return [n for n in bar.notes() if n.find("notations/articulations") is not None]
+    return [n for n in bar.notes() if _marks(n)]
 
 
 def _own_slurs(bar: Bar) -> bool:
@@ -441,14 +463,82 @@ def _rhythm(bar: Bar) -> list[tuple]:
             for n in bar.notes() if n.find("grace") is None]
 
 
+def _is_sim(bar: Bar) -> bool:
+    return any(SIM.match((w.text or "").strip()) for d in bar.items if d.tag == "direction" for w in d.iter("words"))
+
+
+GROOVE_END = re.compile(r"\b(ride|open|cym|crash|bell)", re.I)
+
+
+def _sim_hihat(bars: list[Bar]) -> int:
+    """Open / closed hi-hat marks go on over every bar with a hi-hat hit on that beat, over a "Fill" too
+    (user 2026-12-23), until a text names another sound ("ride (bell)", "Open H.H.")."""
+    pattern: dict[int, list[str]] = {}
+    changed = 0
+    for b in bars:
+        hits: dict[int, list] = {}
+        for on, n in onsets(b):
+            if n.tag == "note" and n.find("unpitched") is not None:
+                hits.setdefault(on, []).append(n)
+        own = {on: [x.tag for t in ns[0].findall("notations/technical") for x in t if x.tag in ("stopped", "open")]
+               for on, ns in hits.items()}
+        if any(own.values()):
+            pattern = own
+            continue
+        if any(GROOVE_END.search(w.text or "") for d in b.items if d.tag == "direction" for w in d.iter("words")):
+            pattern = {}
+        todo = [on for on in hits if pattern.get(on)
+                and any(n.findtext("unpitched/display-step") == "G" for n in hits[on])]
+        for on in todo:
+            put_marks(hits[on][0], pattern[on])
+        changed += bool(todo)
+    return changed
+
+
+def _sim_staves(bars: list[Bar]) -> int:
+    """`apply_sim` for two-staff bars: each staff on its own, so a rest in the other hand does not end it."""
+    def played(b, staff):
+        return [(on, n) for on, n in onsets(b) if n.tag == "note" and n.find("rest") is None and n.find("grace") is None
+                and n.find("chord") is None and int(n.findtext("staff", "1") or 1) == staff]
+
+    def rhythm(notes):
+        return [(on, n.findtext("duration")) for on, n in notes]
+    changed = 0
+    for g, bar in enumerate(bars):
+        if not _is_sim(bar):
+            continue
+        for staff in (1, 2):
+            marked = lambda b: any(_marks(n) for _, n in played(b, staff))      # noqa: E731
+            src = g if marked(bar) or g == 0 else g - 1
+            if not marked(bars[src]):
+                continue
+            pat = played(bars[src], staff)
+            alike = len({(n.findtext("duration"), tuple(m.tag for t in _marks(n) for m in t)) for _, n in pat}) == 1
+            for b in bars[src + 1:]:
+                mine = played(b, staff)
+                if not mine or marked(b):
+                    break
+                if rhythm(mine) == rhythm(pat):
+                    pairs = [(a, n) for (_, a), (_, n) in zip(pat, mine)]
+                elif alike and {n.findtext("duration") for _, n in mine} == {pat[0][1].findtext("duration")}:
+                    pairs = [(pat[0][1], n) for _, n in mine]
+                else:
+                    break
+                for a, n in pairs:
+                    put_marks(n, [m.tag for t in _marks(a) for m in t])
+                changed += 1
+    return changed
+
+
 def apply_sim(bars: list[Bar]) -> int:
     """After "sim." the pattern bar's articulations (and slurs inside it) go onto the following bars with the same
     rhythm and no marks of their own (the truths write them out, user 2026-10-16). Pattern = the
     bar before the "sim." bar, or the "sim." bar itself when it is marked. Returns bars changed."""
-    changed = 0
+    if any(b.staves > 1 for b in bars):
+        return _sim_staves(bars)
+    changed = _sim_hihat(bars)
     for g, bar in enumerate(bars):
-        if not any(SIM.match((w.text or "").strip()) for w in bar.items if w.tag == "direction"
-                   for w in w.iter("words")):
+        if not _is_sim(bar):
             continue
         src = g if _marked(bar) or g == 0 else g - 1
         pat = bars[src]
@@ -478,7 +568,7 @@ def apply_sim(bars: list[Bar]) -> int:
             own = slurs and not _own_slurs(b) and not any(n.find("notations/slur") is not None for n in b.notes())
             for a, n in zip([x for x in pat.notes() if x.find("grace") is None],
                             [x for x in b.notes() if x.find("grace") is None]):
-                marks = a.findall("notations/articulations") + (a.findall("notations/slur") if own else [])
+                marks = _marks(a) + (a.findall("notations/slur") if own else [])
                 if not marks or n.find("rest") is not None:
                     continue
                 nt = n.find("notations")

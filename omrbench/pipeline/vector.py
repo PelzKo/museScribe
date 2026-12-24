@@ -15,13 +15,15 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 
 GLYPHS = {   # font -> {char: (kind, quarters)}
-    "EngraverFontSet": {"Û": ("slash", None), "’": ("slash", None), "Ó": ("rest", Fraction(2)),
+    "EngraverFontSet": {"Û": ("slash", None), "’": ("slash", None), "|": ("hollow", None), "Ó": ("rest", Fraction(2)),
                         "∑": ("rest", Fraction(4)), "‰": ("rest", Fraction(1, 2)),
                         "Œ": ("rest", Fraction(1)), "œ": ("head", None),
                         "Ï": ("head", None), "ú": ("head", None), "w": ("head", None),
                         "J": ("flag", None), "j": ("flag", None), ".": ("dot", None),
                         ">": ("accent", None), "-": ("tenuto", None), "≈": ("rest", Fraction(1, 4)),
+                        "o": ("open", None),        # open hi-hat
                         "ﬂ": ("accent-staccato", None), "˘": ("accent-staccato", None)},  # one glyph, both marks
+    "EngraverFontExtras": {"+": ("stopped", None)},      # closed hi-hat
     # drum heads: black normal / x heads take their value from the stem; ⊗ half (X), ⊗ / normal whole
     "MaestroPercussion": {"œ": ("drum", None), "x": ("drum", None), "X": ("drum", Fraction(2)),
                           "Y": ("drum", Fraction(4)), "w": ("drum", Fraction(4))},
@@ -41,6 +43,8 @@ class Event:
     heads: int = 0                  # read_marks: heads in the column
     ties: list = field(default_factory=list)    # read_marks: tied heads, index from the top
     curved: bool = False            # read_marks: a tie / slur curve starts at the column
+    ends: tuple = ()                # read_marks: x of the columns the curves starting here end at
+    hollow: bool = False            # a hollow slash: held for 2 beats (stem) or 4
 
 
 @dataclass
@@ -136,7 +140,7 @@ def read_page(pdf_page, page) -> list[SlashBar]:
     """Slash bars of one vector page, in the coordinates of `page` (layout.Page)."""
     sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
     glyphs = _glyphs(pdf_page)
-    if not any(k == "slash" for *_, k, _ in glyphs):
+    if not any(k in ("slash", "hollow") for *_, k, _ in glyphs):
         return []
     hlines, vthin, stems, fills, curves = _drawings(pdf_page)
     out = []
@@ -147,15 +151,19 @@ def read_page(pdf_page, page) -> list[SlashBar]:
         right = max(x1 for _, x1, y in hlines if abs(y - top) < 0.2)
         edges = [left] + _barlines(vthin, top, bottom, left, right) + [right]
         mine = [g for g in glyphs if top - 3 * sp <= g[1] <= bottom + 4 * sp]
-        heads = sorted((g for g in mine if g[3] == "slash" and abs(g[1] - mid) < sp / 2), key=lambda g: g[0])
+        # the baseline of a hollow slash is a space below the middle line
+        heads = sorted((g for g in mine if g[3] in ("slash", "hollow")
+                        and abs(g[1] - mid - (sp if g[3] == "hollow" else 0)) < sp / 2), key=lambda g: g[0])
         events_by_x = {}
         for x, y, w, kind, dur in heads:
             stem = next((s for s in stems if x - 1 <= s[0] <= x + w + 1 and s[1] < mid + sp and s[2] > mid), None)
-            if dur is None:
+            if kind == "hollow":
+                dur = Fraction(2 if stem else 4)
+            elif dur is None:
                 dur = Fraction(1)
                 if stem:
                     dur = _stem_value(stem, stem[2] if stem[2] > mid + sp else stem[1], fills, mine, w, sp)
-            events_by_x[x] = Event(x, "slash", dur)
+            events_by_x[x] = Event(x, "slash", dur, hollow=kind == "hollow")
         for x, y, w, kind, dur in mine:
             if kind == "rest" and abs(y - mid) < 1.5 * sp:
                 events_by_x[x] = Event(x, "rest", dur)
@@ -183,7 +191,8 @@ def read_page(pdf_page, page) -> list[SlashBar]:
             if not any(e.kind == "slash" for e in bar_evs) or any(l <= g[0] < r for g in normal):
                 continue
             out.append(SlashBar(page.number, l * sx, r * sx, top * sx, bottom * sx,
-                                [Event(e.x * sx, e.kind, e.dur, e.tie_start, e.tie_stop, e.marks) for e in bar_evs]))
+                                [Event(e.x * sx, e.kind, e.dur, e.tie_start, e.tie_stop, e.marks,
+                                       hollow=e.hollow) for e in bar_evs]))
     return out
 
 
@@ -208,7 +217,8 @@ def read_drum_page(pdf_page, page) -> list[SlashBar]:
         edges = [left] + _barlines(vthin, top, bottom, left, right) + [right]
         # marks sit beyond the stem end (Ghost 5: accent + staccato 6 spaces below the staff)
         mine = [g for g in glyphs if top - 4 * sp <= g[1] <= bottom + 4 * sp
-                or (g[3] in ("accent", "tenuto", "accent-staccato") and top - 7 * sp <= g[1] <= bottom + 7 * sp)]
+                or (g[3] in ("accent", "tenuto", "accent-staccato") and top - 7 * sp <= g[1] <= bottom + 7 * sp)
+                or (g[3] in ("stopped", "open") and top - 7 * sp <= g[1] <= top)]
         chords: dict = {}           # stem (or the head itself) -> [heads]
         for g in mine:
             if g[3] != "drum":
@@ -237,7 +247,7 @@ def read_drum_page(pdf_page, page) -> list[SlashBar]:
                 if any(g[3] == "dot" and x + w <= g[0] <= x + w + 2 * sp and abs(g[1] - y) <= sp for g in mine):
                     rest.dur *= Fraction(3, 2)
                 evs.append(rest)
-            elif kind in ("accent", "tenuto", "accent-staccato"):
+            elif kind in ("accent", "tenuto", "accent-staccato", "stopped", "open"):
                 near = [e for e in evs if e.kind == "drum" and abs(e.x - x) < sp and (e.voice == 1) == (y < mid)]
                 if near:
                     near[0].marks.extend(kind.split("-"))
@@ -269,7 +279,7 @@ def read_drum_page(pdf_page, page) -> list[SlashBar]:
 HEADS = set("œÏúwÎ˙")             # EngraverFontSet note heads (black, half: Ï ú ˙, whole)
 # "˘" / "ﬂ" (or "ß", else sfz: only centred on a head): accent + staccato above / below in one glyph
 MARKS = {">": ["accent"], "^": ["strong-accent"], "˘": ["accent", "staccato"], "ﬂ": ["accent", "staccato"],
-         "ß": ["accent", "staccato"], ".": ["staccato"], "-": ["tenuto"]}
+         "ß": ["accent", "staccato"], ".": ["staccato"], "-": ["tenuto"], "≤": ["up-bow"], "≥": ["down-bow"]}
 
 
 def read_marks(pdf_page, page) -> list[SlashBar]:
@@ -314,6 +324,9 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
             k = next((k for k, g in enumerate(groups) if g[0][0] - sp <= x0 <= g[0][0] + g[0][2] + 1.5 * sp), None)
             if k is not None and x1 - x0 > 2 * sp and staff_of((y0 + y1) / 2) is st:     # not a brace
                 evs[k].curved = True
+                end = next((g[0] for g in groups[k + 1:] if g[0][0] - sp <= x1 <= g[0][0] + g[0][2] + sp), None)
+                if end:
+                    evs[k].ends += (end[0] * sx,)
         for k, h in _ties(curves, groups, st, staff_of, right):
             evs[k].ties.append(sorted(groups[k], key=lambda g: g[1]).index(h))
         for x, y, w, c in marks:
@@ -321,7 +334,8 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
             near = min((h for h in heads if min(abs(h[0] + h[2] / 2 - x - w / 2), abs(h[0] - x)) <= 0.4 * h[2]),
                        key=lambda h: abs(h[1] - y), default=None)
             k = next((k for k, g in enumerate(groups) if near in g), None)
-            if k is None or not 0.6 * sp <= abs(near[1] - y) <= 4.5 * sp:
+            # with two voices a mark sits beyond the stem end; a bowing above everything else
+            if k is None or not 0.6 * sp <= abs(near[1] - y) <= (9 if c in "≤≥" else 7.5) * sp:
                 continue
             if c == "-" and (near[1] < y < top - 0.2 * sp or bottom + 0.2 * sp < y < near[1]):
                 continue        # a ledger line between the head and the staff
@@ -331,7 +345,7 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
             if bar:
                 out.append(SlashBar(page.number, l * sx, r * sx, top * sx, bottom * sx,
                                     [Event(e.x * sx, e.kind, e.dur, marks=e.marks, heads=e.heads, ties=e.ties,
-                                           curved=e.curved)
+                                           curved=e.curved, ends=e.ends)
                                      for e in bar]))
     return out
 

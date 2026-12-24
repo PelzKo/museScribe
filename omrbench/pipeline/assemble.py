@@ -23,12 +23,13 @@ from dataclasses import dataclass, field
 
 from lxml import etree
 
-from ..musicxml import PLAY_WORDS, _add_tie, close_ties, drop_duplicate_curves, drop_long_curves, play_techniques, slurs_to_ties, tie_held_chords
+from ..musicxml import PLAY_WORDS, _add_tie, close_ties, drop_duplicate_curves, drop_long_curves, play_techniques, slash_style, slurs_to_ties, tie_held_chords
 from .ocr import DYNAMIC
 from . import bars as B
 from . import chords as CH
 from . import vector as SL
 from . import text as T
+from . import vector_place as VP
 from .layout import Page, System, where
 
 
@@ -92,6 +93,8 @@ class Stats:
     arts_by_x: int = 0             # .omr articulations placed on homr notes by image x (imgpos)
     chord_marks_deduped: int = 0   # repeated staccatos etc. on the notes of one chord
     dynamics_text: int = 0         # dynamics read as text (OCR) written as <dynamics>
+    vector_pitches: int = 0        # pitches corrected from the head glyphs (vector pages)
+    slur_ends: int = 0             # slur stops set where the printed curve ends (vector pages)
     slurs_to_ties: int = 0         # slurs between two equal pitches written as ties
     chord_ties: int = 0            # ties added to the other notes of a tied, held chord
     graces_retyped: int = 0        # flagless graces given the piece's grace type
@@ -110,7 +113,7 @@ class Stats:
                 "spoken": self.spoken, "beamed": self.beamed, "dynamics": self.dynamics,
                 "wedges": self.wedges, "marks_unplaced": self.marks_unplaced,
                 "chord_marks_deduped": self.chord_marks_deduped,
-                "slurs_to_ties": self.slurs_to_ties, "ties_curves": self.ties_curves, "chord_ties": self.chord_ties, "dynamics_text": self.dynamics_text,
+                "slurs_to_ties": self.slurs_to_ties, "slur_ends": self.slur_ends, "vector_pitches": self.vector_pitches, "ties_curves": self.ties_curves, "chord_ties": self.chord_ties, "dynamics_text": self.dynamics_text,
                 "graces_retyped": self.graces_retyped, "graces_dropped": self.graces_dropped,
                 "wedges_dropped": self.wedges_dropped,
                 "notes": self.notes}
@@ -905,7 +908,7 @@ def drop_play_cues(plans: list[SysPlan], pages: list[Page], stats: Stats,
             start = None
 
 
-TYPES = {Fraction(4): ("whole", 0), Fraction(3): ("half", 1), Fraction(2): ("half", 0),
+TYPES = {Fraction(6): ("whole", 1), Fraction(4): ("whole", 0), Fraction(3): ("half", 1), Fraction(2): ("half", 0),
          Fraction(3, 2): ("quarter", 1), Fraction(1): ("quarter", 0), Fraction(3, 4): ("eighth", 1),
          Fraction(1, 2): ("eighth", 0), Fraction(1, 4): ("16th", 0)}
 
@@ -945,16 +948,14 @@ def slash_bar(sb: SL.SlashBar, old: B.Bar, D: int) -> B.Bar | None:
             if ev.kind != "rest":
                 etree.SubElement(n, "stem").text = "up" if ev.pos and ev.voice == 1 else "down"
                 if not ev.pos:
-                    etree.SubElement(n, "notehead").text = "slash"
+                    etree.SubElement(n, "notehead").text = "diamond" if ev.hollow else "slash"      # as in the truths
                 if ev.tie_start or ev.tie_stop or (ev.marks and not k):
                     nt = etree.SubElement(n, "notations")
                     for kind, on_ in (("stop", ev.tie_stop), ("start", ev.tie_start)):
                         if on_:
                             etree.SubElement(nt, "tied", type=kind)
                     if ev.marks and not k:
-                        arts = etree.SubElement(nt, "articulations")
-                        for m in dict.fromkeys(ev.marks):
-                            etree.SubElement(arts, m)
+                        B.put_marks(n, list(dict.fromkeys(ev.marks)))
             items.append(n)
     return B.Bar(items, "drums" if any(e.pos for e in sb.events) else "slash", old.staves, dict(old.clefs),
                  old.key, old.time)
@@ -1119,6 +1120,8 @@ def continue_patterns(plans: list[SysPlan], D: int, stats: Stats, scan: bool = F
                                                       if el.tag == "note" and el.find("rest") is None}) >= 2:
                         last[L] = (bar, length)
                     continue
+                if not scan and any(n.findtext("notehead") == "diamond" for n in bar.notes()):
+                    continue        # hollow slashes: a held chord, no strumming (Ghost 4 guitar 39-40)
                 pat = last.get(L)
                 if pat is None or not length or length % pat[1]:
                     continue
@@ -1161,9 +1164,11 @@ def place_slashes(plans: list[SysPlan], slash_bars: list[SL.SlashBar], D: int, s
             break
 
 
-def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], stats: Stats) -> None:
-    """Articulations read from the vector glyphs replace the readers' ones in a bar whose staff
-    has as many note onsets as the page has head columns there (onset k <-> column k)."""
+def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], pages: list[Page], stats: Stats) -> None:
+    """Articulations read from the vector glyphs replace the readers' ones: onset k <-> head column k in a
+    bar whose staff has as many note onsets as the page has head columns there, else by x."""
+    columns: dict[tuple, list] = {}         # (page, staff top, column x) -> its notes
+    curves: list[tuple] = []
     for mb in mark_bars:
         for plan in plans:
             if plan.system.page != mb.page or not plan.n:
@@ -1174,23 +1179,24 @@ def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], stats: Stats
             gi, si = _group_of(plan.system, st.id)
             if gi not in plan.chosen:
                 break
-            bar = plan.chosen[gi][_bar_at(plan, (mb.x0 + mb.x1) / 2)]
+            i = _bar_at(plan, (mb.x0 + mb.x1) / 2)
+            bar = plan.chosen[gi][i]
             cols: dict[int, list] = {}
             for on, n in B.onsets(bar):
                 if n.tag == "note" and n.find("rest") is None and n.find("grace") is None \
                         and int(n.findtext("staff", "1") or 1) == si:
                     cols.setdefault(on, []).append(n)
+            pairs = list(zip(mb.events, sorted(cols)))
             if len(cols) != len(mb.events):
-                break
-            for ev, on in zip(mb.events, sorted(cols)):
+                pairs = VP.match_columns(plan, gi, i, si, mb.events, cols, next(p for p in pages if p.number == mb.page))
+            for ev, on in pairs:
+                columns[(mb.page, mb.top, ev.x)] = cols[on]
+                curves += [((mb.page, mb.top, ev.x), (mb.page, mb.top, x)) for x in ev.ends]
                 for n in cols[on]:
                     for art in n.findall("notations/articulations"):
                         art.getparent().remove(art)
                 if ev.marks:
-                    nt = cols[on][0].find("notations")
-                    if nt is None:
-                        nt = etree.SubElement(cols[on][0], "notations")
-                    etree.SubElement(nt, "articulations").extend(etree.Element(m) for m in ev.marks)
+                    B.put_marks(cols[on][0], ev.marks)
                 if not ev.curved:       # no curve starts at the column: a slur start there is made up
                     for n in cols[on]:
                         for sl in n.findall("notations/slur[@type='start']"):
@@ -1201,6 +1207,7 @@ def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], stats: Stats
                         stats.ties_curves += high[k].find("notations/tied[@type='start']") is None
                         _add_tie(high[k], "start")
             break
+    stats.slur_ends += VP.close_slurs(curves, columns)
 
 
 def place_vector_dynamics(plans: list[SysPlan], pages: list[Page], dyns: dict[int, list], D: int,
@@ -1340,7 +1347,7 @@ def apply_repeats(plans: list[SysPlan], repeats: list[SL.Repeat], stats: Stats) 
 
 
 def place_chords(plans: list[SysPlan], pages: list[Page], symbols: list[CH.Symbol], D: int,
-                 stats: Stats) -> None:
+                 stats: Stats, piano_only: bool = False) -> None:
     """Chord symbols onto the bar and beat under them: the staff right below (within 5 staff
     spaces), the beat by x. Bars that get one lose any chords Audiveris read there."""
     lyrics = {p.number: [t for t in p.texts if t.role == "Lyrics" or t.kind == "syllable"] for p in pages}
@@ -1362,7 +1369,7 @@ def place_chords(plans: list[SysPlan], pages: list[Page], symbols: list[CH.Symbo
             continue
         _, plan, st = best
         gi, staff_no = _group_of(plan.system, st.id)
-        if gi not in plan.chosen:
+        if gi not in plan.chosen or (piano_only and len(plan.system.groups()[gi]) != 2):
             continue
         i = _bar_at(plan, sym.x + 1)
         bar = plan.chosen[gi][i]
@@ -1377,6 +1384,9 @@ def place_chords(plans: list[SysPlan], pages: list[Page], symbols: list[CH.Symbo
         on = min(round(max(0.0, (sym.x - l) / (r - l)) * length / step) * step, length - step) if r > l else 0
         if plan.beats.get((gi, i)):     # a slash bar: the slash / rest the symbol stands over
             on = min(plan.beats[(gi, i)], key=lambda b: abs(b[0] - sym.x))[1]
+        else:
+            at = VP.chord_onset(plan, gi, i, staff_no, sym.x, next(p for p in pages if p.number == sym.page), D)
+            on = on if at is None else at
         if on:
             etree.SubElement(h, "offset").text = str(on)
         if bar.staves > 1:
@@ -2968,6 +2978,7 @@ def write_score(parts: list[OutPart], times: list, credits: list[T.Line], D: int
     n = slurs_to_ties(root)      # a curve between two equal pitches is a tie
     k = tie_held_chords(root)
     close_ties(root)             # a tie start whose stop the reader lost (system breaks, vector curves)
+    slash_style(root)            # strummed slashes are silent in MuseScore, the chord symbols play
     play_techniques(root)        # pizz. / arco / gedämpft / offen play back in MuseScore
     drop_duplicate_curves(root)  # the same slur / tie twice (merged readers)
     drop_long_curves(root)       # a tie over > 2 bars, a slur over > 6 bars (user 2026-11-09)
