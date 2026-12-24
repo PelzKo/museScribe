@@ -48,6 +48,7 @@ from ..rasterize import rasterize
 from . import assemble as A
 from . import dynamics as DY
 from . import tremolo as TR
+from . import vector_notes as VN
 from . import vector_place as VP
 from . import bars as B
 from . import chords as CH
@@ -415,6 +416,7 @@ class Pipeline(Engine):
             A.place_arts(plans, pages, stats)    # R51: .omr articulations onto homr's notes by imgpos
         if not scan and sample.score_type != "drums":
             stats.vector_pitches = VP.place_pitches(plans, pages, sample.pdf)
+            stats.vector_bars = VN.place_notes(plans, pages, sample.pdf, D)     # G11
             A.place_marks(plans, SL.read(sample.pdf, pages, marks=True), pages, stats)
         if not scan and not vocal:
             A.place_vector_dynamics(plans, pages, SL.read_dynamics(sample.pdf, pages), D, stats)   # D1

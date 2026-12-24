@@ -1,0 +1,255 @@
+"""Notes of two-staff parts read from the drawing of a vector page (Ghost, G11): heads, stems, beams, flags,
+dots and rests of one staff bar. A bar is only replaced when what is printed fills it exactly and differs from
+the readers in more than octaves (8va lines) or chord notes the page shows nearer to the other staff."""
+from __future__ import annotations
+
+import copy
+from collections import Counter
+from fractions import Fraction as F
+
+from lxml import etree
+
+from . import bars as B
+from . import vector as SL
+from . import vector_place as VP
+
+# EngraverFontSet glyphs (two codes each: text layers differ); None = a whole-bar rest
+RESTS = {"∑": None, "·": None, "Ó": F(2), "î": F(2), "Œ": F(1), "Î": F(1), "‰": F(1, 2), "ä": F(1, 2),
+         "≈": F(1, 4), "Å": F(1, 4)}
+FLAGS = {"j": 1, "J": 1, "r": 2, "R": 2}
+HALF, WHOLE = set("úÎ˙"), set("w")
+HEADS = set("œÏ") | HALF | WHOLE
+TYPES = {F(4): "whole", F(2): "half", F(1): "quarter", F(1, 2): "eighth", F(1, 4): "16th", F(1, 8): "32nd"}
+STEPS = "CDEFGAB"
+
+
+def _beam_shapes(page) -> list[tuple]:
+    """(rect, straight edges) of the filled polygons."""
+    out = []
+    for d in page.get_drawings():
+        if d["type"] != "f" or d["rect"].width <= 3 or any(i[0] == "c" for i in d["items"]):
+            continue
+        edges = []
+        for it in d["items"]:
+            if it[0] == "l":
+                edges.append((it[1], it[2]))
+            elif it[0] == "qu":
+                q = it[1]
+                edges += [(q.ul, q.ur), (q.ur, q.lr), (q.lr, q.ll), (q.ll, q.ul)]
+            elif it[0] == "re":
+                edges += [(it[1].tl, it[1].tr), (it[1].bl, it[1].br)]
+        out.append((d["rect"], edges))
+    return out
+
+
+def _beams_at(shapes, x: float, end: float, up: bool, sp: float) -> int:
+    """Number of beams at the end of a stem."""
+    ys = []
+    for r, edges in shapes:
+        if not r.x0 - 0.6 <= x <= r.x1 + 0.6:
+            continue
+        at = min(max(x, r.x0 + 0.05), r.x1 - 0.05)
+        cross = [a.y + (b.y - a.y) * (at - a.x) / (b.x - a.x) for a, b in edges
+                 if abs(b.x - a.x) > 0.3 and min(a.x, b.x) <= at <= max(a.x, b.x)]
+        if cross:
+            y = (min(cross) + max(cross)) / 2
+            if -0.6 * sp <= (y - end if up else end - y) <= 2.3 * sp:
+                ys.append(y)
+    ys.sort()
+    return sum(1 for a, b in zip([-1e9] + ys, ys) if b - a > 0.4 * sp)
+
+
+def read_bar(heads, rests, glyphs, stems, shapes, top: float, sp: float, length: F) -> list[tuple] | None:
+    """(x, duration, voice, heads) of every chord and rest of a staff bar in order, or None when they do not
+    fill `length` quarters, as one voice or as two (stems up / down)."""
+    def dotted(g, reach: float, rise: float) -> bool:
+        right = g[0] + g[2]
+        return any(d[3] == "." and right - 0.5 <= d[0] <= right + reach * sp and abs(d[1] - g[1]) <= rise * sp for d in glyphs)
+
+    groups: dict = {}
+    for h in heads:
+        stem = ("whole", round(h[0]))
+        if h[3] not in WHOLE:
+            near = [s for s in stems if h[0] - 1 <= s[0] <= h[0] + h[2] + 1 and s[1] - 0.6 * sp <= h[1] <= s[2] + 0.6 * sp]
+            if not near:
+                return None
+            stem = min(near, key=lambda s: min(abs(s[0] - h[0]), abs(s[0] - h[0] - h[2])))
+        groups.setdefault(stem, []).append(h)
+    evs = []        # (x, duration, voice, heads, width)
+    for stem, hs in groups.items():
+        dur, voice = F(4), 0
+        if stem[0] != "whole":
+            up = min(h[1] for h in hs) - stem[1] > stem[2] - max(h[1] for h in hs)
+            voice, end = (1, stem[1]) if up else (2, stem[2])
+            flags = max((FLAGS[g[3]] for g in glyphs if g[3] in FLAGS and abs(g[0] - stem[0]) < hs[0][2]
+                         and abs(g[1] - end) < 3.5 * sp), default=0)
+            dur = F(2) if any(h[3] in HALF for h in hs) else F(1, 2 ** max(_beams_at(shapes, stem[0], end, up, sp), flags))
+        if any(dotted(h, 1.8, 0.7) for h in hs):
+            dur *= F(3, 2)
+        evs.append((min(h[0] for h in hs), dur, voice, hs, hs[0][2]))
+    for g in rests:
+        dur = (RESTS[g[3]] or length) * (F(3, 2) if dotted(g, 1.5, 1.5) else 1)
+        evs.append((g[0], dur, 1 if g[1] <= top + 2 * sp else 2, [], g[2]))
+    evs.sort(key=lambda e: e[0])
+    clash = any(b[0] - a[0] < 0.8 * a[4] for a, b in zip(evs, evs[1:]))
+    if not clash and sum(e[1] for e in evs) == length:
+        return [(x, dur, 1, hs) for x, dur, _, hs, _ in evs]
+    if all(e[2] for e in evs) and all(sum(e[1] for e in evs if e[2] == v) == length for v in (1, 2)):
+        return [e[:4] for e in evs]
+    return None
+
+
+def key_signatures(glyphs, clefs, sp: float) -> list[tuple[float, int]]:
+    """(x, fifths) of the key signatures printed on one staff line, the one at its start first."""
+    heads = [g for g in glyphs if g[3] in HEADS]
+    big = 0.8 * max((g[4] for g in glyphs), default=0)
+    runs: list[list] = []
+    for g in sorted(g for g in glyphs if g[3] in ("b", "#") and g[4] >= big):
+        if any(0 < h[0] - g[0] < 2.2 * sp and abs(h[1] - g[1]) < 0.3 * sp for h in heads):
+            continue            # the accidental of a note
+        if runs and g[0] - runs[-1][-1][0] < 1.6 * sp and g[3] == runs[-1][-1][3]:
+            runs[-1].append(g)
+        else:
+            runs.append([g])
+    start = clefs[0][0] if clefs else 0
+    first = min((h[0] for h in heads), default=1e9)
+    return [(start, 0)] + [(r[0][0], len(r) * (1 if r[0][3] == "#" else -1)) for r in runs
+                           if len(r) > 1 or 0 < r[0][0] - start < 6 * sp and r[0][0] < first]
+
+
+def _note(spelled: tuple | None, dur: F, D: int, voice: str, staff: int, chord: bool, old) -> etree._Element:
+    """A new note (None: rest) that keeps the ties, notations and notehead of the one it replaces."""
+    n = etree.Element("note")
+    if chord:
+        etree.SubElement(n, "chord")
+    if spelled is None:
+        etree.SubElement(n, "rest")
+    else:
+        step, octave, alter, printed = spelled
+        p = etree.SubElement(n, "pitch")
+        etree.SubElement(p, "step").text = step
+        if alter:
+            etree.SubElement(p, "alter").text = str(alter)
+        etree.SubElement(p, "octave").text = str(octave)
+    etree.SubElement(n, "duration").text = str(int(dur * D))
+    n.extend(copy.deepcopy(t) for t in (old.findall("tie") if old is not None else ()))
+    etree.SubElement(n, "voice").text = voice
+    base = dur if dur in TYPES else dur / F(3, 2)
+    if base in TYPES:
+        etree.SubElement(n, "type").text = TYPES[base]
+        if base != dur:
+            etree.SubElement(n, "dot")
+    if spelled is not None and printed:
+        etree.SubElement(n, "accidental").text = {1: "sharp", -1: "flat", 0: "natural"}[alter]
+    etree.SubElement(n, "staff").text = str(staff)
+    if old is not None:
+        n.extend(copy.deepcopy(t) for tag in ("notations", "notehead") for t in old.findall(tag))
+    return n
+
+
+def rebuild(bar: B.Bar, staff: int, evs: list[tuple], D: int) -> None:
+    """Replace the notes of one staff by (duration, voice, [spelled notes]) events, the other staff stays."""
+    streams: dict[tuple, list] = {}
+    pool = {}
+    for on, n in B.onsets(bar):
+        if n.tag != "note":
+            continue
+        st = int(n.findtext("staff", "1") or 1)
+        if st != staff:
+            streams.setdefault((st, n.findtext("voice", "1")), []).append((on, n))
+        elif n.find("pitch") is not None:
+            pool.setdefault((on, VP._pitch(n)[:2]), n)
+    at: Counter = Counter()
+    for dur, v, spelled in evs:
+        on = int(at[v] * D)
+        at[v] += dur
+        voice = str(v if staff == 1 else v + 4)
+        for k, s in enumerate(spelled or [None]):
+            old = pool.pop((on, s[:2]), None) if s else None
+            if old is None and s and k == 0:        # another pitch was read here: its marks stay
+                old = next((pool.pop(key) for key in list(pool) if key[0] == on), None)
+            streams.setdefault((staff, voice), []).append((on, _note(s, dur, D, voice, staff, k > 0, old)))
+
+    items = [e for e in bar.items if e.tag not in ("note", "backup", "forward")]
+    pos = 0
+
+    def move(to: int) -> None:
+        if to != pos:
+            el = etree.Element("forward" if to > pos else "backup")
+            etree.SubElement(el, "duration").text = str(abs(to - pos))
+            items.append(el)
+    for key in sorted(streams):
+        move(0)
+        pos = 0
+        for on, n in streams[key]:
+            if n.find("chord") is None and n.find("grace") is None:
+                move(on)
+                pos = on + int(n.findtext("duration", "0"))
+            items.append(n)
+    bar.items = items
+
+
+def place_notes(plans: list, pages: list, pdf, D: int) -> int:
+    """Rebuild the staff bars of two-staff groups the readers got wrong (see the module doc). Returns the count."""
+    n, tails = 0, {}        # tails: (line, staff) -> diatonic number -> alter of the last chord before
+    for p, page, sx, glyphs, full in VP._pages(pdf, pages):
+        hlines, _, stems, _, curves = SL._drawings(p)
+        staves, shapes, by_staff = SL._staves(hlines), _beam_shapes(p), {}
+        for g in sorted(glyphs) if staves else ():
+            k = min(range(len(staves)), key=lambda k: max(staves[k][0] - g[1], g[1] - staves[k][4], 0))
+            by_staff.setdefault(k, []).append(g)
+        for plan in sorted(VP._on_page(plans, page), key=lambda q: q.system.top):
+            for gi, bars in plan.chosen.items():
+                group = plan.system.groups()[gi]
+                if len(group) != 2 or plan.system.piano_group not in (None, gi):
+                    continue
+                for staff, st in enumerate(group, 1):
+                    k = next((k for k, v in enumerate(staves) if abs(v[0] * sx - st.top) < st.interline), None)
+                    if k is None:
+                        continue
+                    line = (plan.system.logical[gi], staff)
+                    done, tails[line] = _staff_bars(plan, bars, staff, by_staff.get(k, []), staves[k], sx, full,
+                                                    stems, shapes, curves, tails.get(line, {}), D)
+                    n += done
+    return n
+
+
+def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curves, prev: dict, D: int) -> tuple[int, dict]:
+    top, sp = lines[0], (lines[4] - lines[0]) / 4
+    clefs = [g for g in glyphs if g[3] in VP.TOP_LINE and g[4] > 0.5 * full and top - 2 < g[1] < top + 4 * sp + 2]
+    keys = key_signatures(glyphs, clefs, sp)
+    n = 0
+    for i, bar in enumerate(bars):
+        l, r = plan.xs[i]
+        here = [g for g in glyphs if l <= g[0] * sx < r]
+        heads = [g for g in here if g[3] in HEADS and g[4] >= 0.8 * full]
+        rests = [g for g in here if g[3] in RESTS and g[4] >= 0.8 * full]
+        length = B.bar_length(plan.times[i], D)
+        evs = read_bar(heads, rests, here, stems, shapes, top, sp, F(length, D)) if heads and length else None
+        if evs is None:
+            continue
+        key = VP._key_alters(next((f for x, f in reversed(keys) if x * sx < (l + r) / 2), 0))
+        carried: dict = {}
+        for h in evs[0][3] if clefs else ():        # a tie over the barline keeps the accidental
+            d = VP.TOP_LINE[clefs[0][3]] - round((h[1] - top) / (sp / 2))
+            if d in prev and any(abs(c[1] - h[0]) < 1.5 * sp and abs((c[2] + c[3]) / 2 - h[1]) < 1.8 * sp for c in curves):
+                carried[d] = prev[d]
+        read = [(dur, v, [VP._spell(h, clefs, glyphs, top, sp, carried, key) for h in hs]) for _, dur, v, hs in evs]
+        if any(None in s for _, _, s in read):
+            prev = {}
+            continue
+        read = [(dur, v, sorted(s, key=lambda t: (t[1], STEPS.index(t[0])))) for dur, v, s in read]
+        prev = {o * 7 + STEPS.index(s): a for s, o, a, _ in read[-1][2]}
+        want, at = Counter(), Counter()
+        for dur, v, spelled in read:
+            want.update((int(at[v] * D), s, o, a, int(dur * D)) for s, o, a, _ in spelled)
+            at[v] += dur
+        have = Counter((on, *VP._pitch(x), int(x.findtext("duration", "0"))) for on, x in VP._staff_notes(bar, staff)
+                       if x.find("pitch") is not None)
+        # nothing new, or only octaves differ (8va line)
+        if want <= have or Counter((a, s, al, d) for a, s, _, al, d in want.elements()) == \
+                Counter((a, s, al, d) for a, s, _, al, d in have.elements()):
+            continue
+        rebuild(bar, staff, read, D)
+        n += 1
+    return n, prev

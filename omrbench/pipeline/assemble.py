@@ -95,6 +95,7 @@ class Stats:
     dynamics_text: int = 0         # dynamics read as text (OCR) written as <dynamics>
     tremolos: int = 0              # three strokes found across a stem of a scanned page
     vector_pitches: int = 0        # pitches corrected from the head glyphs (vector pages)
+    vector_bars: int = 0           # staff bars rebuilt from the drawing (vector pages, two staves)
     slur_ends: int = 0             # slur stops set where the printed curve ends (vector pages)
     slurs_to_ties: int = 0         # slurs between two equal pitches written as ties
     chord_ties: int = 0            # ties added to the other notes of a tied, held chord
@@ -114,7 +115,7 @@ class Stats:
                 "spoken": self.spoken, "beamed": self.beamed, "dynamics": self.dynamics,
                 "wedges": self.wedges, "marks_unplaced": self.marks_unplaced,
                 "chord_marks_deduped": self.chord_marks_deduped,
-                "slurs_to_ties": self.slurs_to_ties, "slur_ends": self.slur_ends, "vector_pitches": self.vector_pitches, "tremolos": self.tremolos, "ties_curves": self.ties_curves, "chord_ties": self.chord_ties, "dynamics_text": self.dynamics_text,
+                "slurs_to_ties": self.slurs_to_ties, "slur_ends": self.slur_ends, "vector_pitches": self.vector_pitches, "vector_bars": self.vector_bars, "tremolos": self.tremolos, "ties_curves": self.ties_curves, "chord_ties": self.chord_ties, "dynamics_text": self.dynamics_text,
                 "graces_retyped": self.graces_retyped, "graces_dropped": self.graces_dropped,
                 "wedges_dropped": self.wedges_dropped,
                 "notes": self.notes}
