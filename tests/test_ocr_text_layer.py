@@ -36,3 +36,16 @@ def test_cut_mark_joined_with_a_dynamic():
                   Text(1, 1, 215, 700, 66, 49, "mf", "syllable", "", 7)]
     pt = T.classify(page)
     assert [j for _, j in pt.jumps] == [(194, "")]
+
+
+def test_playing_word_only_tesseract_read_is_kept():
+    from omrbench.pipeline.layout import Text
+    page = Page(number=1, width=1200, height=1600,
+                systems=[System(page=1, id=1, staves=[Staff(1, 0, 600, 680, 100, 1100)], stacks=[])])
+    page.texts = [Text(1, 1, 195, 560, 70, 30, "ano", "word", "", 7),       # Audiveris garbled the first arco
+                  Text(1, 1, 495, 560, 70, 30, "arco", "word", "", 7)]
+    def word(text, x, conf=80):
+        return {"text": text, "x": x, "y": 560, "w": 70, "h": 24, "conf": conf}
+    words = [word("arco", 200), word("arco", 500), word("plzz.", 700), word("open", 900, conf=30), word("solo", 1000)]
+    assert ocr.supplement(page, words) == 2
+    assert [t.value for t in page.texts[2:]] == ["arco", "plzz"]

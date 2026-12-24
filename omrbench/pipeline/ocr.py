@@ -342,14 +342,19 @@ def _covers(a: Text, x: float, y: float, w: float, h: float) -> bool:
     return ix > 0 and iy > 0 and ix * iy >= 0.5 * w * h
 
 
+# small italics Audiveris often misses ("plzz", "p1zz": the i of pizz.)
+PLAYING = re.compile(r"p[il1]zz|arco|mute|open", re.I)
+
+
 def supplement(page: Page, words: list[dict]) -> int:
-    """Add the bar-evidence words that no Audiveris text covers. Returns the number added."""
+    """Add the bar-evidence words, dynamics and playing words that no Audiveris text covers. Returns the number added."""
     added = 0
     old = list(page.texts)
     for wd in words:
         t = _EDGE.sub("", wd["text"].strip())
         dyn = DYNAMIC.fullmatch(t) and wd["conf"] >= 50
-        if not dyn and (not t or not KEEP.match(t) or not re.search(r"\d|to", t, re.I)):
+        play = PLAYING.fullmatch(t) and wd["conf"] >= 50
+        if not dyn and not play and (not t or not KEEP.match(t) or not re.search(r"\d|to", t, re.I)):
             continue
         x, y, w, h = wd["x"], wd["y"], wd["w"], wd["h"]
         st = min((s for sy in page.systems for s in sy.all_staves),
@@ -364,8 +369,10 @@ def supplement(page: Page, words: list[dict]) -> int:
         # Audiveris read it already. A multi-rest count: an overlapping text with the same number,
         # or one that mostly covers it; a tempo text ("c. 130)") just above it touches its box (Ghost)
         digits = re.sub(r"\D", "", t)
+        # a playing word is only covered by a text that reads the same way, not by a garbled one
+        cover = [a for a in old if PLAYING.fullmatch(_EDGE.sub("", a.value))] if play else old
         if any(_overlaps(a, x, y, w, h) and (not wd.get("multirest") or re.sub(r"\D", "", a.value) == digits
-                                             or _covers(a, x, y, w, h)) for a in old):
+                                             or _covers(a, x, y, w, h)) for a in cover):
             continue
         kind = "number" if t.isdigit() else "word"
         page.texts.append(Text(page.number, 0, x, y, w, h, t, kind, role="", font="ocr"))
