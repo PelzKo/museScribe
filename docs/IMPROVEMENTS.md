@@ -24,6 +24,11 @@ G1-G10 accepted (section 5, "Born-digital Ghost pages"). On the same truths and 
 Anastasia 6 836 unchanged. **Current reference: Ghost `r85-vec` 2 043 + Anastasia `r84-perc` 6 836 = 8 879.** The Ghost
 outputs are copied into `results/ghost/<song>/`.
 
+2026-12-24: a panel of six agents ranked the open ideas (notes: `results/errors/2026-12-24-panel/notes/`), the barlines
+of Anastasia 2 bar 74 and Ghost 5 bar 12 were corrected in the truths (8 879 -> 8 849), and nine changes were accepted
+(section 5, "Panel of 2026-12-24"). **Current reference: run and bench id `r93` = 8 403 (Anastasia 6 635, Ghost 1 768).**
+All songs of `results/<show>/<song>/` are refreshed from it.
+
 ## 1. Rules for every change
 
 Acceptance rule (user 2026-10-15 / 16):
@@ -84,7 +89,8 @@ Not measured, by expected gain:
 | G16 | Tremolos (`æ`, `¾`), grace notes (heads at cue size with flag `r` / `j`), harmonics (`o` over a violin note), falloff | tremolos 9, grace 16, technique 2 | -15..-25 | small |
 | G17 | Guitar pattern (song 4 bars 47-73): continue the pattern of bars 1-2 with its slur, not that of bars 37-38 | 24 missing slurs; 12 more are doubled slurs in the truth (TRUTH_DEVIATIONS) | -20 | tiny |
 
-Suggested order: G15 -> G14 -> G17 -> G13 -> G12 -> G11.
+G11 is done and G15 partly (-9; section 5, 2026-12-24). G12: the instrument-change part alone was probed at -13.
+Suggested order: G14 -> G17 -> G13 -> G12 -> G15 (rest).
 Reassembling and scoring the six Ghost songs in parallel (`scripts/reassemble.py ghost --from h71 --songs <one>` per
 process, then `omrbench bench`) takes under a minute, the seven Anastasia songs about five; do that before a full run.
 
@@ -275,6 +281,8 @@ Totals are comparable only inside one block; the blocks differ in songs, truths 
 | 2026-12-23, second truth pass, open hi-hat scored (Ghost only) | `r84-perc` outputs 2 844 -> 3 048 -> `r85-vec` **2 043** | G1-G10; Anastasia 6 836 unchanged |
 | 2026-11-15, 13 songs, metric M1-M4 | `r70-ref` 9 941 -> `r71-d2` 9 912 -> `r72-d9` 9 852 -> `r73-d12` 9 837 -> `r78-ref` 9 748 (+ D7, D1) -> `r79-d4` 9 705 -> `r82-ref` 9 665 -> `r83-lab2` 9 629 -> `r84-perc` **9 527** | 5A added (work dirs from run `20261114-102221` in `h71`), truths of 3 / 5 / 5A fixed by the user, grace notes / curve ends / lyric syllabic / ornaments scored (+980 on the same outputs) |
 
+| 2026-12-24, two truth barlines corrected | `r85-t24` 8 849 -> `r86-heads` 8 709 -> `r87-chord` 8 658 -> `r88-ferm` 8 626 -> `r89-flam` 8 570 -> `r90-play` 8 518 -> `r91-trem` 8 468 -> `r92-label` 8 468 -> notes 8 412 -> `r93` **8 403** | section 5, "Panel of 2026-12-24" |
+
 ## 5. What worked (accepted)
 
 Gain in actions at the time it was measured; the code name tells where it lives.
@@ -385,6 +393,27 @@ Metric-neutral user requests, done (2026-11-11 / 12)
   duet labels into both singers, U14 overrides moved into `data/`, U16 generic voice for unknown singers, U17
   checked (no change needed), R22-R24 pizz. / arco / mute playback (-30) and real instruments (-114).
 
+Panel of 2026-12-24 (each step scored on all 13 songs, one commit each; -446 together)
+- `pdf: scan | vector` in show.yaml (neutral): the PDF type is no longer guessed on every call. Anastasia's PianoReduction
+  is `vector`, its other books `scan`, Ghost `vector`.
+- Two-staff Ghost bars take the reading whose number of heads is nearest to the printed one **-140**
+  (`vector.read_heads`, `assemble.plan_systems(heads=)`). The bar count check still looks at the first-ranked reading
+  (`Bar.ranked_rest`): without that Ghost 5 lost a bar in both singer parts.
+- Chord symbol just left of a barline belongs to the next bar **-51** (`place_chords`).
+- A note with a fermata loses its staccato **-32** (`musicxml.share_fermatas`): the readers take the dot for both.
+- Single grace notes on percussion staves get a slash **-56** (`musicxml.slash_flams`; 50 printed ones viewed: single
+  ones have it, beamed pairs do not).
+- arco, pizz., mute, open that only Tesseract read are kept **-52** (`ocr.PLAYING`).
+- Tremolo strokes of scans from the ink across the `.omr` stems **-50** (`tremolo.py`; three strokes only, never changes
+  a tremolo that was read).
+- G11 two-staff bars rebuilt from heads, stems, beams, flags and rests **-56**, no part worse (`vector_notes.py`). A bar
+  is left alone when the page shows only fewer notes than were read: low ledger heads are nearer to the other staff.
+- G15 tie ends in another voice or the next bar **-9** (`musicxml.close_ties`).
+- Singer labels "(WOMEN:)", "ANYA, DMITRY:", "2 SOPRANOS:", "LILY" / "+ALL:" (0 on the scored songs, no output of theirs
+  moved in score): song 11 +27 sung notes, 12 +44, 13 +66, 18 +208, 27 +83; song 25 has a part 2 Sopranos (47-55,
+  65-69). "2 WOMEN:" / "2 MEN:" stay unread on purpose (choir staff of song 3). Workbook `singer_groups` of songs 20, 25
+  and 26 extended.
+
 ## 6. What did not work (do not retry without a new idea)
 
 | tried | result | why |
@@ -437,6 +466,11 @@ Metric-neutral user requests, done (2026-11-11 / 12)
 | Pitch from homr's `imgpos` y (K7 test) | 0.43 staff steps median error in the staff | one y per chord, not per head; use the `.omr` head positions |
 | Low `.omr` heads replacing homr's also when the `.omr` has fewer (K7 test) | -57 with 15 bars worse, against -79 / 4 | Audiveris misses heads too: never drop |
 | `.omr` text atoms as dynamics on keyboards and piano reductions (D12 test, simulated) | 0 right / 6 wrong | printed for a cue or the other staff; single-staff 37 / 11, drums 14 / 7 |
+| Hairpin start snapped to the dynamic (ERRORS direction 10, panel probe 2026-12-24) | 6 better, 1 worse of 71 | the starts are not off by a simple rule |
+| Template detector for drum x heads and diamonds (panel, song 4) | 9 heads recovered, 16 of 25 hits wrong | no evidence for the -350 once estimated for a drum reader |
+| Slash on every grace note, pitched too (panel) | -19, one part +11 | only percussion prints it regularly |
+| Cue rule switched off for percussion and two-staff parts (panel) | -49, of it -53 in 4 Keyboard 2 | open: measure again after the truth of 4 Keyboard 2 bars 196-206 and the new reading of that book |
+| List of bars to check by hand (`CHECK.md` idea, panel) | hits no better than chance | the pipeline's own doubts do not point at the errors |
 | Range check on single-staff parts (R15) | nothing to gain | no note is more than a whole tone outside its range; the far-off notes are on keyboards |
 
 ## 7. Learnings

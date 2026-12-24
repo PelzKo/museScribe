@@ -9,9 +9,9 @@ reassembled as s21-25b) added the same day.
 
 | # | Where | Problem | Evidence |
 |---|---|---|---|
-| P1 | singer labels (`text.parse_label`) | A label in brackets that starts with a digit, "(3 CHILDREN:)", is probably not read as a singer label. | Song 20 bars 39-43: the children share the Tsarina's staff. Their notes may end up in the Tsarina part. |
-| P2 | singer labels | A label split over two lines, "LILY" / "+ALL:", may not be read as one label. | Song 18 bar 99. The `Lily+All` singer group may never be used. |
-| P3 | singer labels | Labels with a comma ("ANYA, DMITRY:") are not parsed by `text.parse_label`. | Songs 11-13 (from s9-15). |
+| P1 | singer labels (`text.parse_label`) | A label in brackets that starts with a digit, "(3 CHILDREN:)", is probably not read as a singer label. | Song 20 bars 39-43: the children share the Tsarina's staff. Their notes may end up in the Tsarina part. 2026-12-24: the label is read now, but it stands between two staves with an arrow to the lower note of the Tsarina staff; that split is not made. |
+| P2 | singer labels | A label split over two lines, "LILY" / "+ALL:", may not be read as one label. | Song 18 bar 99. The `Lily+All` singer group may never be used. **Fixed 2026-12-24.** |
+| P3 | singer labels | Labels with a comma ("ANYA, DMITRY:") are not parsed by `text.parse_label`. | Songs 11-13 (from s9-15). **Fixed 2026-12-24.** |
 | P4 | bar alignment | The repeated "Safety" vamp (bars 25-26, with repeat signs) gives one extra bar. | Song 18 Bass and Reed 3: 195 bars instead of 194. The log says "1 extra bar(s) read" around printed bar 26. |
 | P5 | bar alignment | Extra bars are read on page 1 and kept, so the part ends up one bar long. | Song 16 Violin 2: 32 instead of 31 (output is 3 bars ahead by bar 29; 2 rest bars dropped at the end). |
 | P6 | bar alignment | One extra bar in two parts. | Song 19 Violin 2 and Keyboard 2: 149 instead of 148. |
@@ -22,11 +22,11 @@ reassembled as s21-25b) added the same day.
 | P11 | homr | homr finds no noteheads in some crops ("No noteheads or clefs found" or "No staffs found"); Audiveris bars are used instead. | e.g. song 18 Violin 1 page 2 system 1, song 18 Drums page 1 system 3. In s9-15 this hit staves with notes in every Drums part: 9 (2 crops), 12 (6, mostly the lower staff on page 1), 13 (3), 14 (4), 15 (7). In s21-25: 21 Drums (6 of 18 crops), 23 Drums (2), 21 Cello (1). Failures on rest-only systems are expected and not counted. |
 | P12 | Keyboard 1 book runs | Two book-level Keyboard 1 failures fell back to per-sheet runs, and in each one sheet produced no export, so that page's music is missing from the part. | s9-15 run log: song 10 sheet 6 (Audiveris `NullPointerException` in `Measure.purgeVoices`), song 11 sheet 7; s21-25: song 21 sheet 10 (page 310). |
 | P13 | bar alignment | Large temporary drift warnings ("N extra bar(s) read ... bars kept") in parts whose final bar count is right. Bars between the warning and the point where alignment recovers may sit in the wrong place. | s9-15: 11 Violin 2 (48 ahead from page 2 system 3), 14 Reed 1 and Trombone (84 ahead from page 1), 14 Violin 2 (35), 15 Trumpet (up to 47 on page 4), 15 Reed 3 (8), 11 Trumpet (8), 9 Keyboard 1 (4), 15 Keyboard 2 (4). s21-25: 22 Horn (38), 23 Reed 3 (60), 23 Trumpet (60), 24 Drums (9), 21 Reed 3 (4). |
-| P14 | singer labels | A label that starts with a digit and has no bracket, "2 SOPRANOS:", is not read (the `_LABEL` regex needs a leading letter). It was left unchanged because "2 WOMEN:" / "2 MEN:" also occur in truth songs 1/2 (PR pages 17, 22). | Song 25: the 2 Sopranos bars 47-55 land in Lily, bars 65-69 in Group 1. |
-| P15 | singer labels | Labels in brackets, "(WOMEN:)" / "(MEN:)", are not read, so song 23 has no Women or Men part. | Song 23 bar 210. |
+| P14 | singer labels | A label that starts with a digit and has no bracket, "2 SOPRANOS:", is not read (the `_LABEL` regex needs a leading letter). It was left unchanged because "2 WOMEN:" / "2 MEN:" also occur in truth songs 1/2 (PR pages 17, 22). | Song 25: the 2 Sopranos bars 47-55 land in Lily, bars 65-69 in Group 1. **Fixed 2026-12-24.** |
+| P15 | singer labels | Labels in brackets, "(WOMEN:)" / "(MEN:)", are not read, so song 23 has no Women or Men part. | Song 23 bar 210. **Fixed 2026-12-24.** |
 | P16 | singer labels | The "Reporters" label at bar 6 is mapped to Group 1 by `singer_groups`, though it may belong to both groups. | Song 25 bar 6. |
 | P17 | bar alignment | One extra bar read and kept (s21-25b, after the multirest fix). | 21 Cello and Reed 1 (83, expected 82; both 1 extra bar after printed bar 80), 22 Violin 2 (99, expected 98; 1 extra bar before printed 73), 23 Reed 3 (215, expected 214; 1 extra bar before printed 206). s26-29b: 26 Drums-Percussion (77, expected 76; 1 extra bar in system 1, near the 3/2 bar 2), 26 Keyboard 2 (77; 1 extra bar in the last system, near the 5/4 bar 69). |
-| P18 | singer labels | Comma labels ("DOWAGER, LILY, YOUNG ANYA, 1 Alto:", "MEN, GLEB, VLAD:") and "(M+W:)" (under 3 letters) are not read. Left as a known limit (user, 2026-12-15). | Song 27 bars 79-108 (staves 1 and 3), song 26 "(M+W:)" at 16 and 28. |
+| P18 | singer labels | Comma labels ("DOWAGER, LILY, YOUNG ANYA, 1 Alto:", "MEN, GLEB, VLAD:") and "(M+W:)" (under 3 letters) are not read. Left as a known limit (user, 2026-12-15). | Song 27 bars 79-108 (staves 1 and 3), song 26 "(M+W:)" at 16 and 28. 2026-12-24: "MEN, GLEB, VLAD:" is read now, the other two are not. |
 
 ## Workbook (songs.xlsx): choices to confirm
 

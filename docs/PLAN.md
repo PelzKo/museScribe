@@ -110,8 +110,8 @@ Truth songs (12, 174 scored parts, 40 301 notes):
 
 No truth yet: Anastasia 5A, 6 (sheets made; outputs in `results/anastasia/`), all later songs.
 
-**Current reference (2026-12-23): Ghost `r85-vec` 2 043 + Anastasia `r84-perc` 6 836 = 8 879 actions** (13 songs, corrected
-Ghost truths; `docs/IMPROVEMENTS.md` sections 4 and 5).
+**Current reference (2026-12-24): run and bench id `r93` = 8 403 actions (Anastasia 6 635, Ghost 1 768)**, 13 songs;
+`docs/IMPROVEMENTS.md` sections 4 and 5.
 
 Older reference: `r69-a` = 9 111 actions (Anastasia 6 762, Ghost 2 349; 14 % of typing everything in; 2026-11-13).
 Outputs `results/<show>/runs/r69-a`, bench id `r69-a`, work dirs `results/<show>/runs/h71/pipeline/` (homr 0.7.1

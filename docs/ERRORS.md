@@ -6,6 +6,10 @@ what kind of change could fix it. The work items with their numbers (G.., D.., K
 `docs/IMPROVEMENTS.md`. The version before (state `r69-a`, error kinds over all songs) is
 `docs/archive/ERRORS-2026-12-23.md`.
 
+**2026-12-24:** directions 3, 6, 7 and the tremolo part of 9 and arco / pizz. of 11 are done, the total is 8 403 (`r93`).
+The song sections below still describe the state of 2026-12-23. A panel checked section 2: the gains there without
+"measured" are ceilings; for the drum reader (8, -350) and the hairpin starts (10) its probes found no evidence.
+
 Three words used below:
 - **Action** = one point of the score: a MuseScore step that turns the output into the truth (`omrbench bench`).
 - **Difference** = one note or mark that differs in an aligned bar. Origins (which step lost it) are counted in
