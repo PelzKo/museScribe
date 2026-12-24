@@ -329,7 +329,8 @@ def test_unlabelled_vocal_staff_takes_its_first_later_label():
     from omrbench.pipeline import bars as B
 
     note = "<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice></note>"
-    system = NS(page=1, stacks=[], piano_group=None, logical={0: 1, 1: 2}, groups=lambda: [0, 1])
+    system = NS(page=1, stacks=[], piano_group=None, logical={0: 1, 1: 2}, groups=lambda: [0, 1],
+                cue_groups=set())
 
     def plan(k, singers):
         p = A.SysPlan(system, k, n=1, times=[("4", "4")])
@@ -342,12 +343,37 @@ def test_unlabelled_vocal_staff_takes_its_first_later_label():
     names = {p.name: p for p in parts}
     assert "Voice 1" not in names and "Voice 2" not in names
     assert all(b is not None and not b.rest_only for p in parts for b in p.bars)
-    # R67: a staff with an instrument cue text ("Vc. (pizz)", Ghost 4 bars 3-9) stays out of the singer
-    plans = [plan(0, {}), plan(1, {(0, 0): [(0, "ALL WOMEN")], (1, 0): [(0, "ALL MEN")]})]
-    plans[0].cue_groups = {0}
-    names = {p.name for p in A.build_vocal_parts(plans, 1, A.Stats())[0]}
-    assert "Voice 1" in names and "Voice 2" not in names
-    assert A.INSTR_CUE.search("Vc. (pizz)") and A.INSTR_CUE.search("Fl.") and not A.INSTR_CUE.search("ALL MEN:")
+    # the small orchestra cue staff above the piano is nobody's line; a rehearsal letter on it stays (Ghost 12)
+    letter = etree.fromstring("<direction><direction-type><rehearsal>E</rehearsal></direction-type></direction>")
+    plans = [plan(0, {(1, 0): [(0, "ALL MEN")]})]
+    plans[0].chosen[0][0].items.append(letter)
+    system.cue_groups = {0}
+    (men,), _, _ = A.build_vocal_parts(plans, 1, A.Stats())
+    assert men.name == "All Men" and men.bars[0].items[0].findtext("direction-type/rehearsal") == "E"
+
+
+def test_labels_with_a_count_a_bar_number_or_a_missing_row():
+    from types import SimpleNamespace as NS
+    from omrbench.pipeline import text as T
+    assert T.parse_label("DIMITRY.. 37", True) == ("DIMITRY", "")          # a boxed 37 beside it (Anastasia 6)
+    assert T.parse_label("DRUNK 1:", False) == ("DRUNK 1", "")
+    plans = [NS(singers={(0, 0): [(0, "THREE CHILDREN"), (0, "THREE")], (0, 1): [(0, "THE TSARINA"), (0, "TSARINA")],
+                         (0, 2): [(0, "ALL"), (0, "ALL WOMEN")]})]
+    canon = A._canonical_singers(plans)
+    assert canon["THREE"] == "THREE CHILDREN" and canon["THE TSARINA"] == "TSARINA" and canon["ALL"] == "ALL"
+
+
+def test_small_staff_above_the_piano_is_a_cue_staff():
+    from omrbench.pipeline.layout import Staff, System
+
+    def staff(i, top, h, part, pstaff=1):
+        return Staff(i, part, top, top + h, 0, 1000, pstaff=pstaff)
+
+    sy = System(1, 1, [staff(1, 0, 80, 0), staff(2, 200, 60, 1), staff(3, 400, 80, 2), staff(4, 550, 80, 2, 2)], [],
+                piano_group=2)
+    assert sy.cue_groups == {1}
+    sy.piano_group = None
+    assert sy.cue_groups == set()
 
 
 def test_numbered_singers_are_no_spellings_of_each_other():
@@ -363,3 +389,12 @@ def test_lettered_bars_before_bar_one():
     spec = bar_map("0A: 4/4, 1: 3/4")
     pos = A.song_positions(spec, [(0, c) for c in "ABCD"], False, 6)
     assert pos == ["4/4"] * 4 + ["3/4"] * 2
+
+
+def test_male_voices_match_whole_names_only():
+    from omrbench.pipeline.assemble import male_pattern
+
+    male = male_pattern(["Men", "Tsar", "Drunk"])
+    assert [n for n in ("Men", "All Men", "Women", "Tsar", "Tsarina", "Drunk 1", "Baritone") if male.search(n)] == \
+        ["Men", "All Men", "Tsar", "Drunk 1", "Baritone"]
+    assert not male_pattern(None).search("Women")

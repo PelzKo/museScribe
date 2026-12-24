@@ -239,6 +239,14 @@ def _counted(k: int, starts: list[tuple[int, bool] | None], letters: list | None
     return b - a + sum(1 for n, _ in letters or () if a <= n < b)
 
 
+def _number_bar(plan: SysPlan, pl: T.Placed) -> int:
+    """The bar a printed bar number belongs to: the one whose barline is within 3 staff spaces of its centre (98 % of
+    the numbers in the part books; some end left of it, which made them collide with the bar before), else by x."""
+    c = (pl.line.x + pl.line.right) / 2
+    i = min(range(plan.n), key=lambda i: abs(plan.xs[i][0] - c))
+    return i if abs(plan.xs[i][0] - c) <= 3 * pl.staff.interline else _bar_at(plan, _number_x(pl.line))
+
+
 def _number_x(line: T.Line) -> float:
     """x that falls into the bar a printed bar number belongs to: numbers start at the
     barline or are centred on it ("244" under the barline, its left half in the bar before)."""
@@ -384,6 +392,12 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                 if any(v is t for t in tails):
                     h_bars[gi] = v[:-1]
         h_ns = [len(v) for v in h_bars.values() if v]
+        if recount and k in recount and recount[k] not in (a_n, *h_ns):     # the narrow last bar (recounts)
+            for d in (a_bars, h_bars):
+                for gi, v in d.items():
+                    d[gi] = v and v[:recount[k]]
+            sy.stacks = sy.stacks[:recount[k]]
+            a_n, h_ns = a_n and recount[k], [min(n, recount[k]) for n in h_ns]
         if raw:
             n, how = (Counter(h_ns).most_common(1)[0][0], "crop") if h_ns else (a_n or 0, "audiveris")
         else:
@@ -1626,12 +1640,12 @@ def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
             plan = by_sys.get(id(pl.system))
             if not plan or not plan.n or 0 not in plan.chosen:
                 continue
-            i = _bar_at(plan, pl.line.x + 1)
             if value.isdecimal():
                 # a bar number printed (or boxed) at the system start: evidence for the bar
                 # count; the truth scores keep letter rehearsal marks only
-                plan.printed.setdefault(i, int(value))
+                plan.printed.setdefault(_number_bar(plan, pl), int(value))
                 continue
+            i = _bar_at(plan, pl.line.x + 1)
             d = etree.Element("direction", placement="above")
             etree.SubElement(etree.SubElement(d, "direction-type"), "rehearsal").text = value
             B.add_direction(plan.chosen[0][i], d, 0, 1)
@@ -1639,7 +1653,7 @@ def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
             plan = by_sys.get(id(pl.system))
             if not plan or not plan.n:
                 continue
-            i = _bar_at(plan, _number_x(pl.line))
+            i = _number_bar(plan, pl)
             il = pl.staff.interline
             if not pl.above:
                 # bar numbers are printed below the start of their bar (parts)
@@ -1659,7 +1673,7 @@ def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
         for pl, n in pt.lettered:
             plan = by_sys.get(id(pl.system))
             if plan and plan.n:
-                plan.lettered.setdefault(_bar_at(plan, _number_x(pl.line)), n)
+                plan.lettered.setdefault(_number_bar(plan, pl), n)
         _multirest_evidence(pt, by_sys)
     return credits, instruments
 
@@ -2059,11 +2073,17 @@ def trim_to_song_bars(plans: list[SysPlan], bars: int, stats: Stats, log=None) -
 
 def recounts(plans: list[SysPlan], surplus: list[tuple[int, int, int]]) -> dict[int, int]:
     """{system: bar count} for the surplus `align_bars` found: between two printed numbers d bars too many were
-    read, and exactly one system there has a reader that counted d fewer."""
+    read, and exactly one system there has a reader that counted d fewer; else, for one bar, exactly one system
+    ends with a narrow bar: the key / time signature that announces the next line, read as a bar by both readers."""
+    def narrow(p: SysPlan) -> bool:
+        w = [st.right - st.left for st in p.system.stacks]
+        return len(w) == p.counts[0] >= 3 and w[-1] < 0.35 * sorted(w[:-1])[len(w) // 2 - 1]
+
     out = {}
     for first, last, d in surplus:
-        hits = [k for k in range(first, last + 1) if k not in out and plans[k].counts and
-                plans[k].counts[0] - d in plans[k].counts[1]]
+        open_ = [k for k in range(first, last + 1) if k not in out and plans[k].counts]
+        hits = [k for k in open_ if plans[k].counts[0] - d in plans[k].counts[1]] or \
+            [k for k in open_ if d == 1 and narrow(plans[k])]
         if len(hits) == 1:
             out[hits[0]] = plans[hits[0]].counts[0] - d
     return out
