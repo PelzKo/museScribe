@@ -28,7 +28,8 @@ outputs are copied into `results/ghost/<song>/`.
 of Anastasia 2 bar 74 and Ghost 5 bar 12 were corrected in the truths (8 879 -> 8 849), and nine changes were accepted
 (section 5, "Panel of 2026-12-24"). Reference then: `r93` = 8 403.
 Later that day four Anastasia truths were corrected (T9 and the last barline of 1 / 2; `r93` rescored: 8 412) and the
-song end follows the print. **Current reference: run and bench id `r94` = 8 358 (Anastasia 6 590, Ghost 1 768).** All
+song end follows the print (`r94` = 8 358). Then the export was made clean for MuseScore (P9, P10).
+**Current reference: run and bench id `r95` = 8 354 (Anastasia 6 587, Ghost 1 767).** All
 songs of `results/<show>/<song>/` are refreshed from it.
 
 ## 1. Rules for every change
@@ -286,6 +287,7 @@ Totals are comparable only inside one block; the blocks differ in songs, truths 
 
 | 2026-12-24, two truth barlines corrected | `r85-t24` 8 849 -> `r86-heads` 8 709 -> `r87-chord` 8 658 -> `r88-ferm` 8 626 -> `r89-flam` 8 570 -> `r90-play` 8 518 -> `r91-trem` 8 468 -> `r92-label` 8 468 -> notes 8 412 -> `r93` **8 403** | section 5, "Panel of 2026-12-24" |
 | 2026-12-24, truths of Anastasia 1-4 corrected (T9, last barlines) | `r93` rescored 8 412 -> `r94` **8 358** | the song end as printed |
+| 2026-12-24, clean MuseScore export (P9, P10) | `r94` 8 358 -> `r95` **8 354** | all 50 `combined.mscz` open without "corrupted" (17 did not before) |
 
 ## 5. What worked (accepted)
 
@@ -413,6 +415,8 @@ Panel of 2026-12-24 (each step scored on all 13 songs, one commit each; -446 tog
 - G11 two-staff bars rebuilt from heads, stems, beams, flags and rests **-56**, no part worse (`vector_notes.py`). A bar
   is left alone when the page shows only fewer notes than were read: low ledger heads are nearer to the other staff.
 - G15 tie ends in another voice or the next bar **-9** (`musicxml.close_ties`).
+- Clean export **-4**: `bars.settle_voices` lays a bar out again when its notes overlap, run past the bar end, have an
+  impossible length or form an incomplete tuplet (29 of 179 780 notes go); `musicxml.pad_parts` fills shorter parts.
 - The last barline follows the print **-54**, no part worse (`layout.Page.thin_ends`, `assemble.ends_double`, voted in
   `musicxml.share_barlines`): two thin lines ("Attacca", Anastasia 1, 2, 5A) or a final barline.
 - Singer labels "(WOMEN:)", "ANYA, DMITRY:", "2 SOPRANOS:", "LILY" / "+ALL:" (0 on the scored songs, no output of theirs
