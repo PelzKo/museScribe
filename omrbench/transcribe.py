@@ -258,10 +258,12 @@ class Job:
 
 
 def input_key(job: Job, engine: str, spec: dict) -> str:
-    """Changes when the PDF, its meta or the engine settings change (not with the code)."""
+    """Changes when the PDF, its meta or the engine settings change (not with the code). `pdf` (scan /
+    vector) only saves the check of the pages, so naming it does not outdate an output."""
     st = job.pdf.stat()
+    meta = {k: v for k, v in job.meta.items() if k != "pdf"}
     blob = json.dumps({"pdf": job.pdf.name, "size": st.st_size, "mtime": st.st_mtime_ns,
-                       "meta": job.meta, "engine": engine, "spec": spec},
+                       "meta": meta, "engine": engine, "spec": spec},
                       sort_keys=True, default=str)
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 

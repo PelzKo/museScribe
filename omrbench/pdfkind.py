@@ -79,6 +79,11 @@ def doc_kind(pdf: Path) -> str:
     return max(counts, key=counts.get) if counts else "text"
 
 
-def is_scan(pdf: Path) -> bool:
-    """True if the document's notation is mostly scanned pages (scan or scan+ocr)."""
+def is_scan(pdf: Path, meta: dict | None = None) -> bool:
+    """True if the document's notation is scanned pages. The meta key `pdf: scan | vector` (show.yaml)
+    answers it; without the key every page is checked (scan or scan+ocr), which is slow on scans."""
+    if kind := (meta or {}).get("pdf"):
+        if kind not in ("scan", "vector"):
+            raise ValueError(f"pdf: {kind!r} (scan or vector)")
+        return kind == "scan"
     return doc_kind(pdf).startswith("scan")

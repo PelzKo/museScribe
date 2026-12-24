@@ -77,3 +77,11 @@ def test_text_page_is_text(text_pdf):
     assert pdfkind.page_kinds(text_pdf)[0].kind == "text"
     assert pdfkind.doc_kind(text_pdf) == "text"   # no notation at all
     assert not pdfkind.is_scan(text_pdf)
+
+
+def test_meta_names_the_kind(scan_pdf, vector_pdf):
+    assert not pdfkind.is_scan(scan_pdf, {"pdf": "vector"})     # the user's word wins over the pages
+    assert pdfkind.is_scan(vector_pdf, {"pdf": "scan"})
+    assert pdfkind.is_scan(scan_pdf, {"type": "part"})
+    with pytest.raises(ValueError):
+        pdfkind.is_scan(scan_pdf, {"pdf": "scanned"})
