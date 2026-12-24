@@ -3,7 +3,7 @@
 State, rules and how things are built. Rewritten 2026-11-14; the long version with every baseline and round up to
 this date is `docs/archive/PLAN-2026-11-14.md`.
 
-Other docs: `docs/IMPROVEMENTS.md` (**what to do next**, what worked, what failed), `docs/ERRORS.md` (what is still
+Other docs: `docs/REVIEW.md` (**review a song against the print**, `scripts/review_song.py`), `docs/IMPROVEMENTS.md` (**what to do next**, what worked, what failed), `docs/ERRORS.md` (what is still
 wrong, by kind and cost), `docs/TRUTH_DEVIATIONS.md` (truth vs printed page), `docs/CORRECTION_INFORMATION.md`
 (conventions of the corrected scores), `docs/shows.md` (workbook, transcribe, bench), `docs/pipeline.md` (engine,
 meta keys), `docs/engine-benchmark.md` (samples, `run`), `docs/sheet_reader_requests.md`.
@@ -56,6 +56,8 @@ python scripts/compare_bench.py BASE NEW           # total delta + acceptance ru
 python scripts/error_report.py anastasia,ghost --run NEW    # every difference by kind -> results/errors/NEW/
 python scripts/derive_drumkit.py [show]            # drum legend from the truth drum parts; re-run after a new drum truth
 python scripts/pdf_truth_check.py <show> <song> <part>      # vector PDF pitches vs truth
+python scripts/review_song.py <show> <songs> | --open       # compare with the pages, write combined_checked.mscz (docs/REVIEW.md)
+python scripts/review_score.py <show> <song>                # hand edits before / after a review, songs with a truth
 omrbench sweep anastasia,ghost --id ID [--engines a,b] [--grid "k=v1,v2"] [--resume | --rebench | --report-only]
 omrbench components layout|ocr <show> --run <run>
 bash scripts/smoke_docker.sh

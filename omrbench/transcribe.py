@@ -192,14 +192,7 @@ def combine(files: list[tuple[str, Path]], out: Path, layout: dict | None = None
                     + ", ".join(f"{n}: {c}" for n, c in counts.items()))
     else:
         LOG.info(f"all {len(files)} combined files have {next(iter(counts.values()), 0)} bars")
-    labels, files_of = [], []
-    for k, ((name, _), r) in enumerate(zip(files, roots)):
-        parts = r.findall("part-list/score-part")
-        for sp in parts:
-            pn = sp.findtext("part-name") or ""
-            shown = sp.findtext("part-name-display/display-text")      # U10: the German name
-            labels.append(shown or (f"{name} – {pn}" if len(parts) > 1 and pn else name))
-            files_of.append(k)
+    labels, files_of = part_labels([name for name, _ in files], roots)
     layout = layout or {}
     order = staff_order(labels, files_of, layout.get("staff_order") or [])
     score = musicxml.merge_parts(roots, order)
@@ -225,6 +218,19 @@ def combine(files: list[tuple[str, Path]], out: Path, layout: dict | None = None
                 pd.addnext(ab)
     musicxml.write(score, out)
     return out
+
+
+def part_labels(names: list[str], roots: list) -> tuple[list[str], list[int]]:
+    """The shown name of every part of the files, and the index of the file it comes from."""
+    labels, files_of = [], []
+    for k, (name, r) in enumerate(zip(names, roots)):
+        parts = r.findall("part-list/score-part")
+        for sp in parts:
+            pn = sp.findtext("part-name") or ""
+            shown = sp.findtext("part-name-display/display-text")      # U10: the German name
+            labels.append(shown or (f"{name} – {pn}" if len(parts) > 1 and pn else name))
+            files_of.append(k)
+    return labels, files_of
 
 
 def staff_order(labels: list[str], files_of: list[int], order: list[str]) -> list[int]:

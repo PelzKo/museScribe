@@ -1,5 +1,8 @@
 # Review and fix an Anastasia transcription (prompt template for a new chat)
 
+**Superseded 2026-12-24 by `docs/REVIEW.md`** (`scripts/review_song.py`): one command, no Claude agents, one to two
+minutes per song. Use this prompt only for what that script does not cover: wrong bar counts, tempo texts, barlines.
+
 Copy everything below the line into a new Claude Code chat in `~/museScribe`. Replace `<SONG>` (the workbook sheet
 name, e.g. `6`) everywhere. Everything else the agent finds itself.
 
@@ -294,7 +297,7 @@ rests (fermatas excepted).
   inside a kit passage ("tamb.") names only the hits under it. Kit instrument by staff position and notehead from
   `drumkit.yaml`; when a head / position is not in the legend, use the closest instrument the legend has for that
   head and list it as a doubt; laissez-vibrer ties ("l.v.") are left out.
-- **Singers:** lyrics verse 1; spoken dialogue dropped; duet labels ("VLAD & DMITRY", "BOTH") go to both singers;
+- **Singers:** lyrics verse 1; spoken dialogue dropped; duet labels ("VLAD & DMITRY", "BOTH") go to both singers (a choir line only to the staff named after it);
   Dmitry, Vlad and men's choir in treble-8vb.
 - **Bars:** double barlines as printed; a double barline printed before a cut "[to] N" goes at the end of the last
   bar before the skipped bars. A pickup bar may be short.

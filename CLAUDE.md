@@ -8,6 +8,7 @@ Quick commands:
 - `source ~/.local/share/omrbench/env.sh` (harness venv)
 - `omrbench images build | list`, `omrbench doctor`
 - `bash scripts/smoke_docker.sh` (GPU, demo sample through the containers)
+- `python scripts/review_song.py anastasia 8` (compare a song with its pages, `docs/REVIEW.md`)
 - `python -m pytest -q tests` (no Docker needed)
 
 <!-- code-review-graph MCP tools -->

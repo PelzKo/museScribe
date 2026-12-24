@@ -1,0 +1,129 @@
+"""scripts/review_song.py: what the reader is told, which answers are used, limits and fallback (no calls)."""
+import json
+import sys
+from argparse import Namespace
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import plan_usage as U  # noqa: E402
+import review_song as R  # noqa: E402
+from omrbench.project import Part  # noqa: E402
+
+
+def book(name="Reed 1", staves=None, bars=None, instruments=(), **meta):
+    part = Part("8", name, Path(f"{name}.pdf"), {"pages": "3-4", **meta}, instruments=list(instruments))
+    return R.Book(part, staves or [R.Staves("Flöte 1", "Flute", [3]), R.Staves("Oboe", "Oboe", [4])], bars or {})
+
+
+def job(tmp_path, b, name="reed-1-p3", answer=None):
+    j = R.Job(b, [3, 4], tmp_path / name, "prompt", [])
+    if answer is not None:
+        j.stem.with_suffix(".txt").write_text(answer)
+    return j
+
+
+def test_describe():
+    text = R.describe(book(instruments=["Flute", "Oboe"]), "anastasia")
+    assert "staff 3 = Flöte 1 (printed: Flute); staff 4 = Oboe." in text and "printed label says" in text
+    text = R.describe(book("PianoReduction", [R.Staves("Vlad", "Vlad", [1], low=True)], type="piano_reduction",
+                           singer_groups={"Both": ["Vlad", "Dmitry"]}), "anastasia")
+    assert "one octave lower" in text and '"Both" = Vlad, Dmitry.' in text and "not the piano" in text
+    text = R.describe(book("Drums", [R.Staves("Triangel", "Triangle", [5])], type="drums"), "anastasia")
+    assert "drum81 for normal heads, drum80(cross) for x heads" in text
+    assert "no marks" in R.describe(book(staves=[R.Staves("Violine 2", "", [9], plain=True)]), "anastasia")
+
+
+def test_missing_instruments():
+    assert book(instruments=["Flute", "Oboe", "Piccolo"]).missing == ["Piccolo"]
+    assert book(instruments=["Flute", "Piccolo"], doubling=True).missing == []
+
+
+def test_collect_checks_staff_bar_and_house_rules(tmp_path):
+    def line(s, b, k, new):
+        return json.dumps({"s": s, "b": b, "k": k, "set": new})
+    b = book(staves=[R.Staves("Flöte 1", "Flute", [3]), R.Staves("Oboe", "Oboe", [4], plain=True)],
+             bars={3: (1, 20), 4: (21, 40)}, words="drop")
+    j = job(tmp_path, b, answer="\n".join([
+        line(3, 5, "dyn", [["p", 0]]), line(9, 5, "dyn", []), line(3, 41, "dyn", []), line(3, 5, "text", [["x", 0]]),
+        line(4, 5, "dyn", []), line(4, 5, "tie", [1]), "{broken", "covered | 1-40 | unreadable: none"]))
+    ops, refused = R.collect([j])
+    assert [(o["s"], o["b"], o["k"]) for o in ops] == [(3, 5, "dyn"), (4, 5, "tie")]
+    assert [why for _, why in refused] == ["not understood", "not a staff of this book", "not a bar of these pages",
+                                           "house rule: this part has none", "house rule: this part has none"]
+
+
+def args(**k):
+    return Namespace(**{"reader": "codex", "fallback": "claude", "wait": False, "model": None,
+                        "effort": None, "jobs": 2, **k})
+
+
+@pytest.fixture
+def asked(monkeypatch):
+    calls = []
+    monkeypatch.setitem(R.ASK, "codex", lambda j, m, e: calls.append(("codex", j.stem.name)) or (
+        (None, {}) if j.stem.name == "b" else ("covered | 1-2 | unreadable: none", {"output_tokens": 5})))
+    monkeypatch.setitem(R.ASK, "claude", lambda j, m, e: calls.append(("claude", j.stem.name)) or (
+        "covered | 1-2 | unreadable: none", {"output_tokens": 7, "list_price_usd": 0.02}))
+    return calls
+
+
+def test_fallback_reads_only_what_failed(tmp_path, asked, monkeypatch):
+    monkeypatch.setattr(U, "claude", lambda: {"five_hour": 10, "week": 1})
+    jobs = [job(tmp_path, book(), n) for n in "ab"]
+    assert R.read_pages(jobs, args()) == []
+    assert sorted(asked) == [("claude", "b"), ("codex", "a"), ("codex", "b"), ("codex", "b")]
+    assert R.tokens(jobs) == {"codex": {"calls": 1, "output_tokens": 5},
+                              "claude": {"calls": 1, "output_tokens": 7, "list_price_usd": 0.02}}
+    assert all(j.answered() for j in jobs)
+    jobs[0].prompt = "another prompt"              # the score changed: ask again
+    assert not jobs[0].answered()
+
+
+def test_no_fallback_when_claude_is_nearly_used_up(tmp_path, asked, monkeypatch):
+    monkeypatch.setattr(U, "claude", lambda: {"five_hour": R.CLAUDE_STOP, "week": 1})
+    jobs = [job(tmp_path, book(), n) for n in "ab"]
+    assert R.read_pages(jobs, args()) == [jobs[1]]
+    assert not any(r == "claude" for r, _ in asked)
+    assert R.read_pages(jobs, args(fallback="none")) == [jobs[1]]
+
+
+def test_wait_for_codex(monkeypatch):
+    slept = []
+    monkeypatch.setattr(R.time, "sleep", slept.append)
+    monkeypatch.setattr(U, "codex", lambda: {"five_hour": 100, "week": 60, "resets": R.time.time() + 600})
+    assert R.wait_for_codex() and 600 < slept[0] < 700
+    monkeypatch.setattr(U, "codex", lambda: {"five_hour": 100, "week": 100, "resets": 0})
+    assert not R.wait_for_codex()                  # the week is used up: waiting does not help
+    monkeypatch.setattr(U, "codex", lambda: {})
+    assert not R.wait_for_codex()
+
+
+def test_report_by_part(tmp_path):
+    b = book(instruments=["Flute", "Oboe", "Piccolo"])
+    j = job(tmp_path, b, answer="covered | 1-40 | unreadable: 7")
+    done = [{"s": 4, "b": n, "k": "dyn", "set": []} for n in (1, 2, 3, 9)]
+    text = R.report("Song", [b], [j], [], done, [({"s": 3, "b": 6, "k": "tie", "set": [1]}, "no such pitch")],
+                    {4: ["12: odd"]}, [])
+    assert text.index("## Flöte 1") < text.index("## Oboe")
+    assert "Piccolo (Reed 1)" in text and "dyn in bars 1-3, 9" in text and "bar 12: odd" in text
+    assert "**Check bar 6:**" in text and "**Unreadable in the scan:** p. 3-4: 7" in text
+
+
+def test_hand_corrected_file_is_kept(tmp_path):
+    work, target, state = tmp_path / "work", tmp_path / "combined_checked.mscz", tmp_path / "sha"
+    work.mkdir()
+    (work / "combined.mscx").write_text("one")
+    R.save_checked(work, target, state)
+    R.save_checked(work, target, state)
+    assert len(list(tmp_path.glob("*.mscz"))) == 1
+    target.write_bytes(b"corrected by hand")
+    R.save_checked(work, target, state)
+    kept = [f for f in tmp_path.glob("*.mscz") if f != target]
+    assert len(kept) == 1 and kept[0].read_bytes() == b"corrected by hand"
+
+
+def test_parse_claude_usage():
+    text = "Current session: 29% used · 3h 2m of 5h\nCurrent week (all models): 4% used · day 7 of 7"
+    assert U.parse_claude(text) == {"five_hour": 29, "week": 4} and U.parse_claude("offline") == {}

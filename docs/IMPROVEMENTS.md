@@ -478,6 +478,8 @@ Panel of 2026-12-24 (each step scored on all 13 songs, one commit each; -446 tog
 | `.omr` text atoms as dynamics on keyboards and piano reductions (D12 test, simulated) | 0 right / 6 wrong | printed for a cue or the other staff; single-staff 37 / 11, drums 14 / 7 |
 | Hairpin start snapped to the dynamic (ERRORS direction 10, panel probe 2026-12-24) | 6 better, 1 worse of 71 | the starts are not off by a simple rule |
 | Template detector for drum x heads and diamonds (panel, song 4) | 9 heads recovered, 16 of 25 hits wrong | no evidence for the -350 once estimated for a drum reader |
+| Two readers in the page review (2026-12-24, Anastasia 1 + 2, base 482 edits): only what Codex and Claude agree on | 323, against 311 (Codex alone) and 300 (Claude alone); best on song 2 (157), worst on song 1 (166 against 138 / 137) | double the cost; most corrections only one of them sees are right. Everything either says: 185-187 on song 2, worse than each alone |
+| Accidentals checked against the harmony of the other parts (2026-12-24, offline probe) | at best 33 fixed, 135 broken | passing notes and doublings of the same misread look alike |
 | Slash on every grace note, pitched too (panel) | -19, one part +11 | only percussion prints it regularly |
 | Cue rule switched off for percussion and two-staff parts (panel) | -49, of it -53 in 4 Keyboard 2 | open: measure again after the truth of 4 Keyboard 2 bars 196-206 and the new reading of that book |
 | List of bars to check by hand (`CHECK.md` idea, panel) | hits no better than chance | the pipeline's own doubts do not point at the errors |

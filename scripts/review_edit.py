@@ -12,6 +12,7 @@ Writing notes: set_voice(score, sid, bar, "C4+E4/8 r/8 3:2{ D4/8 E4/8 F4/8 } G4/
 (same pitches, also into the next bar), 'n:2{ ... }' = tuplet (n notes in the time of 2), 'grace:D5/8' = acciaccatura,
 'rM' = whole-bar rest. Drum staves: the drum name from dump with '_' for spaces (Acoustic_Snare/8).
 """
+import re
 from fractions import Fraction as F
 from lxml import etree
 
@@ -239,10 +240,13 @@ def del_spanner(score, sid, kind, b, pos=None):
     s, sb, st, _ = next(x for x in sp if x[3] and x[1] == b and (pos is None or x[2] == pos))
     l = s.find("next/location")
     eb, ep = sb + int(l.findtext("measures") or 0), st + F(l.findtext("fractions") or 0)
-    for e, b2, t2, start in sp:
-        if not start and b2 == eb and t2 == ep:
+    ends = [e for e, b2, t2, start in sp if not start and b2 == eb and t2 == ep]
+    if ends:            # other spanners may end here too; in the last bar MuseScore writes the end twice
+        def points_back(e):
+            p = e.find("prev/location")
+            return p is not None and (int(p.findtext("measures") or 0), F(p.findtext("fractions") or 0)) == (sb - eb, st - ep)
+        for e in list(filter(points_back, ends)) or ends[:1]:
             e.getparent().remove(e)
-            break
     s.getparent().remove(s)
     return eb, ep
 
@@ -492,6 +496,15 @@ def pc(name):
 SHARP_TPC = [14, 21, 16, 23, 18, 13, 20, 15, 22, 17, 24, 19]   # default spelling of a pitch class (drums)
 
 
+def _drum(name, drums):
+    """(pitch, head) of a hit as `dump` prints it: 'Acoustic_Snare', 'drum64', 'drum64(cross)', 'Snare(cross)'."""
+    name = name.replace("_", " ")
+    if name in drums:
+        return drums[name]
+    m = re.fullmatch(r"(?:drum(\d+)|(.+?))(?:\((\w+)\))?", name)
+    return int(m[1]) if m[1] else drums[m[2]][0], m[3]
+
+
 def make_chord(notes, dtype, dots=0, trans=(0, 0), drums=None):
     """Chord of WRITTEN note names ('F#4', ...) or a Rest when notes is empty. trans = transposition(score, sid):
     <pitch> / <tpc> become concert pitch and <tpc2> keeps the written spelling. drums = drum_map(): names
@@ -504,7 +517,7 @@ def make_chord(notes, dtype, dots=0, trans=(0, 0), drums=None):
     for n in notes:
         ne = E(c, "Note")
         if drums is not None:
-            pitch, head = drums[n.replace("_", " ")]
+            pitch, head = _drum(n, drums)
             E(ne, "pitch").text = str(pitch)
             E(ne, "tpc").text = str(SHARP_TPC[pitch % 12])
             if head and head not in ("normal", "0"):
@@ -630,6 +643,12 @@ def set_voice(score, sid, b, text, vi=0):
     return v
 
 
+def _no_lv(note):
+    """A tied note loses its laissez-vibrer mark: MuseScore 4.7 crashes on a note with both."""
+    for lv in note.findall("LaissezVib"):
+        note.remove(lv)
+
+
 def _tie_chords(score, sid, a, z, va, vz):
     """Tie every note of chord a=(bar, Chord) to the note of the same pitch in z=(bar, Chord)."""
     (b1, c1), (b2, c2) = a, z
@@ -644,6 +663,7 @@ def _tie_chords(score, sid, a, z, va, vz):
         s = etree.Element("Spanner", type="Tie")
         E(s, "Tie")
         loc(s, "next", b2 - b1, p2 - p1)
+        _no_lv(n1)
         n1.find("pitch").addprevious(s)
         e = etree.Element("Spanner", type="Tie")
         loc(e, "prev", b1 - b2, p1 - p2)
@@ -685,6 +705,7 @@ def tie_note(score, sid, b, idx, pitch, b2=None, idx2=0, vi=0, vi2=None):
     s = etree.Element("Spanner", type="Tie")
     E(s, "Tie")
     loc(s, "next", b2 - b, p2 - p1, vi2 - vi)
+    _no_lv(n1)
     n1.find("pitch").addprevious(s)
     e = etree.Element("Spanner", type="Tie")
     loc(e, "prev", b - b2, p1 - p2, vi - vi2)

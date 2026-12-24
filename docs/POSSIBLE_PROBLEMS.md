@@ -27,6 +27,7 @@ reassembled as s21-25b) added the same day.
 | P16 | singer labels | The "Reporters" label at bar 6 is mapped to Group 1 by `singer_groups`, though it may belong to both groups. | Song 25 bar 6. |
 | P17 | bar alignment | One extra bar read and kept (s21-25b, after the multirest fix). | 21 Cello and Reed 1 (83, expected 82; both 1 extra bar after printed bar 80), 22 Violin 2 (99, expected 98; 1 extra bar before printed 73), 23 Reed 3 (215, expected 214; 1 extra bar before printed 206). s26-29b: 26 Drums-Percussion (77, expected 76; 1 extra bar in system 1, near the 3/2 bar 2), 26 Keyboard 2 (77; 1 extra bar in the last system, near the 5/4 bar 69). |
 | P18 | singer labels | Comma labels ("DOWAGER, LILY, YOUNG ANYA, 1 Alto:", "MEN, GLEB, VLAD:") and "(M+W:)" (under 3 letters) are not read. Left as a known limit (user, 2026-12-15). | Song 27 bars 79-108 (staves 1 and 3), song 26 "(M+W:)" at 16 and 28. 2026-12-24: "MEN, GLEB, VLAD:" is read now, the other two are not. |
+| P19 | singer clefs (`engine.py`, `male_voices`) | The names in the workbook's `male_voices` are searched without word boundaries, so "Men" also matches "Women" and "Tsar" matches "Tsarina": these women's parts get a treble-8vb clef and stand an octave too low. | Frauen in songs 10, 18, 23, 26, 27, Tsarina in song 20 (first clef of the part in `combined.mscz`, 2026-12-24). Fix: `\b` around each name, then reassemble these six songs. |
 
 ## Workbook (songs.xlsx): choices to confirm
 
