@@ -112,7 +112,7 @@ Truth songs (12, 174 scored parts, 40 301 notes):
 
 No truth yet: Anastasia 5A, 6 (sheets made; outputs in `results/anastasia/`), all later songs.
 
-**Current reference (2026-12-24): run and bench id `r95` = 8 354 actions (Anastasia 6 587, Ghost 1 767)**, 13 songs;
+**Current reference (2026-12-25): run `r100`, bench ids `r100-<song>` = 8 160 actions (Anastasia 6 490, Ghost 1 670)**, 13 songs;
 `docs/IMPROVEMENTS.md` sections 4 and 5.
 
 Older reference: `r69-a` = 9 111 actions (Anastasia 6 762, Ghost 2 349; 14 % of typing everything in; 2026-11-13).

@@ -54,3 +54,11 @@ def test_tilted_page_keeps_the_book(tmp_path):
     assert out.name == pdf.name and out != pdf
     with pymupdf.open(out) as doc:
         assert [p.get_text().strip() for p in doc] == ["one", ""] and doc[1].get_images() and doc[1].rect.width == 300
+
+
+def test_only_the_empty_bars_that_explain_a_surplus_go():
+    note, rest = NS(rest_only=False), NS(rest_only=True)
+    assert A._without_surplus([note, rest, note, note], 3) == [note] * 3
+    both = [note, rest, rest, note]
+    assert A._without_surplus(both, 3) is both                    # which of the two: unknown
+    assert A._without_surplus([rest, note], 2) == [rest, note] and A._without_surplus(None, 2) is None

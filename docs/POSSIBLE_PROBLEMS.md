@@ -1,7 +1,7 @@
 # Possible problems
 
 Observed bugs and suspected problems in the Anastasia workbook sheets and pipeline output. All of P1-P29 were
-checked on 2026-12-24; open are P1, P18 (one label), P30 and P31. Older fixed bugs are listed at the end. Started 2026-12-15 (songs 16-20);
+checked on 2026-12-24; open are P1, P18 (one label) and P30-P32. Older fixed bugs are listed at the end. Started 2026-12-15 (songs 16-20);
 open items from the songs 9-15 run (s9-15, 2026-12-13) are carried over; songs 21-25 (s21-25,
 reassembled as s21-25b) added the same day.
 
@@ -40,6 +40,7 @@ reassembled as s21-25b) added the same day.
 | P29 | doubled part names | Mark Tree and Bell Tree are both called "Glockenbaum" in the workbook, with the same sound, so a song with both gets two parts of that name. | Songs 16, 21, 27. **Fixed 2026-12-24:** Mark Tree has its own name and sound in `show.yaml` and in the sheet of song 2. |
 | P30 | bar alignment | Seven books still have a wrong total; the log names the place. | 5B PianoReduction (50 bars, 47 expected: the lettered bars 35A-C are counted twice), 11 Violin 1 (58/57), 19 Keyboard 2 and Reed 1 (149/148), 19A Violin 1 (44/43), 26 Drums-Percussion and Keyboard 2 (77/76). |
 | P31 | singer labels | "MOLLY:" with "1st time only" beside it is taken for dialogue, so her line is called "Voice 1". | Ghost 5 bars 1-2 and 25-34. Letting the pass note through did not change the result; not followed up. |
+| P32 | bar alignment | A cut "[to] N" that the OCR does not read puts the empty bar at the next number that was read, so the bars between stand one bar off. | Song 4 Reed 2: bars 26-27 stand in 25-26 ("[to] 26" not read; the 13 other books have it right). The page review corrects such bars by the printed numbers. |
 
 ## Workbook (songs.xlsx): choices to confirm
 

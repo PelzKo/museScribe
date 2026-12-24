@@ -442,6 +442,7 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
         stats.systems[how] += 1
         if recount and k in recount:
             n, how = recount[k], "recount"
+            h_bars = {gi: _without_surplus(v, n) for gi, v in h_bars.items()}
         plan.n, plan.counts = n, None if vx else (n, frozenset(c for c in (a_n, *h_ns) if c))
         if n == 0:
             plans.append(plan)
@@ -2069,6 +2070,12 @@ def trim_to_song_bars(plans: list[SysPlan], bars: int, stats: Stats, log=None) -
         stats.notes.append(msg)
         if log:
             log.warning(msg)
+
+
+def _without_surplus(bars: list[B.Bar] | None, n: int) -> list[B.Bar] | None:
+    """A reading that has exactly as many empty bars as it has too many, without them; else as it was."""
+    full = [b for b in bars or [] if not b.rest_only]
+    return full if bars and len(full) == n < len(bars) else bars
 
 
 def recounts(plans: list[SysPlan], surplus: list[tuple[int, int, int]]) -> dict[int, int]:

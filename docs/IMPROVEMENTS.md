@@ -29,8 +29,11 @@ of Anastasia 2 bar 74 and Ghost 5 bar 12 were corrected in the truths (8 879 -> 
 (section 5, "Panel of 2026-12-24"). Reference then: `r93` = 8 403.
 Later that day four Anastasia truths were corrected (T9 and the last barline of 1 / 2; `r93` rescored: 8 412) and the
 song end follows the print (`r94` = 8 358). Then the export was made clean for MuseScore (P9, P10).
-**Current reference: run and bench id `r95` = 8 354 (Anastasia 6 587, Ghost 1 767).** All
-songs of `results/<show>/<song>/` are refreshed from it.
+Reference then: `r95` = 8 354 (8 373 after four fermatas and a hairpin were corrected in the truths).
+
+2026-12-25: all entries of `docs/POSSIBLE_PROBLEMS.md` checked and fixed (section 5, "Problem list").
+**Current reference: `r100` = 8 160 (Anastasia 6 490, Ghost 1 670).** The bench ids are per song (`r100-<song>`). All songs of
+`results/<show>/<song>/` are refreshed from it; the files before are in `results/backup-2026-12-24/`.
 
 ## 1. Rules for every change
 
@@ -288,6 +291,7 @@ Totals are comparable only inside one block; the blocks differ in songs, truths 
 | 2026-12-24, two truth barlines corrected | `r85-t24` 8 849 -> `r86-heads` 8 709 -> `r87-chord` 8 658 -> `r88-ferm` 8 626 -> `r89-flam` 8 570 -> `r90-play` 8 518 -> `r91-trem` 8 468 -> `r92-label` 8 468 -> notes 8 412 -> `r93` **8 403** | section 5, "Panel of 2026-12-24" |
 | 2026-12-24, truths of Anastasia 1-4 corrected (T9, last barlines) | `r93` rescored 8 412 -> `r94` **8 358** | the song end as printed |
 | 2026-12-24, clean MuseScore export (P9, P10) | `r94` 8 358 -> `r95` **8 354** | all 50 `combined.mscz` open without "corrupted" (17 did not before) |
+| 2026-12-25, problem list P1-P29 | `r95` rescored 8 373 -> 8 335 -> 8 246 -> 8 235 -> `r97` 8 187 -> `r100` **8 160** | section 5, "Problem list"; wrong bar totals 31 -> 7 books |
 
 ## 5. What worked (accepted)
 
@@ -424,6 +428,16 @@ Panel of 2026-12-24 (each step scored on all 13 songs, one commit each; -446 tog
   65-69). "2 WOMEN:" / "2 MEN:" stay unread on purpose (choir staff of song 3). Workbook `singer_groups` of songs 20, 25
   and 26 extended.
 
+Problem list of 2026-12-24 / 25 (P1-P29, `docs/POSSIBLE_PROBLEMS.md`; -213 together)
+- Percussion hits keep a sound of their own, octave clefs as printed, printed numbers settle a bar count the readers
+  disagree on **-38**.
+- The orchestra cue staff above the piano (printed at 3/4 size) is nobody's line **-89**.
+- Singer labels, silent instruments, pages that crash Audiveris read again tilted by 0.15 degrees **-11**.
+- Bars read too many are taken back where the printed numbers prove it **-48** (`assemble.recounts`: the system is
+  assembled again with the count one of its readers gave).
+- When a system is counted again, a reading with exactly as many empty bars as it has too many loses these and stays the
+  reading **-27**, no part worse (`assemble._without_surplus`).
+
 ## 6. What did not work (do not retry without a new idea)
 
 | tried | result | why |
@@ -480,6 +494,9 @@ Panel of 2026-12-24 (each step scored on all 13 songs, one commit each; -446 tog
 | Template detector for drum x heads and diamonds (panel, song 4) | 9 heads recovered, 16 of 25 hits wrong | no evidence for the -350 once estimated for a drum reader |
 | Two readers in the page review (2026-12-24, Anastasia 1 + 2, base 482 edits): only what Codex and Claude agree on | 323, against 311 (Codex alone) and 300 (Claude alone); best on song 2 (157), worst on song 1 (166 against 138 / 137) | double the cost; most corrections only one of them sees are right. Everything either says: 185-187 on song 2, worse than each alone |
 | Accidentals checked against the harmony of the other parts (2026-12-24, offline probe) | at best 33 fixed, 135 broken | passing notes and doublings of the same misread look alike |
+| Any empty bar dropped from a reading with too many bars (2026-12-24) | -22 / +6 / +14 | with two empty bars it is unknown which one is too many; only the exact case was kept |
+| Melisma lines (extender) drawn by the pipeline (2026-12-24) | +14 / -11 | the lyrics are not sure enough; the page review draws them after its corrections |
+| Page review with cut-out systems at medium effort (2026-12-24) | 968 edits left against 793 with full pages | the reader thinks less when it has to count less; with high effort 749, see `docs/REVIEW.md` |
 | Slash on every grace note, pitched too (panel) | -19, one part +11 | only percussion prints it regularly |
 | Cue rule switched off for percussion and two-staff parts (panel) | -49, of it -53 in 4 Keyboard 2 | open: measure again after the truth of 4 Keyboard 2 bars 196-206 and the new reading of that book |
 | List of bars to check by hand (`CHECK.md` idea, panel) | hits no better than chance | the pipeline's own doubts do not point at the errors |
