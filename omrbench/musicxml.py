@@ -539,13 +539,13 @@ def drop_lone_marks(books: list[list[etree._Element]], kind: str, playing: int,
     return removed
 
 
-def _barline_marks(m: etree._Element, last: bool) -> set[str]:
+def _barline_marks(m: etree._Element) -> set[str]:
     out = set()
     for bl in m.findall("barline"):
         rep = bl.find("repeat")
         if rep is not None:
             out.add("repeat-start" if rep.get("direction") == "forward" else "repeat-end")
-        elif bl.findtext("bar-style") == "light-light" and not last:
+        elif bl.findtext("bar-style") == "light-light":
             out.add("double")
     return out
 
@@ -568,7 +568,7 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
         mine = set()
         for p in [p for p in b if p in voters]:
             ms = p.findall("measure")
-            mine |= {(i, mark) for i, m in enumerate(ms) for mark in _barline_marks(m, i == len(ms) - 1)}
+            mine |= {(i, mark) for i, m in enumerate(ms) for mark in _barline_marks(m)}
         nbooks += any(p in voters for p in b)
         for k in mine:
             votes[k] = votes.get(k, 0) + 1
@@ -587,7 +587,8 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
         for i, m in enumerate(ms):
             last = i == len(ms) - 1
             for bl in m.findall("barline"):
-                if bl.find("repeat") is not None or (bl.findtext("bar-style") == "light-light" and not last):
+                if bl.find("repeat") is not None or (
+                        bl.findtext("bar-style") == "light-light" and (p in voters or not last)):
                     m.remove(bl)
             if p not in voters:
                 continue
@@ -597,12 +598,12 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
                 etree.SubElement(bl, "bar-style").text = "heavy-light"
                 etree.SubElement(bl, "repeat", direction="forward")
                 m.insert(0, bl)
-            right = "repeat-end" if "repeat-end" in want else "double" if "double" in want and not last else None
+            right = "repeat-end" if "repeat-end" in want else "double" if "double" in want else "final" if last else None
             if right:
                 for bl in m.findall("barline[@location='right']"):
                     m.remove(bl)      # the final barline becomes the end repeat
                 bl = etree.SubElement(m, "barline", location="right")
-                etree.SubElement(bl, "bar-style").text = "light-heavy" if right == "repeat-end" else "light-light"
+                etree.SubElement(bl, "bar-style").text = "light-light" if right == "double" else "light-heavy"
                 if right == "repeat-end":
                     etree.SubElement(bl, "repeat", direction="backward")
             written += len(want)

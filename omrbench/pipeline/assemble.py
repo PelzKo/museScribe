@@ -1089,6 +1089,13 @@ def kit_bars(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats) -> N
                     stats.notes.append(f"kit bar rebuilt from the .omr chords: system {plan.index + 1} bar {i + 1}")
 
 
+def ends_double(plans: list[SysPlan], pages: list[Page]) -> bool:
+    """The song ends with two thin barlines ("Attacca"), not with a final barline."""
+    last = next((p.system for p in reversed(plans) if p.n and not p.system.skip), None)
+    thin = {(p.number, s) for p in pages for s in p.thin_ends}
+    return last is not None and any((last.page, st.id) in thin for st in last.staves)
+
+
 def repeat_dots(plans: list[SysPlan], pages: list[Page]) -> None:
     """R47: repeat signs from the `.omr` repeat dots (Audiveris exports far fewer than it detects),
     added to the bar's read marks of every group of the system before the song vote."""
@@ -2848,7 +2855,7 @@ def written_key(concert: int, chromatic: int) -> int:
 
 def write_score(parts: list[OutPart], times: list, credits: list[T.Line], D: int,
                 beam: bool = True, stats: Stats | None = None,
-                song_key: list[str | None] | None = None) -> etree._Element:
+                song_key: list[str | None] | None = None, double_end: bool = False) -> etree._Element:
     """song_key: the concert key (fifths) of every bar from the song's `key` row, written into
     every pitched part in its own transposition."""
     root = etree.Element("score-partwise", version="4.0")
@@ -2984,9 +2991,9 @@ def write_score(parts: list[OutPart], times: list, credits: list[T.Line], D: int
                 etree.SubElement(bl, "bar-style").text = "light-heavy"
                 etree.SubElement(bl, "repeat", direction="backward")
             elif g == len(p.bars) - 1:
-                # final barline, as in the truth scores (MuseScore adds none on import)
+                # the end of the song as printed (MuseScore adds none on import)
                 bl = etree.SubElement(m, "barline", location="right")
-                etree.SubElement(bl, "bar-style").text = "light-heavy"
+                etree.SubElement(bl, "bar-style").text = "light-light" if double_end else "light-heavy"
             elif "double" in bar.barlines:
                 bl = etree.SubElement(m, "barline", location="right")
                 etree.SubElement(bl, "bar-style").text = "light-light"

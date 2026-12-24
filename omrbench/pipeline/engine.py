@@ -498,6 +498,7 @@ class Pipeline(Engine):
             A.apply_repeats(plans, SL.read_all_repeats(sample.pdf, pages), stats)
         beam = bool(self.cfg.get("auto_beam", True))
         max_wedge = int(self.cfg.get("max_wedge_bars", 2))
+        double_end = A.ends_double(plans, pages)
         files: dict[str, object] = {}
         if vocal:
             # male_voices: extra singer names written in treble-8vb ("Dmitry", "Vlad")
@@ -510,8 +511,8 @@ class Pipeline(Engine):
             if max_wedge:
                 A.limit_wedges(parts, max_wedge, stats)
             sk = self.song_key(sample, stats, len(times))
-            files = {"Voices": A.write_score(voices, times, credits, D, beam, stats, sk),
-                     "Piano": A.write_score([piano], times, credits, D, beam, stats, sk)}
+            files = {"Voices": A.write_score(voices, times, credits, D, beam, stats, sk, double_end),
+                     "Piano": A.write_score([piano], times, credits, D, beam, stats, sk, double_end)}
             score = musicxml.merge_parts([files["Voices"], files["Piano"]])
         else:
             names = {}
@@ -525,7 +526,7 @@ class Pipeline(Engine):
                                          transpose=sample.meta.get("transpose"))
             if max_wedge:
                 A.limit_wedges(parts, max_wedge, stats)
-            score = A.write_score(parts, times, credits, D, beam, stats, self.song_key(sample, stats, len(times)))
+            score = A.write_score(parts, times, credits, D, beam, stats, self.song_key(sample, stats, len(times)), double_end)
             if sample.score_type == "drums" and (kit := drumkit.kit_for(sample.meta.get("show"))):
                 LOG.info(f"drum legend: {drumkit.apply(score, kit)} notes snapped to a kit position")
         # MuseScore instruments: split parts / singers by name, a one-part score by the book's `sound`

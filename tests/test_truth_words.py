@@ -432,3 +432,18 @@ def test_tie_closes_in_another_voice_of_the_staff():
                             f"<measure>{note(5, staff=2)}{note(1, step='D')}{note(2)}</measure></part></s>")
     assert musicxml.close_ties(root) == 1
     assert [n.find("notations/tied[@type='stop']") is not None for n in root.iter("note")] == [False, False, False, True]
+
+
+def test_song_end_barline_is_voted():
+    from lxml import etree
+
+    from omrbench import musicxml
+    def part(*styles):
+        return etree.fromstring("<part>" + "".join(
+            f'<measure><barline location="right"><bar-style>{s}</bar-style></barline></measure>' if s else "<measure/>"
+            for s in styles) + "</part>")
+    for ends, want in ((("light-light", "light-light", "light-heavy"), "light-light"),
+                       (("light-light", "light-heavy", "light-heavy"), "light-heavy")):
+        parts = [part("", e) for e in ends]
+        musicxml.share_barlines([[p] for p in parts], 2)
+        assert [[b.text for b in p.iter("bar-style")] for p in parts] == [[want]] * 3

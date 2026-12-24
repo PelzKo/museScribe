@@ -147,6 +147,7 @@ class Page:
     marks: list[Mark] = field(default_factory=list)
     arts: list[Mark] = field(default_factory=list)          # articulations of full-size chords
     repeats: list[tuple[int, float, str]] = field(default_factory=list)  # (staff, x, repeat-start | repeat-end)
+    thin_ends: set[int] = field(default_factory=set)        # staves that end with two thin barlines
     ocr_words: list[dict] = field(default_factory=list)     # raw Tesseract words (D9: reader agreement)
 
     def staff(self, sid: int) -> tuple[System, Staff] | None:
@@ -288,6 +289,15 @@ def _parse_sheet(root: ET.Element, number: int) -> Page:
                                           int(byid[cid].get("staff") or 0)))
     # R47: repeat dots right of their barline start a repeat, left of it end one
     bars = {el.get("id"): el for el in root.iter("barline")}
+    ends: dict[int, list] = {}
+    for el in bars.values():
+        if el.find("bounds") is not None:
+            ends.setdefault(int(el.get("staff") or 0), []).append((_bounds(el)[0], el.get("shape")))
+    il = {st.id: st.interline for sy in page.systems for st in sy.staves}
+    for sid, xs in ends.items():
+        *_, a, b = [(-1e9, None)] + sorted(xs, key=lambda t: t[0])
+        if sid in il and b[0] - a[0] < 1.5 * il[sid] and a[1] == b[1] == "THIN_BARLINE":
+            page.thin_ends.add(sid)
     for el in root.iter("repeat-dot"):
         b = next((bars.get(t) for t, _ in rel.get(("repeat-dot-bar", el.get("id")), [])), None)
         if b is not None:

@@ -86,3 +86,21 @@ def test_positions_from_imgpos():
     plan.chosen = {0: [B.Bar(notes, "crop")]}
     # homr's x plus the crop's left edge (staff left 100 - 3 interlines = 70), not spread over the bar
     assert [(x, on) for x, on, _ in _positions(plan, 0, 0, sy.staves, page, 1)] == [(170, 0), (302, 1)]
+
+
+def test_song_end_with_two_thin_barlines():
+    from omrbench.pipeline.assemble import ends_double
+    def page(last):
+        xml = f"""<sheet><picture width="1000" height="500"/><page><system id="1"><stack id="1" left="100" right="1000"/>
+          <part id="1"><staff id="1" left="100" right="1000"><lines>{''.join(
+            f'<line><point x="100" y="{y}"/><point x="1000" y="{y}"/></line>' for y in range(0, 100, 20))}</lines></staff></part>
+          </system></page>
+          <lyric-line id="8" number="1"><bounds x="200" y="100" w="90" h="20"/></lyric-line>
+          <lyric-item id="9" value="la" staff="1"><bounds x="200" y="100" w="20" h="20"/></lyric-item>
+          <barline id="4" shape="THIN_BARLINE" staff="1"><bounds x="985" y="0" w="3" h="80"/></barline>
+          <barline id="5" shape="{last}" staff="1"><bounds x="996" y="0" w="3" h="80"/></barline></sheet>"""
+        return _parse_sheet(ET.fromstring(xml), 1)
+    for last, want in (("THIN_BARLINE", True), ("THICK_BARLINE", False)):
+        p = page(last)
+        assert [t.value for t in p.texts] == ["la"]
+        assert p.systems and ends_double([SysPlan(p.systems[0], 0, 1, [(100, 1000)])], [p]) is want
