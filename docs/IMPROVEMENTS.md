@@ -26,8 +26,10 @@ outputs are copied into `results/ghost/<song>/`.
 
 2026-12-24: a panel of six agents ranked the open ideas (notes: `results/errors/2026-12-24-panel/notes/`), the barlines
 of Anastasia 2 bar 74 and Ghost 5 bar 12 were corrected in the truths (8 879 -> 8 849), and nine changes were accepted
-(section 5, "Panel of 2026-12-24"). **Current reference: run and bench id `r93` = 8 403 (Anastasia 6 635, Ghost 1 768).**
-All songs of `results/<show>/<song>/` are refreshed from it.
+(section 5, "Panel of 2026-12-24"). Reference then: `r93` = 8 403.
+Later that day four Anastasia truths were corrected (T9 and the last barline of 1 / 2; `r93` rescored: 8 412) and the
+song end follows the print. **Current reference: run and bench id `r94` = 8 358 (Anastasia 6 590, Ghost 1 768).** All
+songs of `results/<show>/<song>/` are refreshed from it.
 
 ## 1. Rules for every change
 
@@ -106,7 +108,7 @@ process, then `omrbench bench`) takes under a minute, the seven Anastasia songs 
 | T6 | Anastasia "sim." / % as printed (R13): truths of songs 1, 2, 4 still written out | ? | pipeline change waits for the truths |
 | T7 | Anastasia 4 Männer 65-71 "(BASS SOLO:)": treble clef + "(8vb)" = one octave below (user 2026-11-15, R33) | -1..-5 | pipeline: read "(8vb)" next to a treble clef as an octave line |
 | T8 | Top-most-staff rule applies across all instruments (user 2026-11-15) | decides D6 | the complete truth parts keep 95 % of the marks a higher part has: check against the truths before coding D6 |
-| T9 | Anastasia 3 Violoncello looks like a seventh sparse part: truth 7 hairpins / 11 dynamics, output 18 / 26, 15 / 20 "made up"; the template detector finds 13 printed dynamics the truth lacks (bars 13, 70, 110, 130, 136, ...). Anastasia 4 Horn: 9 printed `mf` / other the truth lacks (bars 11, 88-91: cue passages?). Counting also the ones the output already has: 3 Violoncello 28 dynamics, 4 Fagott 15, 4 Horn 10 | about -35 + ? | found 2026-11-15; list: `results/errors/2026-11-15-dynamics/truth-gap-candidates.md` |
+| T9 | **Done 2026-12-24 (dynamics):** 30 printed dynamics added to the truth of Anastasia 3 Violoncello and 5 to 4 Horn, each checked on the scan (`results/errors/2026-12-24-panel/truth_edits_2.py`). Open: 3 Violoncello also lacks about 14 printed hairpins; 4 Fagott about 15 dynamics | hairpins about -14 | ask the user |
 
 Answers (user 2026-11-15):
 1. T8: the top-most-staff rule holds **across all instruments**: a dynamic / hairpin several staves have at the
@@ -119,7 +121,8 @@ Answers (user 2026-11-15):
    found at bar 88 (part of the drum book). 2 Triangel is printed normally and starts in the lower part of bar 1.
    The suspended cymbal is probably part of the Schlagzeug (drum kit).
 5. M1-M4: 1 action each (implemented so).
-6. T9: open, the user checks it; **ask again next time**.
+6. T9: done 2026-12-24 for 3 Violoncello and 4 Horn (dynamics). About answer 1: the truths repeat shared dynamics in
+   practice (4 Violoncello: 45 of its 45 also stand in a higher staff), so the added ones are kept.
 
 ### Dynamics and hairpins (first priority)
 
@@ -282,6 +285,7 @@ Totals are comparable only inside one block; the blocks differ in songs, truths 
 | 2026-11-15, 13 songs, metric M1-M4 | `r70-ref` 9 941 -> `r71-d2` 9 912 -> `r72-d9` 9 852 -> `r73-d12` 9 837 -> `r78-ref` 9 748 (+ D7, D1) -> `r79-d4` 9 705 -> `r82-ref` 9 665 -> `r83-lab2` 9 629 -> `r84-perc` **9 527** | 5A added (work dirs from run `20261114-102221` in `h71`), truths of 3 / 5 / 5A fixed by the user, grace notes / curve ends / lyric syllabic / ornaments scored (+980 on the same outputs) |
 
 | 2026-12-24, two truth barlines corrected | `r85-t24` 8 849 -> `r86-heads` 8 709 -> `r87-chord` 8 658 -> `r88-ferm` 8 626 -> `r89-flam` 8 570 -> `r90-play` 8 518 -> `r91-trem` 8 468 -> `r92-label` 8 468 -> notes 8 412 -> `r93` **8 403** | section 5, "Panel of 2026-12-24" |
+| 2026-12-24, truths of Anastasia 1-4 corrected (T9, last barlines) | `r93` rescored 8 412 -> `r94` **8 358** | the song end as printed |
 
 ## 5. What worked (accepted)
 
@@ -409,6 +413,8 @@ Panel of 2026-12-24 (each step scored on all 13 songs, one commit each; -446 tog
 - G11 two-staff bars rebuilt from heads, stems, beams, flags and rests **-56**, no part worse (`vector_notes.py`). A bar
   is left alone when the page shows only fewer notes than were read: low ledger heads are nearer to the other staff.
 - G15 tie ends in another voice or the next bar **-9** (`musicxml.close_ties`).
+- The last barline follows the print **-54**, no part worse (`layout.Page.thin_ends`, `assemble.ends_double`, voted in
+  `musicxml.share_barlines`): two thin lines ("Attacca", Anastasia 1, 2, 5A) or a final barline.
 - Singer labels "(WOMEN:)", "ANYA, DMITRY:", "2 SOPRANOS:", "LILY" / "+ALL:" (0 on the scored songs, no output of theirs
   moved in score): song 11 +27 sung notes, 12 +44, 13 +66, 18 +208, 27 +83; song 25 has a part 2 Sopranos (47-55,
   65-69). "2 WOMEN:" / "2 MEN:" stay unread on purpose (choir staff of song 3). Workbook `singer_groups` of songs 20, 25

@@ -73,8 +73,9 @@ not decided.
 | Anastasia | 4 | Keyboard 2 | 196–206 | in the scan since 2026-10-28 (PDF page 30; the first scan lacked it) | rests | to fix: the page has notes in all bars but a few |
 | Anastasia | 2 | all | 74 (printed 72B) | double barline at the end of the bar | normal barline | fixed 2026-12-24 with the user's permission (backup `.bak-20261224`) |
 | Anastasia | 2 | all | 30 | no repeat start (only the repeat end after 73) | repeat start | fine; the output needs a rule or a workbook row for it (25 actions) |
-| Anastasia | 5A | all | 21 | two equal thin lines ("Attacca"; checked in the vector PianoReduction 2026-12-24) | double barline | truth right; the output always writes a final barline at the end of a song (28 actions) |
-| Anastasia | 1, 2 | all | last bar | double barline ("Attacca") | final barline | question to the user: following the print gains about 28 in 5A but costs about 55 here while these truths have the final barline |
+| Anastasia | 5A | all | 21 | two equal thin lines ("Attacca"; checked in the vector PianoReduction 2026-12-24) | double barline | truth right; the output follows the print since 2026-12-24 |
+| Anastasia | 1, 2 | all | last bar | double barline ("Attacca") | final barline | fixed 2026-12-24 with the user's permission (backup `.bak-20261224b`) |
+| Anastasia | 3 / 4 | Violoncello / Horn | 30 / 5 marks | dynamics | none | fixed 2026-12-24 with the user's permission (T9; same backups). The cue-only `mf` of Violoncello 138 is left out |
 | Ghost | 5 | all but Violin | 12 | one-bar repeat ("On to m. 13") | no repeat | fixed 2026-12-24 with the user's permission (backup `.bak-20261224`) |
 | Anastasia | 4 | Trompete | 52–55 (and more, R65) | 2-note slurs (52 B♭–A, 53 A–B♭, 54 A–G, E–F) | no slurs | to fix in the truth (user 2026-11-13): add the printed slurs; the pipeline keeps them (18 made-up slurs in the part; other parts may lack printed 2-note slurs too, R65) |
 | Anastasia | 4 | Männer | 65–71 | "(BASS SOLO:)" over a plain treble staff, bar 66 starts C5 | in Männer (treble-8vb) at C3 sounding: two octaves below the print | open: which octave (user checks later) |
