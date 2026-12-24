@@ -130,3 +130,33 @@ def test_apply_checked_drops_only_what_breaks_the_file(tmp_path):
     assert sorted((o["b"], o["k"]) for o in done) == [(1, "dyn"), (3, "dyn"), (3, "fermata")]
     assert sorted((o["b"], o["k"]) for o, _ in bad) == [(2, "dyn"), (2, "text")]
     assert "mf" in (tmp_path / "work" / "combined.mscx").read_text() and "mf" not in (base / "combined.mscx").read_text()
+
+
+def test_marks_the_answer_cannot_name_stay_and_words_get_their_line(score):
+    chord = E.chords(score, 1, 1)[0]
+    E.artic(chord, "stringsHarmonic")
+    done, bad = run(score, op(1, "artic", [[1, ["closed"]]]), op(1, "lyrics", [[1, "ah"]]), op(2, "lyrics", [[1, "night"]]))
+    assert len(done) == 3 and not bad
+    assert [a.findtext("subtype") for a in chord.findall("Articulation")] == ["stringsHarmonic", "brassMuteClosed"]
+    assert chord.findtext("Lyrics/ticks_f") == "1/4"                            # "ah" held to the second quarter
+    assert E.chords(score, 1, 2)[0].findtext("Lyrics/ticks_f") == "1/2"         # "night" to the last bar
+    run(score, op(2, "lyrics", [[1, "night"]]), op(3, "lyrics", [[1, "falls"]]))
+    assert E.chords(score, 1, 2)[0].find("Lyrics/ticks_f") is None              # the next note has its own word
+
+
+def test_drum_from_the_kit_file():
+    """A hit the part has no drum for is written with a drum of its own; the name comes from drumkit.yaml."""
+    assert E._drum("Open_Hi-Hat", {"Snare": (38, "normal")}) == (46, "xcircle")
+    score = etree.fromstring(
+        '<Score><Part><Staff id="1"/><Instrument><Drum pitch="38"><head>normal</head><line>3</line><voice>0</voice>'
+        '<name>Snare</name><stem>1</stem></Drum></Instrument></Part><Staff id="1"><Measure><voice><Chord>'
+        '<durationType>whole</durationType><Note><pitch>46</pitch></Note></Chord></voice></Measure></Staff></Score>')
+    E.complete_kit(score, 1)
+    assert E.drum_map(score, 1) == {"Snare": (38, "normal"), "Open Hi-Hat": (46, "xcircle")}
+    assert score.findtext(".//Drum[@pitch='46']/line") == "-1"
+
+
+def test_a_wrong_tie_over_the_barline_does_not_cost_the_notes(score):
+    done, bad = run(score, op(1, "notes", "r4 C#4/4~"))
+    assert len(done) == 1 and [b[0]["k"] for b in bad] == ["tie"] and not ties(score)
+    assert E.chords(score, 1, 1)[0].findtext("Note/pitch") == "61"

@@ -34,6 +34,7 @@ as `combined_checked.<date>-<time>.mscz`.
 | `--wait` | when the ChatGPT 5-hour window is full, sleep until it resets, then go on |
 | `--apply` | no calls: build the score again from the saved answers, for example after deleting a wrong line in a `.txt` |
 | `--fresh` | ask again although there is an answer |
+| `--effort medium` | less thinking per call (default for Codex `high`, for Claude `medium`) |
 | `--tag NAME` | keep everything in `review/oneshot-NAME/` (experiments) |
 
 `python scripts/plan_usage.py` prints how much of both plans is used. It costs no tokens.
@@ -61,36 +62,68 @@ reader, because their notes stand an octave lower than the printed line reads.
    the pipeline's `bars.json`.
 2. The rule fixes of `review_lint.py` that need no page (percussion sounds the MuseScore import loses, fermatas most
    parts have).
-3. One call per two pages: the page images at 200 dpi and our staves of these bars as text. The reader has no tools and
-   an empty folder. It never sees the repository or a truth file.
-4. The answer is one JSON line per bar and kind with the **complete** printed content (`scripts/review_apply.py`
+3. `review_image.py` cuts the book's own systems out of the pages at 225 dpi (no margins, no other songs, no other
+   players' staves, in the vocal score no piano) and writes our bar numbers above them in red. One call holds as many
+   systems as two full pages have pixels.
+4. The message holds our staves of these bars as text and the bars `review_lint.py` finds odd ("look at them twice").
+   The rules and the answer format are the same in every call and go in as the system prompt, so both plans count
+   them as cached. The reader has no tools and an empty folder. It never sees the repository or a truth file.
+5. The answer is one JSON line per bar and kind with the **complete** printed content (`scripts/review_apply.py`
    describes the format). Notes, ties, articulations, tremolos, slurs, lyrics, dynamics, hairpins, fermatas, words.
-5. `review_apply.py` puts them in, checks the file with MuseScore, and drops what breaks it.
+6. `review_apply.py` puts them in, checks the file with MuseScore, and drops what breaks it. Marks the format cannot
+   name stay on their notes. A drum the part's kit lacks is added from `drumkit.yaml`, else the hit would be silent.
 
 Not covered: tempo texts, barlines, repeats, key signatures, wrong bar counts, missing parts. The report names missing
 instruments. The page is right when page and truth differ; the house rules still hold (German playing words, no cue
 notes, tempo words once per score, a fermata most parts have goes into all of them).
 
-## Gain and cost (measured 2026-12-24)
+## Gain and cost
 
-`python scripts/review_score.py anastasia 2` prints the hand edits before and after, for songs with a truth.
+`python scripts/review_score.py anastasia 2` prints the hand edits before and after, for songs with a truth. Measured
+2026-12-25 with Codex (`gpt-6.1-terra`, high effort), one run each, so differences of a few percent are chance:
 
-| Song | Before | Codex (`gpt-6.1-terra`) | Claude (`claude-sonnet-5-6`) |
+| Songs | Before | After | Calls |
 |---|---|---|---|
-| Anastasia 1 (32 bars) | 250 | 138 (-45 %) | 137 (-45 %) |
-| Anastasia 2 (78 bars) | 232 | 172 (-26 %) | 163 (-30 %) |
-| Ghost 11a (19 bars) | 57 | 39 (-32 %) | not run |
+| Anastasia 1 (32 bars, not used for tuning) | 276 | 142 (-49 %) | 14 |
+| Anastasia 2 (78 bars, not used for tuning) | 246 | 135 (-45 %) | 15 |
+| Hard parts used for tuning: drums of Anastasia 3-5, 4 Reed 2, 5 Keyboard 1 and singers, Ghost 5 singers and Utility | 1 594 | 645 (-60 %) | 22 |
 
-About 16 (Codex) and 28 (Claude) of the edits left in song 2 are fermatas the page has and the truth does not.
+The version of 2026-12-24 left 288 of 501 edits in songs 1 and 2 (-43 %) with 36 calls, and 793 of the same 1 594 with
+29 calls. The new one costs about 27 % less (tokens weighted by price). The steps on the hard parts:
 
-| Cost | Codex | Claude |
+| Step | Edits left | Cost |
 |---|---|---|
-| Song 1 (16 calls) | 5-hour window +5 points, week +1 | 5-hour window +3, week +0 |
-| Song 2 (20 calls) | 5-hour window +6 points, week +1 | 5-hour window +4, week +1 |
-| Per call, all runs of the day | 0.3 points of the 5-hour window, about 0.05 of the week (59 calls) | 0.2 and about 0.03 (36 calls) |
+| old version, medium effort | 793 | 775 |
+| cut-out systems with red bar numbers, short system prompt, medium effort | 968 | 538 |
+| the same with high effort and "look at every single bar" | 749 | 622 |
+| the same with half as much music per call, medium effort | 844 | 667 |
+| fixes from the refused corrections (ties, drum names, grace notes), the instrument's other labels in the prompt ("mallets" = Xylophon), printed numbers win over red ones, cue staves cut off | **645** | **562** |
 
-Both plans report whole points only, so the weekly numbers of one song are plus or minus one point. A song takes one to
-two minutes. The old agent review (`docs/REVIEW_AGENT_PROMPT.md`) used a whole 5-hour window for one short song.
+What is left is mostly habit of the truths (cue dynamics left out, marcato written as accent), not reading errors.
+
+Claude (`claude-sonnet-5-6`) reads the same parts equally well: 659 edits left at medium effort, 650 at high. The 22 calls
+cost about 10 points of its 5-hour window and one of the week.
+
+One call costs about 0.4 points of the ChatGPT 5-hour window and 0.05 of the week. A song takes one to three minutes.
+Both plans report whole points only.
+
+Models (2026-12-25): `gpt-6.1-terra` and `claude-sonnet-5-6` are the newest of their size. `gpt-6.2-sol` read as well at
+twice the cost, the smaller `luna` worse.
 
 Tried and rejected: applying only what both readers agree on, or everything either of them says
 (`docs/IMPROVEMENTS.md` section 7).
+
+## The scripts
+
+| Script | Use |
+|---|---|
+| `review_song.py` | the review; the only one you start |
+| `review_apply.py` | puts the answers into the score (called by it) |
+| `review_image.py` | cuts the page images (called by it) |
+| `review_edit.py`, `review_tool.py` | edit and print MuseScore files (used by it) |
+| `review_lint.py` | rules that find odd bars without a page (used by it) |
+| `review_score.py` | edits before and after, for songs with a truth |
+| `plan_usage.py` | how much of both plans is used |
+
+The scripts of the old agent review (`review_probe`, `review_systems`, `review_eval`, `review_replay`, `review_batch`,
+`review_codex`) and its prompt were deleted on 2026-12-25; the git history has them (`8705f4d`).

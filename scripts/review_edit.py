@@ -1,4 +1,4 @@
-"""lxml helpers for editing a MuseScore 4 combined.mscx (docs/REVIEW_AGENT_PROMPT.md).
+"""lxml helpers for editing a MuseScore 4 combined.mscx.
 
 Positions are (bar 1-based, Fraction of a whole note from the bar start). Use from Python:
     import sys; sys.path.insert(0, "scripts"); import review_edit as E
@@ -12,10 +12,18 @@ Writing notes: set_voice(score, sid, bar, "C4+E4/8 r/8 3:2{ D4/8 E4/8 F4/8 } G4/
 (same pitches, also into the next bar), 'n:2{ ... }' = tuplet (n notes in the time of 2), 'grace:D5/8' = acciaccatura,
 'rM' = whole-bar rest. Drum staves: the drum name from dump with '_' for spaces (Acoustic_Snare/8).
 """
+import copy
+import functools
+import itertools
 import re
 from fractions import Fraction as F
+from pathlib import Path
+
+import yaml
 from lxml import etree
 
+KIT_FILE = Path(__file__).resolve().parent.parent / "drumkit.yaml"
+HEADS = {"x": "cross", "circle-x": "xcircle"}
 DUR = {"breve": F(2), "whole": F(1), "half": F(1, 2), "quarter": F(1, 4), "eighth": F(1, 8), "16th": F(1, 16),
        "32nd": F(1, 32), "64th": F(1, 64), "128th": F(1, 128)}
 GRACE = ("grace", "acciaccatura", "appoggiatura")
@@ -496,13 +504,49 @@ def pc(name):
 SHARP_TPC = [14, 21, 16, 23, 18, 13, 20, 15, 22, 17, 24, 19]   # default spelling of a pitch class (drums)
 
 
+@functools.cache
+def kit_table():
+    """{pitch: (name, head, line or None)} of every hit in drumkit.yaml; the line only for kits on five lines."""
+    out = {}
+    kits = [k for show in yaml.safe_load(KIT_FILE.read_text()).values() for k in (show.get("kits") or {}).values()]
+    for places in sorted((k.get("positions") or {} for k in kits), key=len, reverse=True):
+        for place, first in places.items():
+            line = 38 - 7 * int(place[-1]) - "CDEFGAB".index(place[0]) if len(places) > 1 else None
+            for e in [first, *(first.get("also") or [])]:
+                out.setdefault(int(e["midi"]) - 1, (e["instrument"], HEADS.get(e["notehead"], "normal"), line))
+    return out
+
+
 def _drum(name, drums):
-    """(pitch, head) of a hit as `dump` prints it: 'Acoustic_Snare', 'drum64', 'drum64(cross)', 'Snare(cross)'."""
+    """(pitch, head) of a hit as `dump` prints it: 'Acoustic_Snare', 'drum64', 'drum64(cross)', 'Snare(cross)'. A
+    name the part's drum set does not have is looked up in drumkit.yaml."""
     name = name.replace("_", " ")
     if name in drums:
         return drums[name]
     m = re.fullmatch(r"(?:drum(\d+)|(.+?))(?:\((\w+)\))?", name)
+    if not m[1] and m[2] not in drums:
+        drums = {n: (p, h) for p, (n, h, _) in kit_table().items()}
+        return drums[m[2]][0], m[3] or drums[m[2]][1]
     return int(m[1]) if m[1] else drums[m[2]][0], m[3]
+
+
+def complete_kit(score, sid):
+    """Hits on a pitch the part's drum set lacks are silent in MuseScore: add the drum, as drumkit.yaml has it."""
+    part = part_of(score, sid)
+    drums = {int(d.get("pitch")): d for d in part.iter("Drum")} if part is not None else {}
+    used = {int(n.findtext("pitch")) for n in staff(score, sid).iter("Note")} if drums else set()
+    for pitch in sorted(used - set(drums)):
+        if pitch not in kit_table():
+            continue
+        name, head, line = kit_table()[pitch]
+        last = list(part.iter("Drum"))[-1]
+        d = copy.deepcopy(last)
+        d.set("pitch", str(pitch))
+        for tag, val in {"name": name, "head": head, **({} if line is None else
+                                                       {"line": line, "stem": 2 if line >= 7 else 1})}.items():
+            if d.find(tag) is not None:
+                d.find(tag).text = str(val)
+        last.addnext(d)
 
 
 def make_chord(notes, dtype, dots=0, trans=(0, 0), drums=None):
@@ -578,6 +622,9 @@ def parse_items(text, trans=(0, 0), drums=None, measure=None):
         out.append(el)
     if tup is not None:
         raise ValueError("tuplet without closing '}'")
+    for a, z in itertools.pairwise(out):            # single: a stroke through the stem; beamed groups are printed without
+        if is_grace(a) and is_grace(z):
+            a[0].tag = z[0].tag = "grace16" if a.findtext("durationType") == "16th" else "appoggiatura"
     return out, ties
 
 

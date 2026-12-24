@@ -6,7 +6,7 @@ python scripts/review_song.py <show> --open                    every song withou
        [--reader codex|claude]        who reads the pages (default codex; both read about equally well)
        [--fallback claude|none]       who reads the pages Codex failed on (default claude)
        [--wait]                       at the ChatGPT limit sleep until the 5-hour window resets (nights), then go on
-       [--plan]                       print books, pages and staves; no calls, no tokens
+       [--plan]                       print books, bars per call and staves, draw the images; no calls, no tokens
        [--apply]                      no calls: apply the saved answers again (after deleting or editing one)
        [--fresh]                      ask again for pages that have an answer
        [--tag NAME] [--model M] [--effort E] [--jobs 6]
@@ -14,12 +14,13 @@ python scripts/review_song.py <show> --open                    every song withou
 Reads results/<show>/<song>/combined.mscz, writes combined_checked.mscz next to it and review/oneshot/report.md
 (what changed and what to look at, part by part). With --tag everything stays in review/oneshot-NAME/ (experiments).
 combined.mscz is never changed; a combined_checked.mscz that was edited by hand is kept under a new name.
-Answers are kept per page pair: after a stop or a limit, run the same command again and it goes on.
+Answers are kept per call: after a stop or a limit, run the same command again and it goes on.
 How it works, costs, rules: docs/REVIEW.md. The reader sees only the page images and our staves as text, never the repo.
 """
 import argparse
 import base64
 import contextlib
+import functools
 import hashlib
 import io
 import json
@@ -38,29 +39,67 @@ import yaml
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import plan_usage as U  # noqa: E402
 import review_apply as A  # noqa: E402
-import review_codex as C  # noqa: E402
+import review_image as I  # noqa: E402
 import review_lint as L  # noqa: E402
 import review_tool as T  # noqa: E402
 from omrbench import config, musicxml, project  # noqa: E402
 from omrbench.transcribe import output_names, parse_pages, part_labels, staff_order  # noqa: E402
 
-MODEL = {"codex": ("gpt-6.1-terra", "medium"), "claude": ("claude-sonnet-5-6", "medium")}
-PAGES_PER_CALL = 2
+MODEL = {"codex": ("gpt-6.1-terra", "high"), "claude": ("claude-sonnet-5-6", "medium")}
 CODEX_STOP = 90      # % of the 5-hour window: do not start another song
 CLAUDE_STOP = 80     # % of the 5-hour window: the fallback leaves the rest to the user's own work
 MARKS = {"artic", "dyn", "hairpin", "slur", "fermata", "text"}      # what a `plainArticulation` part does not have
+OFF_STAFF, OFF_PAGE, HOUSE_RULE = "not a staff of this book", "not a bar of these images", "house rule: this part has none"
+HINTS = {"length", "range", "spelling", "clef", "span", "tie", "doubling"}     # review_lint findings worth a second look
 
-ANSWER = """Answer ONLY with JSON lines (one object per line, no code fence), then the covered line. For every bar and kind where
+# The same for every call, so both plans can bill it as cached input
+SYSTEM = """You compare printed sheet music with a transcription of it and correct the transcription.
+Use only the attached images and the text of the message. Do not run commands and do not read or search files.
+
+The images show the systems of one song from a scanned part book, in playing order. The red numbers above each system
+are not printed in the book, we added them: the transcription's bar number at the start of each bar ("18-19" = a
+multi-bar rest). They are the "b" of your answer. When a red number stands a little beside its barline, count the
+printed bars from the first red number of the system. The small black numbers are the printed ones, and they win: where
+one says something else than the red number (often after a cut, "[to] 26"), our notes stand in the wrong bar. Then give
+the notes and marks of every bar concerned as the printed numbers have them; a bar the cut leaves out is rM.
+
+Transcription format: one line per bar (and voice), "<bar>: <items>" (multi-bar rests expanded; "50[49A]:" = red bar 50,
+printed bar 49A). C5/4. = dotted quarter (written pitch as printed, C4 = middle C), + joins chord notes, r8 = eighth
+rest, rM = whole-bar rest, ~ = tie to the next note, [..] = marks on the note (articStaccatoAbove, articTenutoBelow,
+articAccentAbove, articMarcatoAbove, brassMuteOpen = o, brassMuteClosed = +, trem:r16 = tremolo strokes (r8 = 1,
+r16 = 2, r32 = 3), arpeggio), Fermata before a note = fermata on it, <mf> = dynamic, cresc(->17@3) / dim(...) = hairpin
+starting here and ending in bar 17, 3 quarters after the bar start, )hairpin = its end, Slur( / )Slur, gliss( =
+glissando, tuplet3:2{ ... }, grace: = grace note, "word" after a note = lyric, StaffText"..." / PlayTechAnnotation"..."
+= words, clefF = clef change. Drum staves name the instrument instead of the pitch.
+
+These are NOT differences, do not report them:
+- Under an 8va line the transcription has the notes one octave higher than printed (sounding pitch).
+- Cue notes (small heads, or after another instrument's label up to "Play") are rests in the transcription; a line
+  marked as another player's (label, small notes) is left out.
+- Labels ("Solo", "to Flute", "Harp", "snares on"), boxed bar numbers, tempo words, "rit." and metronome marks are left
+  out, and so are barlines, repeats, Attacca and key signatures: they are handled elsewhere.
+- "Mute" / "con sord." = "gedämpft", "Open" / "senza sord." = "offen". "l.v." ties are left out.
+- A hairpin starts on the note under its open end and ends at the dynamic it leads into, or at the end of the last note
+  under its tip: report a hairpin only when it is missing, extra, the wrong kind, or off by more than one note.
+- A tied chord held into the same chord has a tie on every note.
+- After "sim." the transcription goes on writing the marks out, also where the print has none any more.
+- Bars printed as slashes, "etc." or a repeat sign are written out: they continue the pattern printed before them. Check
+  that it is the right pattern.
+
+Go through staff by staff and bar by bar and look at every single bar before you answer.
+
+Answer ONLY with JSON lines (one object per line, no code fence), then the covered line. For every bar and kind where
 the transcription differs from the print, state the COMPLETE printed content of that kind in that bar (not only the
 change; an empty list removes everything of that kind). Bars and kinds that already match: no line.
-"s" = staff id, "b" = transcription bar number, beats = quarters from the bar start (0 = first beat), chords are
-counted from 1 inside the bar (rests and grace notes not counted), v = voice (1 unless the bar has two).
+"s" = staff id, "b" = bar number, beats = quarters from the bar start (0 = first beat), chords are counted from 1 inside
+the bar (rests and grace notes not counted), "v" = voice (1 if left out; also for artic, trem, slur, tie and lyrics).
 {"s":22,"b":41,"k":"notes","v":1,"set":"r/4 C5/2"}   whole voice; must fill the bar; r/8 = rest, rM = whole-bar rest,
-   C4+E4/8 chord, /4. dotted, ~ tie to next chord, 3:2{ D4/8 E4/8 F4/8 } tuplet, grace:D5/8 grace note. If you give notes, also
-   give artic / trem / slur / lyrics of that bar when it has any.
+   C4+E4/8 chord, /4. dotted, ~ tie to next chord, 3:2{ D4/8 E4/8 F4/8 } tuplet, grace:D5/8 grace note (one for each; the
+   stroke through a single one comes by itself). If you give notes, also give artic / trem / slur / lyrics of that bar
+   when it has any.
    Drum staves: instrument names as in the transcription with _ for spaces (Acoustic_Snare/8).
-   "v" may be added to artic, trem, slur, tie and lyrics too when they belong to voice 2.
-{"s":22,"b":59,"k":"artic","set":[[1,["accent","staccato"]],[3,["tenuto"]]]}   staccato tenuto accent marcato staccatissimo
+{"s":22,"b":59,"k":"artic","set":[[1,["accent","staccato"]],[3,["tenuto"]]]}   staccato tenuto accent marcato
+   staccatissimo arpeggio trill upbow downbow open (o) closed (+)
 {"s":22,"b":147,"k":"trem","set":[[1,3],[2,3]]}   [chord, strokes]
 {"s":22,"b":41,"k":"dyn","set":[["mp",0],["f",2.5]]}   [token, beat]; "sfzp" = ["sfz",0],["p",0]
 {"s":22,"b":42,"k":"hairpin","set":[["cresc",0,43,1]]}   hairpins STARTING in this bar: [cresc|dim, beat, end bar, end beat]
@@ -70,11 +109,10 @@ counted from 1 inside the bar (rests and grace notes not counted), v = voice (1 
 {"s":22,"b":82,"k":"text","set":[["nat.",0]]}   playing / expression words
 {"s":1,"b":13,"k":"lyrics","set":[[1,"tracks"],[2,"a-"],[3,"round,"]]}   singers: [chord, syllable], verse 1; "-" at the
    end = the word goes on at the next syllable; chords that only hold a syllable (tie, slur) are left out
-Report only bars printed on these pages and only what you can see clearly. Always end with exactly one line
+A hairpin or slur that runs on past the last bar shown ends in the bar after it (beat 0, chord 1).
+Report only bars shown in the images and only what you can see clearly. Always end with exactly one line
 covered | <first bar>-<last bar> | unreadable: <bars or "none">
-
 """
-ELSEWHERE = "Tempo texts, barlines, repeats, Attacca and key signatures are handled elsewhere: do not report them."
 
 
 @dataclass
@@ -91,7 +129,7 @@ class Staves:
 class Book:
     part: project.Part
     staves: list[Staves]
-    bars: dict = field(default_factory=dict)      # PDF page -> (first, last bar) of this song; {} if not known
+    index: list = field(default_factory=list)     # the pipeline's bars.json; [] if it does not fit this output
 
     @property
     def ids(self):
@@ -110,22 +148,14 @@ def slug(name):
 
 
 def bar_index(results, show, song, part, bars):
-    """{PDF page: (first, last bar)} from the newest pipeline work dir of the book; {} when it does not have the
-    `bars` of the book's output."""
-    files = sorted((results / show / "runs").glob(f"*/pipeline/{show}-{song}--{part.name}/bars.json"),
-                   key=lambda f: f.stat().st_mtime)
-    if not files:
-        return {}
-    index = json.loads(files[-1].read_text())
-    pages = [p + 1 for p in parse_pages(part.meta["pages"], 10 ** 4)]
-    out = {}
-    for b in index:
-        if b["sheet"] > len(pages):
-            return {}
-        p = pages[b["sheet"] - 1]
-        lo, hi = out.get(p, (b["bar"], b["bar"]))
-        out[p] = min(lo, b["bar"]), max(hi, b["bar"])
-    return out if max(b["bar"] for b in index) == bars else {}
+    """The newest bars.json of the book (where each bar is printed) with as many bars as the book's output; else []."""
+    files = (results / show / "runs").glob(f"*/pipeline/{show}-{song}--{part.name}/bars.json")
+    sheets = len(parse_pages(part.meta["pages"], 10 ** 4))
+    for f in sorted(files, key=lambda f: f.stat().st_mtime, reverse=True):
+        index = json.loads(f.read_text())
+        if index and max(b["bar"] for b in index) == bars and max(b["sheet"] for b in index) <= sheets:
+            return index
+    return []
 
 
 def plan(proj, song, results, mscx):
@@ -157,7 +187,7 @@ def plan(proj, song, results, mscx):
         if len(b.staves) == 1 and b.staves[0].label not in b.part.instruments:
             b.staves[0].label = (b.part.instruments or [b.part.name])[0]     # the engine's own name says nothing
         root = next(r for (p, _), r in zip(files, roots) if p is b.part)
-        b.bars = bar_index(results, proj.name, song.id, b.part, musicxml.measure_count(root))
+        b.index = bar_index(results, proj.name, song.id, b.part, musicxml.measure_count(root))
     return out
 
 
@@ -183,7 +213,10 @@ def describe(book, show):
     drums, singers = meta.get("type") == "drums", meta.get("type") == "piano_reduction"
     for s in book.staves:
         t = f"staff {s.ids[0]}" if len(s.ids) == 1 else f"staves {', '.join(map(str, s.ids))} (upper / lower)"
-        t += f" = {s.name}" + (f" (printed: {s.label})" if s.label and s.label != s.name else "")
+        also = next((i.get("aliases") or [] for i in meta.get("instruments") or []
+                     if isinstance(i, dict) and i["name"] == s.label), []) if drums else []
+        label = " / ".join([s.label, *also])
+        t += f" = {s.name}" + (f" (printed: {label})" if s.label and label != s.name else "")
         if drums:
             t += legend(show, s.name)
         if s.low:
@@ -211,63 +244,141 @@ def describe(book, show):
         text += "The printed label says which instrument plays; the others have rests there. "
     if meta.get("words") == "drop":
         text += "Expression words are left out. "
-    return text + ELSEWHERE
+    return text.rstrip()
 
 
 @dataclass
 class Job:
     book: Book
     pages: list[int]
-    stem: Path                  # <out>/keyboard-1-p7; .prompt / .txt / .log / .usage.json
+    stem: Path                  # <out>/keyboard-1-b41; .prompt / .txt / .log / .usage.json
     prompt: str
     images: list[Path]
+    bars: list = field(default_factory=list)      # the bars shown; [] if not known
+
+    def asked(self):
+        """What the saved answer must have been asked: the rules, the prompt and the images."""
+        return self.prompt + f"\nrules {hashlib.sha256(SYSTEM.encode()).hexdigest()}" + "".join(f"\n{i.name} {hashlib.sha256(i.read_bytes()).hexdigest()}" for i in self.images)
 
     def answered(self):
         f, p = self.stem.with_suffix(".txt"), self.stem.with_suffix(".prompt")
-        return f.exists() and covered(f.read_text()) and p.exists() and p.read_text() == self.prompt
+        return f.exists() and covered(f.read_text()) and p.exists() and p.read_text() == self.asked()
+
+    @property
+    def where(self):
+        return f"p. {'-'.join(map(str, sorted({self.pages[0], self.pages[-1]})))}" + \
+            (f" bars {show_bars(self.bars)}" if self.bars else "")
 
 
 def covered(text):
     return next((x for x in text.splitlines() if x.strip().lower().startswith("covered")), None)
 
 
-def make_jobs(books, mscx, out, show, song, letters):
-    (out / "img").mkdir(parents=True, exist_ok=True)
-    head = C.PROMPT.split("Answer ONLY with lines")[0].replace("musical Anastasia", f"musical {show.capitalize()}")
+def dump(mscx, ids, bars, letters):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        T.dump(mscx, ",".join(map(str, ids)), bars, letters)
+    return buf.getvalue()
+
+
+def hints(findings, ids, bars):
+    """Bars of a call that our own rules find odd, as one line of the prompt."""
+    out = []
+    for i in ids:
+        for x in findings.get(i, []):
+            bar, _, what = x.partition(": ")
+            if int(bar) in bars and (kind := re.match(r"\[([\w-]+)", what)) and kind[1] in HINTS:
+                out.append(f"staff {i} bar {bar} {what}")
+    return "Our own rules find these bars odd, look at them twice: " + "; ".join(out[:25]) + ".\n" if out else ""
+
+
+def make_jobs(books, mscx, out, show, song, letters, findings=None):
+    img = out / "img"
+    img.mkdir(parents=True, exist_ok=True)
     jobs = []
     for b in books:
-        pages = sorted(b.bars) or [p + 1 for p in parse_pages(b.part.meta["pages"], 10 ** 4)]
-        for i in range(0, len(pages), PAGES_PER_CALL):
-            chunk = pages[i:i + PAGES_PER_CALL]
-            stem = out / f"{slug(b.part.name)}-p{chunk[0]}"
-            images = []
+        name, pages = slug(b.part.name), [p + 1 for p in parse_pages(b.part.meta["pages"], 10 ** 4)]
+        what = f'Book "{b.part.name}" of the musical {show.capitalize()}, song {song}, '
+        tail = f"Staves: {describe(b, show)}\n"
+        if b.index:
+            piano = any("Piano" in (s.name, s.label) for s in b.staves)
+            sung = b.part.meta.get("type") == "piano_reduction" and not piano
+            cut = I.slices(b.part.pdf, I.systems(b.index, pages, sung))
+            for call in I.calls(cut):
+                bars = sorted({n for sy, _ in call for n, *_ in sy.bars})
+                images = []
+                for i, sheet in enumerate(I.sheets(call)):
+                    images.append(img / f"{name}-b{bars[0]}-{i + 1}.png")
+                    sheet.save(images[-1])
+                shown = list(dict.fromkeys(sy.page for sy, _ in call))
+                jobs.append(Job(b, shown, out / f"{name}-b{bars[0]}", f"{what}bars {show_bars(bars)}.\n{tail}"
+                                + hints(findings or {}, b.ids, bars) + "\n"
+                                + dump(mscx, b.ids, show_bars(bars).replace(" ", ""), letters), images, bars))
+            continue
+        # no bar index of this output (an old run): whole pages, the reader finds the bars by the printed numbers
+        skip = b.part.meta.get("skip_systems")
+        for i in range(0, len(pages), 2):
+            chunk, images = pages[i:i + 2], []
             for p in chunk:
-                images.append(out / "img" / f"{slug(b.part.name)}-p{p}.png")
-                if not images[-1].exists():
-                    with contextlib.redirect_stdout(io.StringIO()):
-                        T.render(b.part.pdf, p, images[-1], dpi=200)
-            bars, where = None, ""
-            if b.bars:
-                last = max(hi for _, hi in b.bars.values())
-                bars = f"{max(1, b.bars[chunk[0]][0] - 2)}-{min(last, b.bars[chunk[-1]][1] + 2)}"
-                where = " By our count " + ", ".join(
-                    f"page {p} has bars {b.bars[p][0]}-{b.bars[p][1]}" for p in chunk) + \
-                    " of this song; other systems on these pages belong to another song: ignore them."
-            elif b.part.meta.get("skip_systems"):
-                where = (f" Counted from the top of page {pages[0]}, the systems "
-                         f"{', '.join(map(str, b.part.meta['skip_systems']))} belong to another song: ignore them.")
-            dump = C._dump(mscx, ",".join(map(str, b.ids)), bars, letters)
-            prompt = head.format(images=", ".join(i.name for i in images), book=b.part.name, song=f", song {song}",
-                                 pages="-".join(map(str, sorted({chunk[0], chunk[-1]}))), skip=where,
-                                 label=describe(b, show)) + ANSWER + dump
-            jobs.append(Job(b, chunk, stem, prompt, images))
+                images.append(img / f"{name}-p{p}.png")
+                with contextlib.redirect_stdout(io.StringIO()):
+                    T.render(b.part.pdf, p, images[-1], dpi=200)
+            text = (f"{what}whole pages {'-'.join(map(str, chunk))}, without red numbers: go by the printed bar numbers. "
+                    "Systems of another song on these pages: ignore them." +
+                    (f" (From the top of page {pages[0]} the systems {', '.join(map(str, skip))}.)" if skip else ""))
+            jobs.append(Job(b, chunk, out / f"{name}-p{chunk[0]}", f"{text}\n{tail}\n" + dump(mscx, b.ids, None, letters),
+                            images))
     return jobs
 
 
+# Everything of Codex that only a coding agent needs; about 9 000 tokens a call
+CODEX_OFF = ("apps", "plugins", "remote_plugin", "browser_use", "browser_use_external", "computer_use", "image_generation",
+             "in_app_browser", "multi_agent", "goals", "shell_tool", "unified_exec", "tool_suggest", "view_image",
+             "skill_mcp_dependency_install", "workspace_dependencies", "model_catalog_in_context", "hooks", "sleep_tool")
+CODEX_CONFIG = ("skills.include_instructions=false", "skills.bundled.enabled=false",
+                "include_permissions_instructions=false", "include_environment_context=false")
+
+
+@functools.cache
+def codex_flags():
+    """The switches this Codex version knows."""
+    r = subprocess.run(["codex", "features", "list"], text=True, capture_output=True)
+    known = {x.split()[0] for x in r.stdout.splitlines() if x.split()}
+    return [x for f in CODEX_OFF if f in known for x in ("--disable", f)] + [x for c in CODEX_CONFIG for x in ("-c", c)]
+
+
+def codex_usage(log):
+    """Token usage Codex reported in its --json log, summed over the turns."""
+    total = {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0, "reasoning_output_tokens": 0}
+    for x in log.read_text(errors="replace").splitlines():
+        if '"turn.completed"' in x:
+            with contextlib.suppress(ValueError):
+                u = json.loads(x).get("usage", {})
+                total = {k: v + u.get(k, 0) for k, v in total.items()}
+    return total
+
+
 def ask_codex(job, model, effort):
-    answer, log = job.stem.with_suffix(".tmp"), job.stem.with_suffix(".log")
-    ok = C._call(job.prompt, job.images, answer, log, model, effort)
-    return (answer.read_text() if ok else None), C._usage(log)
+    """One Codex run in an empty folder, without the user's config: it sees the images and the prompt only."""
+    log = job.stem.with_suffix(".log")
+    try:
+        with tempfile.TemporaryDirectory(prefix="codex-") as tmp, tempfile.TemporaryDirectory(prefix="codex-") as own:
+            answer, system = Path(own) / "answer.txt", Path(own) / "system.md"
+            system.write_text(SYSTEM)
+            cmd = ["codex", "exec", "--json", "-m", model, "--effort", effort, "-s", "read-only", "--skip-git-repo-check",
+                   "--ephemeral", "--ignore-user-config", "--web-search", "disabled", *codex_flags(),
+                   "-c", f"model_instructions_file={system}", "-C", tmp]
+            for n, i in enumerate(job.images, 1):       # neutral names: Codex may pass the path on
+                cmd += ["-i", shutil.copy(i, Path(own) / f"{n}.png")]
+            with open(log, "w") as f:
+                r = subprocess.run([*cmd, "-o", str(answer), "-"], input=job.prompt, text=True, stdout=f,
+                                   stderr=subprocess.STDOUT, timeout=3600)
+            text = answer.read_text() if r.returncode == 0 and answer.exists() else ""
+    except (OSError, subprocess.TimeoutExpired) as e:
+        with open(log, "a") as f:
+            f.write(f"\n{type(e).__name__}: {e}\n")
+        return None, {}
+    return (text if covered(text) else None), codex_usage(log)
 
 
 def ask_claude(job, model, effort):
@@ -280,8 +391,7 @@ def ask_claude(job, model, effort):
         with tempfile.TemporaryDirectory(prefix="claude-") as tmp:
             r = subprocess.run(["claude", "-p", "--model", model, "--effort", effort, "--input-format", "stream-json",
                                 "--output-format", "stream-json", "--verbose", "--tools", "", "--safe-mode",
-                                "--no-session-persistence", "--system-prompt",
-                                "You compare printed sheet music with a transcription."],
+                                "--no-session-persistence", "--system-prompt", SYSTEM],
                                input=json.dumps(message) + "\n", text=True, capture_output=True, timeout=1800, cwd=tmp)
         log.write_text(r.stdout + r.stderr)
         d = next(json.loads(x) for x in r.stdout.splitlines() if x.startswith('{"') and '"type":"result"' in x)
@@ -307,7 +417,7 @@ def ask_all(jobs, reader, model, effort, workers, tries=2):
         for _ in range(tries):
             text, usage = ASK[reader](job, model, effort)
             if text:
-                job.stem.with_suffix(".prompt").write_text(job.prompt)
+                job.stem.with_suffix(".prompt").write_text(job.asked())
                 job.stem.with_suffix(".usage.json").write_text(json.dumps({"reader": reader, "model": model, **usage}))
                 job.stem.with_suffix(".txt").write_text(text)
                 return True
@@ -315,7 +425,7 @@ def ask_all(jobs, reader, model, effort, workers, tries=2):
     failed = []
     with ThreadPoolExecutor(workers) as ex:
         for job, ok in zip(jobs, ex.map(one, jobs)):
-            print(f"  {job.book.part.name} p. {'-'.join(map(str, job.pages))}: {reader if ok else 'FAILED'}", flush=True)
+            print(f"  {job.book.part.name} {job.where}: {reader if ok else 'FAILED'}", flush=True)
             failed += [] if ok else [job]
     return failed
 
@@ -352,16 +462,15 @@ def collect(jobs):
     for job in jobs:
         found, junk = A.read_answer(job.stem.with_suffix(".txt").read_text())
         refused += [(x, "not understood") for x in junk]
-        pages = [job.book.bars[p] for p in job.pages if p in job.book.bars]
         drop = {"text"} if job.book.part.meta.get("words") == "drop" else set()
         plain = {i for s in job.book.staves if s.plain for i in s.ids}
         for o in found:
             if o["s"] not in job.book.ids:
-                refused.append((o, "not a staff of this book"))
-            elif pages and not any(lo <= o["b"] <= hi for lo, hi in pages):
-                refused.append((o, "not a bar of these pages"))
+                refused.append((o, OFF_STAFF))
+            elif job.bars and o["b"] not in job.bars:
+                refused.append((o, OFF_PAGE))
             elif o["k"] in drop or o["s"] in plain and o["k"] in MARKS:
-                refused.append((o, "house rule: this part has none"))
+                refused.append((o, HOUSE_RULE))
             else:
                 ops[A.key(o)] = o
     return list(ops.values()), refused
@@ -383,7 +492,7 @@ def report(title, books, jobs, failed, done, refused, findings, cost):
     lines = [f"# {title}", "", *cost, ""]
     if failed:
         lines += ["**Pages nobody read** (run the same command again): " + "; ".join(
-            f"{j.book.part.name} p. {'-'.join(map(str, j.pages))}" for j in failed), ""]
+            f"{j.book.part.name} {j.where}" for j in failed), ""]
     if missing := [f"{i} ({b.part.name})" for b in books for i in b.missing]:
         lines += [f"**No staff in the score** (nothing was read; add the part by hand if it plays): {', '.join(missing)}", ""]
     unread = {}
@@ -391,14 +500,14 @@ def report(title, books, jobs, failed, done, refused, findings, cost):
         f = j.stem.with_suffix(".txt")
         note = covered(f.read_text()).split("unreadable:")[-1].strip(" .") if f.exists() and j not in failed else ""
         if note and "|" not in note and note.lower() != "none":
-            unread.setdefault(j.book.part.name, []).append(f"p. {'-'.join(map(str, j.pages))}: {note}")
+            unread.setdefault(j.book.part.name, []).append(f"{j.where}: {note}")
     for s, b in sorted(((s, b) for b in books for s in b.staves), key=lambda x: x[0].ids[0]):
         mine = [o for o in done if o["s"] in s.ids]
         lines += [f"## {s.name}", ""]
         if b.part.name in unread:
             lines.append("- **Unreadable in the scan:** " + "; ".join(unread[b.part.name]))
         for o, why in refused:
-            if isinstance(o, dict) and o["s"] in s.ids and "house rule" not in why and "not a" not in why:
+            if isinstance(o, dict) and o["s"] in s.ids and why not in (OFF_STAFF, OFF_PAGE, HOUSE_RULE):
                 lines.append(f"- **Check bar {o['b']}:** {o['k']} `{json.dumps(o['set'], ensure_ascii=False)}` was not put in: {why}")
         kinds = {}
         for o in mine:
@@ -489,19 +598,24 @@ def review(proj, song, args, results):
         books = [b for b in plan(proj, song, results, mscx) if not args.books or b.part.name in args.books]
         sheet = project.read_workbook(proj.workbook)[song.id]["settings"]
         if args.plan:
+            jobs = make_jobs(books, mscx, out, proj.name, song.id, sheet.get("letters"))
             for b in books:
-                pages = {p: f"{a}-{z}" for p, (a, z) in b.bars.items()} or f"{b.part.meta['pages']} (no bar index)"
-                print(f"{song.id} | {b.part.name} | pages: bars {pages}\n    {describe(b, proj.name)}")
+                print(f"{song.id} | {b.part.name} | " + "; ".join(j.where for j in jobs if j.book is b)
+                      + ("" if b.index else " (no bar index: whole pages)") + f"\n    {describe(b, proj.name)}")
+            print(f"{song.id}: {len(jobs)} calls, page images in {out / 'img'}")
             return True
         plain = ",".join(s.name for b in books for s in b.staves if s.plain)
         safe_fixes(mscx, plain)
-        jobs = make_jobs(books, mscx, out, proj.name, song.id, sheet.get("letters"))
+        jobs = make_jobs(books, mscx, out, proj.name, song.id, sheet.get("letters"), lint(mscx, plain))
         todo = [] if args.apply else [j for j in jobs if args.fresh or not j.answered()]
         print(f"{proj.name} {song.id}: {len(jobs)} calls, {len(jobs) - len(todo)} answered before", flush=True)
         before = U.both()
         failed = read_pages(todo, args) if todo else []
         after = U.both() if todo else before
         have = [j for j in jobs if j.stem.with_suffix(".txt").exists() and j not in failed]
+        if stale := [j for j in have if not j.answered()]:
+            print(f"  {len(stale)} answers belong to an older score or prompt; read these again without --apply: "
+                  + "; ".join(f"{j.book.part.name} {j.where}" for j in stale))
         failed = [j for j in jobs if j not in have]
         ops, refused = collect(have)
         done, bad = A.apply_checked(base / "base", base / "work", ops)
@@ -517,7 +631,7 @@ def review(proj, song, args, results):
             with open(out / "usage.jsonl", "a") as f:
                 f.write(json.dumps({"before": before, "after": after, "calls": len(todo), "tokens": tokens(todo)}) + "\n")
         print(f"  {len(done)} corrections applied, {len(refused) + len(bad)} refused (refused.json), "
-              f"{len(failed)} page pairs not read\n  " + "\n  ".join(cost) + f"\n  {target}\n  {out / 'report.md'}")
+              f"{len(failed)} calls not answered\n  " + "\n  ".join(cost) + f"\n  {target}\n  {out / 'report.md'}")
         return not failed
     finally:
         shutil.rmtree(base, ignore_errors=True)

@@ -12,9 +12,9 @@ import review_song as R  # noqa: E402
 from omrbench.project import Part  # noqa: E402
 
 
-def book(name="Reed 1", staves=None, bars=None, instruments=(), **meta):
+def book(name="Reed 1", staves=None, instruments=(), **meta):
     part = Part("8", name, Path(f"{name}.pdf"), {"pages": "3-4", **meta}, instruments=list(instruments))
-    return R.Book(part, staves or [R.Staves("Flöte 1", "Flute", [3]), R.Staves("Oboe", "Oboe", [4])], bars or {})
+    return R.Book(part, staves or [R.Staves("Flöte 1", "Flute", [3]), R.Staves("Oboe", "Oboe", [4])])
 
 
 def job(tmp_path, b, name="reed-1-p3", answer=None):
@@ -44,13 +44,14 @@ def test_collect_checks_staff_bar_and_house_rules(tmp_path):
     def line(s, b, k, new):
         return json.dumps({"s": s, "b": b, "k": k, "set": new})
     b = book(staves=[R.Staves("Flöte 1", "Flute", [3]), R.Staves("Oboe", "Oboe", [4], plain=True)],
-             bars={3: (1, 20), 4: (21, 40)}, words="drop")
+             words="drop")
     j = job(tmp_path, b, answer="\n".join([
         line(3, 5, "dyn", [["p", 0]]), line(9, 5, "dyn", []), line(3, 41, "dyn", []), line(3, 5, "text", [["x", 0]]),
         line(4, 5, "dyn", []), line(4, 5, "tie", [1]), "{broken", "covered | 1-40 | unreadable: none"]))
+    j.bars = list(range(1, 41))
     ops, refused = R.collect([j])
     assert [(o["s"], o["b"], o["k"]) for o in ops] == [(3, 5, "dyn"), (4, 5, "tie")]
-    assert [why for _, why in refused] == ["not understood", "not a staff of this book", "not a bar of these pages",
+    assert [why for _, why in refused] == ["not understood", "not a staff of this book", "not a bar of these images",
                                            "house rule: this part has none", "house rule: this part has none"]
 
 
@@ -79,6 +80,10 @@ def test_fallback_reads_only_what_failed(tmp_path, asked, monkeypatch):
     assert all(j.answered() for j in jobs)
     jobs[0].prompt = "another prompt"              # the score changed: ask again
     assert not jobs[0].answered()
+    image = tmp_path / "x.png"
+    image.write_bytes(b"new cut")
+    jobs[1].images = [image]                       # so did the page image
+    assert not jobs[1].answered()
 
 
 def test_no_fallback_when_claude_is_nearly_used_up(tmp_path, asked, monkeypatch):
@@ -103,12 +108,13 @@ def test_wait_for_codex(monkeypatch):
 def test_report_by_part(tmp_path):
     b = book(instruments=["Flute", "Oboe", "Piccolo"])
     j = job(tmp_path, b, answer="covered | 1-40 | unreadable: 7")
+    j.bars = list(range(1, 41))
     done = [{"s": 4, "b": n, "k": "dyn", "set": []} for n in (1, 2, 3, 9)]
     text = R.report("Song", [b], [j], [], done, [({"s": 3, "b": 6, "k": "tie", "set": [1]}, "no such pitch")],
                     {4: ["12: odd"]}, [])
     assert text.index("## Flöte 1") < text.index("## Oboe")
     assert "Piccolo (Reed 1)" in text and "dyn in bars 1-3, 9" in text and "bar 12: odd" in text
-    assert "**Check bar 6:**" in text and "**Unreadable in the scan:** p. 3-4: 7" in text
+    assert "**Check bar 6:**" in text and "**Unreadable in the scan:** p. 3-4 bars 1-40: 7" in text
 
 
 def test_hand_corrected_file_is_kept(tmp_path):
@@ -127,3 +133,18 @@ def test_hand_corrected_file_is_kept(tmp_path):
 def test_parse_claude_usage():
     text = "Current session: 29% used · 3h 2m of 5h\nCurrent week (all models): 4% used · day 7 of 7"
     assert U.parse_claude(text) == {"five_hour": 29, "week": 4} and U.parse_claude("offline") == {}
+
+
+def test_hints_name_only_odd_bars_of_the_call():
+    found = {3: ["4: [length] voice 1 fills 3 of 4 quarters", "5: [text] solo", "90: [length] far away"], 9: ["4: [tie] x"]}
+    assert R.hints(found, [3], [4, 5]) == \
+        "Our own rules find these bars odd, look at them twice: staff 3 bar 4 [length] voice 1 fills 3 of 4 quarters.\n"
+    assert R.hints(found, [3], [6]) == ""
+
+
+def test_codex_flags_only_what_this_version_knows(monkeypatch):
+    monkeypatch.setattr(R.subprocess, "run", lambda *a, **k: Namespace(stdout="apps stable true\nnew_thing stable true\n"))
+    R.codex_flags.cache_clear()
+    flags = R.codex_flags()
+    R.codex_flags.cache_clear()
+    assert flags[:2] == ["--disable", "apps"] and flags.count("--disable") == 1 and "-c" in flags

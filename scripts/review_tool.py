@@ -1,4 +1,4 @@
-"""Helpers for checking a transcribed song by hand or by an agent (docs/REVIEW_AGENT_PROMPT.md).
+"""Helpers for checking a transcribed song by hand or by an agent.
 
 python scripts/review_tool.py extract <score.mscz> <dir>          unzip; the score is <dir>/combined.mscx
 python scripts/review_tool.py pack <dir> <score.mscz>             zip <dir> back into a .mscz

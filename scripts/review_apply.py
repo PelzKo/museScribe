@@ -7,6 +7,7 @@ A correction gives the COMPLETE printed content of one kind in one bar of one st
 from the bar start:
     {"s":22,"b":41,"k":"notes","v":1,"set":"r/4 C5/2"}     whole voice, items as review_edit.set_voice takes them
     {"s":22,"b":59,"k":"artic","set":[[1,["accent"]]]}     {"s":22,"b":147,"k":"trem","set":[[1,3]]}   [chord, strokes]
+        artic knows the names in ARTIC, trill and arpeggio; other marks on the notes stay
     {"s":22,"b":41,"k":"dyn","set":[["mp",0]]}             {"s":22,"b":42,"k":"hairpin","set":[["cresc",0,43,1]]}
     {"s":22,"b":96,"k":"slur","set":[[1,97,2]]}            {"s":22,"b":96,"k":"tie","set":[2]}
     {"s":22,"b":106,"k":"fermata","set":[0]}               {"s":22,"b":82,"k":"text","set":[["nat.",0]]}
@@ -29,10 +30,12 @@ import review_edit as E  # noqa: E402
 import review_tool as T  # noqa: E402
 
 ORDER = ["notes", "tie", "artic", "trem", "slur", "lyrics", "dyn", "hairpin", "fermata", "text"]
-ARTIC = {k: f"artic{k.capitalize()}Above" for k in ("staccato", "tenuto", "accent", "marcato", "staccatissimo")}
+ARTIC = {**{k: f"artic{k.capitalize()}Above" for k in ("staccato", "tenuto", "accent", "marcato", "staccatissimo")},
+         "upbow": "stringsUpBow", "downbow": "stringsDownBow", "open": "brassMuteOpen", "closed": "brassMuteClosed"}
+KNOWN = {v.removesuffix("Above") for v in ARTIC.values()}       # any other mark on a note stays: the answer cannot name it
 GERMAN = {"open": "offen", "senza sord.": "offen", "mute": "gedämpft", "con sord.": "gedämpft"}
 PLAYING = {"pizz", "arco", "offen", "gedämpft"}
-MARKS = ("Lyrics", "Articulation", "TremoloSingleChord", "Arpeggio")
+MARKS = ("Lyrics", "Articulation", "Ornament", "TremoloSingleChord", "Arpeggio")
 
 
 def key(o):
@@ -155,7 +158,8 @@ def _set_notes(score, o, later):
         vs[-1].getparent().remove(vs[-1])
         return
     toks, partial, n = [], [], 0
-    for tok in re.sub(r"\[[^\]]*\]", "", o["set"]).split():
+    text = re.sub(r"\br(\d+\.*)(?=\s|$)", r"r/\1", re.sub(r"\[[^\]]*\]", "", o["set"]))       # "r8" = "r/8"
+    for tok in text.split():
         if "/" in tok and not tok.startswith(("r/", "grace:")):
             n += 1
             head, _, d = tok.partition("/")
@@ -167,6 +171,10 @@ def _set_notes(score, o, later):
                 partial.append((n, tied))
             tok = head.replace("~", "") + "/" + d
         toks.append(tok)
+    last = max((i for i, t in enumerate(toks) if "/" in t), default=0)
+    if toks and toks[last].endswith("~"):           # over the barline: tied when every bar is written, so that a
+        toks[last] = toks[last][:-1]                # wrong tie does not cost the notes
+        partial.append((n, None))
     st = E.staff(score, s)
     before = etree.tostring(st)
     try:
@@ -182,7 +190,7 @@ def _set_notes(score, o, later):
     for i, (c, t) in enumerate(old):                # marks and lyrics: same chord number, else same position
         to = new[i][0] if len(old) == len(new) else at.get(t)
         for m in [m for m in c if m.tag in MARKS] if to is not None else []:
-            if m.tag in ("Lyrics", "Articulation"):
+            if m.tag in ("Lyrics", "Articulation", "Ornament"):
                 to.find("Note").addprevious(m)
             else:
                 to.append(m)
@@ -194,7 +202,7 @@ def _set_notes(score, o, later):
                 _tie(score, s, b - 1, len(_chords(score, s, b - 1, v)), v, {pitch})
     trans = E.transposition(score, s)
     for i, names in partial:
-        later.append((s, b, i, v, {str(E.pc(x)[0] + trans[0]) for x in names}))
+        later.append((s, b, i, v, names and {str(E.pc(x)[0] + trans[0]) for x in names}))
 
 
 def _set_lyrics(score, o):
@@ -227,6 +235,36 @@ def syllables(score, s):
                 goes_on[i] = now
 
 
+def hold_lines(score, s):
+    """The line after a word's last syllable up to the last note that carries on without text (the truths: 123 of 130
+    such notes have it); a syllable followed by a rest or by the next one has none."""
+    bars, start = E.staff(score, s).findall("Measure"), F(0)
+    last, length = {}, F(1)             # voice -> (lyric, its start)
+    for m in bars:
+        if (ts := m.find(".//TimeSig")) is not None:
+            length = F(int(ts.findtext("sigN")), int(ts.findtext("sigD")))
+        for v, voice in enumerate(m.findall("voice")):
+            for c, t in E.timeline(voice):
+                if c.tag == "Rest":
+                    last.pop(v, None)
+                if c.tag != "Chord" or E.is_grace(c):
+                    continue
+                mine = [x for x in c.findall("Lyrics") if not x.findtext("no")]
+                if mine:
+                    last[v] = (mine[0], start + t)
+                    for x in mine[0].findall("ticks_f") + mine[0].findall("ticks"):
+                        mine[0].remove(x)
+                    if mine[0].findtext("syllabic") in ("begin", "middle"):
+                        del last[v]
+                elif v in last:
+                    ly, at = last[v]
+                    if ly.find("ticks_f") is None:
+                        ly.insert(0, etree.Element("ticks_f"))
+                    span = start + t - at
+                    ly.find("ticks_f").text = f"{span.numerator}/{span.denominator}"
+        start += F(m.get("len")) if m.get("len") else length
+
+
 def _apply_one(score, o, later):
     s, b, k, v, new = o["s"], o["b"], o["k"], o.get("v", 1), o["set"]
     if k == "notes":
@@ -238,13 +276,19 @@ def _apply_one(score, o, later):
         want = {int(i): None for i in new} if k == "tie" else {int(i): m for i, m in new}
         if want and not 1 <= min(want) <= max(want) <= len(chords):
             raise IndexError(f"chord {max(want)} of {len(chords)}")
-        if k == "artic" and (unknown := {m for ms in want.values() for m in ms} - {*ARTIC, "arpeggio"}):
+        if k == "artic" and (unknown := {m for ms in want.values() for m in ms} - {*ARTIC, "arpeggio", "trill"}):
             raise ValueError(f"unknown articulation {', '.join(unknown)}")
         for i, c in enumerate(chords, 1):
             if k == "artic":
-                E.del_artics(c)
+                for a in [a for a in c if a.tag in ("Articulation", "Ornament")
+                          and re.sub("(Above|Below)$", "", a.findtext("subtype") or "") in {*KNOWN, "ornamentTrill"}]:
+                    c.remove(a)
                 for m in want.get(i, []):
-                    if m != "arpeggio":
+                    if m == "trill":
+                        o_ = etree.Element("Ornament")
+                        E.E(o_, "subtype").text = "ornamentTrill"
+                        c.find("Note").addprevious(o_)
+                    elif m != "arpeggio":
                         E.artic(c, ARTIC[m])
                     elif c.find("Arpeggio") is None:
                         E.add_arpeggio(c)
@@ -321,6 +365,8 @@ def apply(score, ops):
     partial_ties()
     for s in {o["s"] for o in done if o["k"] in ("lyrics", "notes")}:
         syllables(score, s)
+        hold_lines(score, s)
+        E.complete_kit(score, s)
     return done, bad
 
 
