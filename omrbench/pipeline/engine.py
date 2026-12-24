@@ -398,7 +398,8 @@ class Pipeline(Engine):
                                  alts=alts, pick_mode=self.cfg.get("ensemble_pick", "agree"),
                                  weights=self.cfg.get("ensemble_weights"), song_time=song_time,
                                  vector_bars=None if scan else SL.read_all_systems(sample.pdf, pages),
-                                 perc_crop=self.cfg.get("percussion_prefer", "crop") == "crop")
+                                 perc_crop=self.cfg.get("percussion_prefer", "crop") == "crop",
+                                 heads=None if scan else SL.read_heads(sample.pdf, pages))
         A.tag_read_dynamics(plans)              # D9: the dynamics homr / the Audiveris export read
         if not scan and sample.score_type != "piano_reduction":
             drums = sample.score_type == "drums"

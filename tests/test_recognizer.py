@@ -81,3 +81,27 @@ def test_fold_audiveris_multirests():
     bars = [B.rest_bar(1, 16, 4) for _ in range(5)]
     bars[1].multirest = 3                        # count bar + 2 empty bars, then one more bar
     assert len(A._fold_multirests(bars)) == 3
+
+
+def test_plan_systems_takes_the_reading_with_the_printed_heads():
+    """A bar that lost its notes is filled up with rests and adds up: the printed heads decide. The bar still
+    counts as the higher-ranked reader's rest bar when extra bars are dropped (Ghost 5 piano bar 6)."""
+    from lxml import etree
+
+    from omrbench.pipeline import bars as B
+    from omrbench.pipeline.layout import Page, Stack, Staff, System
+    staves = [Staff(id=1, part=0, top=100, bottom=140, left=0, right=1000),
+              Staff(id=2, part=0, top=200, bottom=240, left=0, right=1000)]
+    page = Page(number=1, width=1200, height=1600,
+                systems=[System(page=1, id=1, staves=staves, stacks=[Stack(0, 0, 1000)])])
+    D = 4
+    played = B.rest_bar(2, 4 * D, D)
+    n = next(e for e in played.items if e.tag == "note")
+    n.replace(n.find("rest"), etree.fromstring("<pitch><step>C</step><octave>4</octave></pitch>"))
+    aud, crop = {(0, 0): [B.rest_bar(2, 4 * D, D)]}, {(0, 0): [played]}
+
+    def bar(heads):
+        return A.plan_systems([page], aud, crop, D, ["audiveris", "crop"], A.Stats(), heads=heads)[0].chosen[0][0]
+    assert bar(None).rest_only
+    assert bar({1: []}).rest_only                               # no glyphs known: the reader's rank
+    assert not bar({1: [(500, 120)]}).rest_only and bar({1: [(500, 120)]}).ranked_rest

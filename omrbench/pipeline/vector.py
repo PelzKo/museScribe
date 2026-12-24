@@ -620,6 +620,23 @@ def read_all_systems(pdf, pages: list) -> dict[int, list]:
                 if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"}
 
 
+def read_heads(pdf, pages: list) -> dict[int, list[tuple[float, float]]]:
+    """Page.number -> (x centre, y) of every full-size note head glyph, in page pixels."""
+    import pymupdf as fitz
+
+    from ..rasterize import FITZ_LOCK
+    out = {}
+    with FITZ_LOCK, fitz.open(pdf) as doc:
+        for p, page in zip(doc, pages):
+            sx = page.width / p.rect.width if p.rect.width else 1.0
+            spans = [sp for b in p.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]
+                     if sp["font"].startswith("EngraverFontSet")]
+            full = max((sp["size"] for sp in spans), default=0)
+            out[page.number] = [((ch["bbox"][0] + ch["bbox"][2]) / 2 * sx, ch["origin"][1] * sx)
+                                for sp in spans if sp["size"] >= 0.8 * full for ch in sp["chars"] if ch["c"] in HEADS]
+    return out
+
+
 def read_lyric_marks(pdf, pages: list) -> dict[int, tuple[list, list]]:
     """U5: page number -> (lyric hyphens: (x centre, y centre) of every "-" text item, horizontal lines:
     (x0, x1, y)) of the vector pages, in page coordinates. Audiveris pairs syllables by guess ("found" +

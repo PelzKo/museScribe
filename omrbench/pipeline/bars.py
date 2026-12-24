@@ -38,6 +38,8 @@ class Bar:
     read_key: str | None = None            # key the reader spelled the notes in (fifths)
     barlines: frozenset = frozenset()      # "double" / "repeat-end" (right), "repeat-start" (left) as read;
                                            # kept per song only by a vote across the parts (share_barlines)
+    ranked_rest: bool = False              # vector two-staff bar: the higher-ranked reader saw only rests, so the
+                                           # bar may still be the extra one of an over-counted multi-rest
 
     def notes(self) -> list[etree._Element]:
         return [e for e in self.items if e.tag == "note"]

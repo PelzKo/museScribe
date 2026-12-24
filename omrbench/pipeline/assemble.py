@@ -287,11 +287,16 @@ def apply_song_time(plans: list[SysPlan], spec: list[tuple[int, str, str]], D: i
                     bars[i].clefs, bars[i].key, bars[i].source = old.clefs, old.key, old.source
 
 
+def _head_count(bar: B.Bar) -> int:
+    return sum(1 for n in bar.notes() if n.find("rest") is None and n.find("grace") is None)
+
+
 def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[str],
                  stats: Stats, raw: bool = False, extra_votes: dict | None = None,
                  alts: dict | None = None, pick_mode: str = "agree",
                  weights: dict | None = None, song_time: list | None = None,
-                 vector_bars: dict | None = None, perc_crop: bool = False) -> list[SysPlan]:
+                 vector_bars: dict | None = None, perc_crop: bool = False,
+                 heads: dict | None = None) -> list[SysPlan]:
     """raw: the crop reader's bars as read (no vote with Audiveris, no repairs); Audiveris
     bars only for groups whose crop failed. For comparing readers without homr tuning.
     extra_votes: {system index: bar count} of another layout provider (OLA), one more vote.
@@ -302,7 +307,9 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
     `percussion_prefer: crop` since 2026-12-07: -102 on the 13 truth songs; R49's +180 predates the repairs).
     pick_mode "agree": score = own weight + sum of other readings' weight x agreement (weights per
     source: crop, audiveris, alt:<name>; default 1); "fallback": alts only where neither crop nor
-    Audiveris fills the bar; "agree-keep": like agree, the crop reading always takes part."""
+    Audiveris fills the bar; "agree-keep": like agree, the crop reading always takes part.
+    heads: vector.read_heads. On two-staff groups the reading with the printed number of heads goes first: a bar
+    that lost notes is filled up with rests, so it adds up and would win by the reader's rank."""
     systems = [sy for p in pages for sy in p.systems]
     chords = {p.number: [c for c in p.chords if not c.small] for p in pages}
     plans: list[SysPlan] = []
@@ -485,6 +492,11 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                     with_notes = [(s, b) for s, b in cands if not b.rest_only]
                     cands = with_notes + [c for c in cands if c not in with_notes]
                 ok = [(s, b) for s, b in cands if B.bar_ok(b, length, side_voices=s == "crop")]
+                ranked = ok[0][1] if ok else None       # the choice by the reader's rank alone
+                if len(ok) > 1 and len(group) == 2 and not perc and (heads or {}).get(sy.page):
+                    want = sum(1 for x, y in heads[sy.page] if l <= x < r and any(
+                        min(sy.staves, key=lambda t: max(t.top - y, y - t.bottom, 0)) is t for t in group))
+                    ok.sort(key=lambda c: abs(_head_count(c[1]) - want))
                 st_i = sy.stacks[i] if i < len(sy.stacks) else None
                 if vx:      # printed bars: the Audiveris stack in this bar
                     st_i = next((st for st in sy.stacks if l <= (st.left + st.right) / 2 < r), None)
@@ -524,6 +536,7 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                 s, bar = pick
                 stats.bars[s] += 1
                 bar = copy.deepcopy(bar)
+                bar.ranked_rest = heads is not None and len(group) == 2 and ranked is not None and ranked.rest_only
                 bar.staves = max(bar.staves, len(group))
                 if clef_src is not None:
                     bar.clefs = dict(clef_src[i].clefs) or bar.clefs
@@ -2218,7 +2231,8 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
             if log:
                 log.warning(msg)
 
-    rest_only = {j: all(g[i].rest_only for g in plans[k].chosen.values()) if plans[k].chosen else False
+    rest_only = {j: all(g[i].rest_only or g[i].ranked_rest for g in plans[k].chosen.values())
+                 if plans[k].chosen else False
                  for j, (k, i) in enumerate(flat)}
     # output ahead: the extra bars are most likely rest bars of an over-counted multi-rest; drop
     # the last rest bars before the number (user 2026-10-18: bar count and lengths must match)
