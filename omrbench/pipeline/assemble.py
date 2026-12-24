@@ -51,12 +51,12 @@ class SysPlan:
     mr: dict[int, tuple[str, int, int]] = field(default_factory=dict) # bar -> multi-rest evidence
     evidence: list[tuple[float, str, int, int]] = field(default_factory=list)  # x, kind, a, b
     aud: list[B.Bar] | None = None       # Audiveris bars of the system, if their count is n
+    counts: tuple | None = None     # (bars planned, the counts the readers gave)
     beats: dict[tuple[int, int], list[tuple[float, int]]] = field(default_factory=dict)  # (group, bar) -> [(x, onset)]
     # vocal score: (group, bar) -> [(onset, singer)] from "DMITRY:" labels; bar -> text
     # of the voices not on a vocal staff (dialogue, stage directions)
     singers: dict[tuple[int, int], list[tuple[int, str]]] = field(default_factory=dict)
     voice_text: dict[int, list[etree._Element]] = field(default_factory=dict)
-    cue_groups: set[int] = field(default_factory=set)   # vocal groups with an instrument cue text ("Vc. (pizz)")
 
 
 @dataclass
@@ -102,6 +102,7 @@ class Stats:
     graces_retyped: int = 0        # flagless graces given the piece's grace type
     graces_dropped: int = 0        # half/whole "graces" (misreads)
     wedges_dropped: int = 0        # hairpins longer than max_wedge_bars / unpaired
+    surplus: list | None = None    # (first system, last system, bars read too many between two printed numbers)
 
     def to_dict(self) -> dict:
         return {"bars": dict(self.bars), "systems": dict(self.systems),
@@ -307,7 +308,8 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                  alts: dict | None = None, pick_mode: str = "agree",
                  weights: dict | None = None, song_time: list | None = None,
                  vector_bars: dict | None = None, perc_crop: bool = False,
-                 heads: dict | None = None, letters: list | None = None) -> list[SysPlan]:
+                 heads: dict | None = None, letters: list | None = None,
+                 recount: dict[int, int] | None = None) -> list[SysPlan]:
     """raw: the crop reader's bars as read (no vote with Audiveris, no repairs); Audiveris
     bars only for groups whose crop failed. For comparing readers without homr tuning.
     extra_votes: {system index: bar count} of another layout provider (OLA), one more vote.
@@ -320,6 +322,7 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
     source: crop, audiveris, alt:<name>; default 1); "fallback": alts only where neither crop nor
     Audiveris fills the bar; "agree-keep": like agree, the crop reading always takes part.
     letters: the song's lettered bars (workbook row), for the bar count from the printed numbers.
+    recount: {system index: bar count} that settles a system (see `recounts`).
     heads: vector.read_heads. On two-staff groups the reading with the printed number of heads goes first: a bar
     that lost notes is filled up with rests, so it adds up and would win by the reader's rank."""
     systems = [sy for p in pages for sy in p.systems]
@@ -423,7 +426,9 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
             else:
                 vx = None
         stats.systems[how] += 1
-        plan.n = n
+        if recount and k in recount:
+            n, how = recount[k], "recount"
+        plan.n, plan.counts = n, None if vx else (n, frozenset(c for c in (a_n, *h_ns) if c))
         if n == 0:
             plans.append(plan)
             continue
@@ -1513,17 +1518,6 @@ def _place_vocal_text(classified: list[T.PageText], pages: list[Page], by_sys: d
             i, on = _label_onset(plan, page, staff.id, x, D)
             plan.singers.setdefault((gi, i), []).append((on, label))
             stats.singer_labels += 1
-        # an instrument cue on a vocal staff ("Vc. (pizz)", "Fl."): the line is no singer's (Ghost 4 bars 3-9)
-        cues = [(t.x, t.y, t.value) for t in page.texts] + [(x, y, t) for pn, x, y, t in vector_lines if pn == page.number]
-        for x, y, t in cues:
-            if not INSTR_CUE.search(t):
-                continue
-            for system in systems:
-                st = min(system.staves, key=lambda st: max(st.top - y, y - st.bottom, 0))
-                if st.top - 4 * il <= y <= st.bottom + 4 * il and (plan := by_sys.get(id(system))):
-                    gi, _ = _group_of(system, st.id)
-                    if gi != system.piano_group:
-                        plan.cue_groups.add(gi)
         texts = [(pl, t, True) for pl, t in pt.spoken] + [(pl, pl.line.text, False) for pl in pt.stage]
         for pl, t, spoken in texts:
             stats.spoken += spoken
@@ -1534,7 +1528,6 @@ def _place_vocal_text(classified: list[T.PageText], pages: list[Page], by_sys: d
             plan.voice_text.setdefault(i, []).append(B.words_direction(t, "above"))
 
 
-INSTR_CUE = re.compile(r"^\(?(Vc|Vcl|Vln|Vla|Cb|Fl|Picc|Ob|Cl|Bsn|Hn|Tpt|Tbn|Gtr|Bs|Kbd|Pno|Perc)\.|\bpizz\b")
 SINGER_LABEL = re.compile(r"^[A-Z][A-Z0-9 .#'&+-]*:")              # "DMITRY:", "BLACK MARKETEER #3:"
 SHOW_FLOW = re.compile(r"\b(attacca|segue|applause|safety|jump on cue)\b", re.I)    # stage-management notes
 ORCH_CUE = re.compile(r"^(\+\s*\w|w/)|\b[A-Z][a-z]{0,3}\.? ?\d? ?/ ?[A-Z][a-z]{1,3}\b")   # "+ Kbd", "w/ Hn", "Cl 2/Bsn"
@@ -2064,6 +2057,18 @@ def trim_to_song_bars(plans: list[SysPlan], bars: int, stats: Stats, log=None) -
             log.warning(msg)
 
 
+def recounts(plans: list[SysPlan], surplus: list[tuple[int, int, int]]) -> dict[int, int]:
+    """{system: bar count} for the surplus `align_bars` found: between two printed numbers d bars too many were
+    read, and exactly one system there has a reader that counted d fewer."""
+    out = {}
+    for first, last, d in surplus:
+        hits = [k for k in range(first, last + 1) if k not in out and plans[k].counts and
+                plans[k].counts[0] - d in plans[k].counts[1]]
+        if len(hits) == 1:
+            out[hits[0]] = plans[hits[0]].counts[0] - d
+    return out
+
+
 def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: list | None = None,
                song_end: int | None = None, pickup: bool | None = None) -> None:
     """Insert rest bars so that bar n of the output is printed bar n.
@@ -2219,6 +2224,9 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
         if o.offset != prev_off:
             steps.append((o, prev_off, prev_j))
         prev_off, prev_j = o.offset, o.j
+    if stats.surplus is None:       # the first round, before rest bars are dropped
+        stats.surplus = [(flat[max(pj, 0)][0], flat[max(o.j - (o.kind != "end"), 0)][0], before - o.offset)
+                         for o, before, pj in steps if o.offset < before and o.label != "1"]
 
     def offset_at(j: int) -> int:
         off = base
@@ -2652,6 +2660,13 @@ def _canonical_singers(plans: list[SysPlan]) -> dict[str, str]:
         # "ALL MEN" is no spelling of "ALL WOMEN" (ratio 0.875, Anastasia 3: the men's line was lost)
         out[name] = next((c for c in out.values() if c == out.get(c) and _spelling(c, name)
                           and bool(male.search(c)) == bool(male.search(name))), name)
+    for name in counts:
+        # "THREE" whose second row "CHILDREN:" was not read, "THE TSARINA" beside "TSARINA" (Anastasia 20)
+        longer = {out[c] for c in counts if re.fullmatch(rf"{re.escape(name)} [A-Z]+", c)} - {out[name]}
+        if name.startswith("THE ") and name[4:] in counts:
+            out[name] = out[name[4:]]
+        elif len(longer) == 1 and name in ("TWO", "THREE", "FOUR", "FIVE"):
+            out[name] = longer.pop()
     return out
 
 
@@ -2741,7 +2756,6 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
             if labels and gi in p.chosen and gi != p.system.piano_group and gi not in p.system.cue_groups:
                 name = min(labels, key=lambda t: t[0])[1]
                 first.setdefault(p.system.logical[gi], canon.get(name, name))
-    cue_lines = {p.system.logical[gi] for p in plans for gi in p.cue_groups}
     voices: dict[str, OutPart] = {}
     cur: dict[int, str] = {}
     texts: dict[int, list[tuple[int, etree._Element]]] = {}      # bar -> (onset, direction) for the top voice
@@ -2787,7 +2801,7 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
                     if name is None:
                         if piece.rest_only:
                             continue
-                        name = f"Voice {L}" if L in cue_lines else first.get(L, f"Voice {L}")
+                        name = first.get(L, f"Voice {L}")
                     # a duet label ("DOWAGER+ANASTASIA") puts the line into each singer's part
                     for k, single in enumerate(_singers_of(name, known, groups)):
                         part = voices.setdefault(single, OutPart(T.singer_name(single), 1,

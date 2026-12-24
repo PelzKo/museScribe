@@ -13,11 +13,13 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
+import pymupdf
+
 from .. import log as logmod
 from .. import musicxml
 from .. import containers
 from ..dataset import Sample
-from ..rasterize import pdf_pages
+from ..rasterize import FITZ_LOCK, pdf_pages
 from .base import Engine, EngineResult
 
 SWITCH = "org.audiveris.omr.sheet.ProcessingSwitches."
@@ -72,6 +74,22 @@ def report_log(log: Path) -> None:
     n_err = sum(n for (lv, _), n in seen.items() if lv == "ERROR")
     if n_warn or n_err:
         LOG.info(f"Audiveris log: {n_err} errors, {n_warn} warnings (details in {log})")
+
+
+def _tilted(pdf: Path, sheet: int, degrees: float, dpi: int = 300) -> Path:
+    """The PDF (same file name, so the same book name) with page `sheet` drawn as an image turned by `degrees`;
+    0.15 degrees move the page corners by about 5 pixels, less than the margin of a crop."""
+    out = pdf.parent / "tilted" / pdf.name
+    out.parent.mkdir(exist_ok=True)
+    with FITZ_LOCK, pymupdf.open(pdf) as doc:
+        page = doc[sheet - 1]
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(dpi / 72, dpi / 72).prerotate(degrees), colorspace=pymupdf.csGRAY)
+        rect, k = page.rect, 72 / dpi
+        doc.delete_page(sheet - 1)
+        doc.new_page(sheet - 1, width=rect.width, height=rect.height).insert_image(
+            pymupdf.Rect(pix.x * k, pix.y * k, (pix.x + pix.width) * k, (pix.y + pix.height) * k), pixmap=pix)
+        doc.save(out)
+    return out
 
 
 class Audiveris(Engine):
@@ -222,6 +240,20 @@ class Audiveris(Engine):
             total.add(st)
             sheet_exits.append(st.exit_code)
             mxls = self._exports(sheet_dir)
+            for degrees in (-0.15, 0.15):
+                if mxls or st.timed_out:
+                    break
+                # Audiveris crashes on a few pages (NegativeArraySizeException, "box" is null: Anastasia 10, 11 and
+                # 21 Keyboard 1); the same page a hair tilted passes
+                shutil.rmtree(sheet_dir)
+                sheet_dir.mkdir()
+                with log.open("a") as f:
+                    f.write(f"\n### sheet {n} exported nothing (exit {st.exit_code}); retry tilted by {degrees} degrees\n")
+                st = self.exec_cmd(self._cmd(sample, _tilted(src, n, degrees), sheet_dir, sheet=n), out_dir.parent,
+                                   log, env=self.env())
+                total.add(st)
+                sheet_exits[-1] = st.exit_code
+                mxls = self._exports(sheet_dir)
             if mxls:
                 roots += [musicxml.load(p) for p in mxls]
             else:

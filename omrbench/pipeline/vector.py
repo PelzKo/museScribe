@@ -610,14 +610,16 @@ def read_systems(pdf_page, page) -> list[tuple[float, list[tuple[float, float]],
 
 
 def read_all_systems(pdf, pages: list) -> dict[int, list]:
-    """Page.number -> read_systems of the vector pages of `pdf`."""
+    """Page.number -> read_systems of the vector pages of `pdf`. Empty when no staff of the file has two bars:
+    its barlines are drawn in a way read_systems does not know (the Anastasia vocal score, song 11 bars 1-7)."""
     import pymupdf as fitz
 
     from ..pdfkind import classify_page
     from ..rasterize import FITZ_LOCK
     with FITZ_LOCK, fitz.open(pdf) as doc:
-        return {pages[i].number: read_systems(p, pages[i]) for i, p in enumerate(doc)
-                if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"}
+        out = {pages[i].number: read_systems(p, pages[i]) for i, p in enumerate(doc)
+               if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"}
+    return out if any(len(xs) > 1 for staves in out.values() for _, xs, _ in staves) else {}
 
 
 def read_heads(pdf, pages: list) -> dict[int, list[tuple[float, float]]]:

@@ -27,6 +27,7 @@ Config (bench.yaml):
 """
 from __future__ import annotations
 
+import copy
 import json
 import re
 import shutil
@@ -347,8 +348,10 @@ class Pipeline(Engine):
         return out or None
 
     def assemble(self, sample: Sample, pages: list[layout.Page], books: list[Path],
-                 roots: dict, stats: A.Stats, workdir: Path | None = None):
-        """Steps after the engines ran; also usable on a finished work dir (see reassemble)."""
+                 roots: dict, stats: A.Stats, workdir: Path | None = None, recount: dict | None = None):
+        """Steps after the engines ran; also usable on a finished work dir (see reassemble). recount: bar counts
+        of a second round, after the printed bar numbers showed the first one with too many bars."""
+        fresh = copy.deepcopy((pages, roots, stats)) if recount is None else None      # what the first round changes
         scan = is_scan(sample.pdf, sample.meta)
         a_roots = book_roots(books)
         systems = [sy for p in pages for sy in p.systems]
@@ -403,7 +406,7 @@ class Pipeline(Engine):
                                  vector_bars=None if scan else SL.read_all_systems(sample.pdf, pages),
                                  perc_crop=self.cfg.get("percussion_prefer", "crop") == "crop",
                                  heads=None if scan else SL.read_heads(sample.pdf, pages),
-                                 letters=letters)
+                                 letters=letters, recount=recount)
         A.tag_read_dynamics(plans)              # D9: the dynamics homr / the Audiveris export read
         if not scan and sample.score_type != "piano_reduction":
             drums = sample.score_type == "drums"
@@ -491,6 +494,12 @@ class Pipeline(Engine):
             pickup = any(b == 0 and not ltr for b, ltr, _ in song_time) if song_time else None
             end = int(sample.meta["song_bars"]) - bool(pickup) if sample.meta.get("song_bars") else None
             A.align_bars(plans, D, stats, LOG, letters, end, pickup)
+            if fresh and (fix := A.recounts(plans, stats.surplus or [])):
+                again = self.assemble(sample, fresh[0], books, fresh[1], fresh[2], workdir, recount=fix)
+                if sum(d for *_, d in fresh[2].surplus or []) < sum(d for *_, d in stats.surplus):
+                    LOG.info("bar counts settled by the printed numbers: " + ", ".join(
+                        f"{where(systems, k)} {n} bars" for k, n in fix.items()))
+                    return again
         if repairs and sample.meta.get("song_bars"):
             A.trim_to_song_bars(plans, int(sample.meta["song_bars"]), stats, LOG)
         if song_time:
@@ -525,6 +534,9 @@ class Pipeline(Engine):
             parts, times = A.build_parts(plans, split and bool(instruments), instruments, names,
                                          doubling=bool(sample.meta.get("doubling")),
                                          transpose=sample.meta.get("transpose"))
+            if split and (silent := [i["name"] for i in instruments if not any(
+                    p.name == i["name"] and any(b is not None and not b.rest_only for b in p.bars) for p in parts)]):
+                stats.notes.append(f"no notes found for {', '.join(silent)} (in the workbook for this part)")
             if max_wedge:
                 A.limit_wedges(parts, max_wedge, stats)
             score = A.write_score(parts, times, credits, D, beam, stats, self.song_key(sample, stats, len(times)), double_end)

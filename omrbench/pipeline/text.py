@@ -174,6 +174,7 @@ def parse_label(text: str, bold: bool) -> tuple[str, str] | None:
     if not m:
         return None
     name, colon, rest = m.group(1).strip(" .'’"), m.group(3), m.group(4).strip()
+    name = re.sub(r"[.\s]+\d{2,}$", "", name)        # "DIMITRY.. 37": a boxed bar number next to the label
     if rest == ")":         # "(WOMEN:)"
         rest = ""
     letters = re.sub(r"[^A-Z]", "", name)
@@ -266,6 +267,11 @@ def vocal_blocks(page_lines: list[Line]) -> tuple[list[tuple[Line, str, list[Lin
     labels, spoken = [], []
     for ln in sorted(others, key=lambda l: (l.top, l.x)):
         if id(ln) in used:
+            continue
+        if re.fullmatch(r"[A-Z ]+\(\d\)", ln.text.strip()) and any(
+                parse_label(o.text, _bold(o)) and 0 <= o.top - ln.bottom <= 0.8 * ln.h and abs(o.x - ln.x) <= 3 * ln.h
+                for o in others):
+            used.add(id(ln))        # "REPORTERS (2)" over "GROUP 2:": how many sing, the label is below
             continue
         lab = parse_label(ln.text, _bold(ln))
         members = [ln]
