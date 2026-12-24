@@ -418,3 +418,17 @@ def test_single_percussion_grace_is_slashed_a_pair_is_not():
                          + "</measure>")
     assert musicxml.slash_flams(m) == 1
     assert [g.get("slash") for g in m.iter("grace")] == ["yes", None, None, None]
+
+
+def test_tie_closes_in_another_voice_of_the_staff():
+    from lxml import etree
+
+    from omrbench import musicxml
+    def note(voice, tie="", step="C", staff=1):
+        nt = f'<notations><tied type="{tie}"/></notations>' if tie else ""
+        return (f"<note><pitch><step>{step}</step><octave>4</octave></pitch><duration>4</duration>"
+                f"<voice>{voice}</voice><staff>{staff}</staff>{nt}</note>")
+    root = etree.fromstring(f"<s><part><measure>{note(1, 'start')}</measure>"
+                            f"<measure>{note(5, staff=2)}{note(1, step='D')}{note(2)}</measure></part></s>")
+    assert musicxml.close_ties(root) == 1
+    assert [n.find("notations/tied[@type='stop']") is not None for n in root.iter("note")] == [False, False, False, True]

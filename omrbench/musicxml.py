@@ -330,8 +330,9 @@ def _chords(part: etree._Element) -> dict[tuple, list[list]]:
 
 
 def close_ties(root: etree._Element) -> int:
-    """A tie start gets its stop on the note of the same pitch in the next chord of its staff and
-    voice (lost over a system break, or a start added from the vector curves). Returns the count."""
+    """A tie start gets its stop on the next note of the same pitch: in the next chord of its staff and
+    voice (lost over a system break, or a start added from the vector curves), else in any voice of the
+    staff within the bar after it. Returns the count."""
     added = 0
     for part in root.iter("part"):
         for chords in _chords(part).values():
@@ -343,6 +344,17 @@ def close_ties(root: etree._Element) -> int:
                     if y is not None and y.find("notations/tied[@type='stop']") is None:
                         _add_tie(y, "stop")
                         added += 1
+        measures = part.findall("measure")
+        for m, after in zip(measures, measures[1:]):
+            for x in m.findall("note"):
+                if x.find("notations/tied[@type='start']") is None or x.find("pitch") is None:
+                    continue
+                same = [y for y in [*x.itersiblings("note"), *after.findall("note")] if y.find("grace") is None
+                        and y.find("pitch") is not None and _pitch_key(y) == _pitch_key(x)
+                        and (y.findtext("staff") or "1") == (x.findtext("staff") or "1")]
+                if same and same[0].find("notations/tied[@type='stop']") is None:
+                    _add_tie(same[0], "stop")
+                    added += 1
     return added
 
 
