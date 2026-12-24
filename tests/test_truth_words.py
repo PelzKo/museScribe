@@ -406,3 +406,15 @@ def test_fermata_dot_is_no_staccato():
     lone = [part(dot), part(dot)]
     musicxml.share_fermatas(lone)
     assert lone[0].find(".//staccato") is not None
+
+
+def test_single_percussion_grace_is_slashed_a_pair_is_not():
+    from lxml import etree
+
+    from omrbench import musicxml
+    def note(grace, head="unpitched"):
+        return f'<note>{"<grace/>" if grace else ""}<{head}/><voice>1</voice></note>'
+    m = etree.fromstring("<measure>" + note(1) + note(0) + note(1) + note(1) + note(0) + note(1, "pitch") + note(0)
+                         + "</measure>")
+    assert musicxml.slash_flams(m) == 1
+    assert [g.get("slash") for g in m.iter("grace")] == ["yes", None, None, None]

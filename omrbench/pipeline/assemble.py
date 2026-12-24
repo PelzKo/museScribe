@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 
 from lxml import etree
 
-from ..musicxml import PLAY_WORDS, _add_tie, close_ties, drop_duplicate_curves, drop_long_curves, play_techniques, slash_style, slurs_to_ties, tie_held_chords
+from ..musicxml import PLAY_WORDS, _add_tie, close_ties, drop_duplicate_curves, drop_long_curves, play_techniques, slash_flams, slash_style, slurs_to_ties, tie_held_chords
 from .ocr import DYNAMIC
 from . import bars as B
 from . import chords as CH
@@ -2992,6 +2992,7 @@ def write_score(parts: list[OutPart], times: list, credits: list[T.Line], D: int
                     (u.find(tag) if u.find(tag) is not None else etree.SubElement(u, tag)).text = v
     n = slurs_to_ties(root)      # a curve between two equal pitches is a tie
     k = tie_held_chords(root)
+    slash_flams(root)
     close_ties(root)             # a tie start whose stop the reader lost (system breaks, vector curves)
     slash_style(root)            # strummed slashes are silent in MuseScore, the chord symbols play
     play_techniques(root)        # pizz. / arco / gedämpft / offen play back in MuseScore

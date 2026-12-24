@@ -346,6 +346,24 @@ def close_ties(root: etree._Element) -> int:
     return added
 
 
+def slash_flams(root: etree._Element) -> int:
+    """A single grace note on a percussion staff is a flam, printed with a slash the readers do not report;
+    two or more in a row (a drag) are beamed and have none. Returns how many got it."""
+    n = 0
+    for m in root.iter("measure"):
+        voices: dict[str, list] = {}
+        for el in m.findall("note"):
+            if el.find("chord") is None:
+                voices.setdefault(el.findtext("voice", "1"), []).append(el)
+        for notes in voices.values():
+            graces = [False] + [el.find("grace") is not None for el in notes] + [False]
+            for i, el in enumerate(notes, 1):
+                if graces[i - 1:i + 2] == [False, True, False] and el.find("unpitched") is not None:
+                    el.find("grace").set("slash", "yes")
+                    n += 1
+    return n
+
+
 def _starts(part: etree._Element):
     """(bar index, onset in quarters, note) for every first note of a chord and every rest."""
     div = 1
