@@ -305,6 +305,12 @@ def test_duet_and_group_labels_go_to_the_known_singers():
     from omrbench.pipeline import text as T
     assert T.parse_label("VLAD & DIMITRY:", False) == ("VLAD & DIMITRY", "")
     assert T.parse_label("DRUNKS 2 & 4:", False) == ("DRUNKS 2 & 4", "")     # Anastasia 8
+    for text, name in {"(WOMEN:)": "WOMEN", "ANYA, DMITRY:": "ANYA, DMITRY", "2 SOPRANOS:": "2 SOPRANOS",
+                       "(3 CHILDREN:)": "3 CHILDREN", "LILY +ALL:": "LILY +ALL"}.items():
+        assert T.parse_label(text, False) == (name, "")
+    assert T.parse_label("2 WOMEN:", False) is None and T.parse_label("12 ANYA", True) is None
+    assert T.parse_label("DOWAGER, LILY, YOUNG ANYA, 1 Alto:", True) is None
+    assert A._singers_of("ANYA, DMITRY", known) == ["ANYA", "DMITRY"]
 
 
 def test_canonical_singers_keeps_men_apart_from_women():

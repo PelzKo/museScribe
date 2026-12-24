@@ -1445,7 +1445,10 @@ def _label_onset(plan: SysPlan, page: Page, staff_id: int, x: float, D: int) -> 
         return i, 10 ** 9           # right of the bar's last note: from the next bar on
     if len(xs) == len(ons) and after:
         return i, ons[after[0]]
-    return i, _onset_at(plan, bar, i, x, length) if ons else 0
+    on = _onset_at(plan, bar, i, x, length) if ons else 0
+    if after and after[0] == 0 and len(ons) == 1:
+        on = 0                      # left of the bar's only chord ("(MEN:)" Anastasia 23 bar 210)
+    return i, on
 
 
 def _place_vocal_text(classified: list[T.PageText], pages: list[Page], by_sys: dict, D: int,
@@ -2622,7 +2625,7 @@ def _spelling(a: str, b: str) -> bool:
 MALE_VOICES = r"\b(men|male|tenors?|bass(es)?|baritones?)\b"
 
 
-_DUET = re.compile(r"\s*(?:\+|&|\bAND\b)\s*")
+_DUET = re.compile(r"\s*(?:\+|&|,|\bAND\b)\s*")
 
 
 def _known(name: str, known: set[str]) -> str:

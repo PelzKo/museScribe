@@ -160,11 +160,12 @@ RUNNING_PAGE = re.compile(r"\bpg\.?\s*\d+\s*$|\bpage\s+\d+\s*$", re.I)
 # ------------------------------------------------------------------- vocal scores
 
 # "DMITRY:", "SOLO WOMAN:", "(2nd x:) WOMEN:", "ALL (NO DMITRY):", "BLACK MARKETEER #3:", "VLAD & DMITRY:",
-# "DRUNKS 2 & 4:";
+# "DRUNKS 2 & 4:", "ANYA, DMITRY:", "(3 CHILDREN:)", "LILY +ALL:";
 # OCR often turns the colon into ";", "‘" or a few junk letters ("WOMENtss")
-_LABEL = re.compile(r"^(?:\([^)]*\)\s*)?\(?([A-Z][A-Z'’.+&-]*(?:\s+(?:[A-Z][A-Z'’.+&-]*|#?\d+|[&+])){0,3})"
+_LABEL = re.compile(r"^(?:\([^)]*\)\s*)?\(?((?:\d\s+)?[A-Z][A-Z'’.+&-]*(?:,?\s+(?:\+?[A-Z][A-Z'’.+&-]*|#?\d+|[&+])){0,3})"
                     r"\)?\s*(\([^)]*\))?\s*([:;‘'’]|[a-z]{1,3}\b)?\s*(.*)$")
-_NOT_SINGERS = {"PED", "SFZ", "FP", "MP", "MF", "PP", "FF", "SOP", "ALTO", "TACET", "TUTTI"}
+_NOT_SINGERS = {"PED", "SFZ", "FP", "MP", "MF", "PP", "FF", "SOP", "ALTO", "TACET", "TUTTI",
+                "2 WOMEN", "2 MEN"}    # two of the choir on the choir's own staff (Anastasia 3): no new singer
 
 
 def parse_label(text: str, bold: bool) -> tuple[str, str] | None:
@@ -173,9 +174,13 @@ def parse_label(text: str, bold: bool) -> tuple[str, str] | None:
     if not m:
         return None
     name, colon, rest = m.group(1).strip(" .'’"), m.group(3), m.group(4).strip()
+    if rest == ")":         # "(WOMEN:)"
+        rest = ""
     letters = re.sub(r"[^A-Z]", "", name)
     if len(letters) < 3 or name.upper() != name or name in _NOT_SINGERS:
         return None
+    if "," in name and colon not in (":", ";"):
+        return None             # "DOWAGER, LILY, YOUNG ANYA, 1 Alto:": more names than can be read
     if not colon and not (bold and not rest):
         return None             # caps words without colon: "ANASTASIA", "SFZ"
     return name, rest
