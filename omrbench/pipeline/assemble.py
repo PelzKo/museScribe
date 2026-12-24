@@ -2633,6 +2633,12 @@ def _spelling(a: str, b: str) -> bool:
 MALE_VOICES = r"\b(men|male|tenors?|bass(es)?|baritones?)\b"
 
 
+def male_pattern(names=()) -> re.Pattern:
+    """Singer names written in treble-8vb: MALE_VOICES and the workbook's `male_voices`, as whole
+    words ("Men" is not in "Women", "Tsar" not in "Tsarina")."""
+    return re.compile("|".join([MALE_VOICES] + [rf"\b{re.escape(str(n))}\b" for n in names or ()]), re.I)
+
+
 _DUET = re.compile(r"\s*(?:\+|&|,|\bAND\b)\s*")
 
 
