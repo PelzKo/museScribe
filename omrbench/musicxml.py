@@ -393,7 +393,7 @@ def dedup_lyrics(root: etree._Element, labels: list[str]) -> int:
 def share_fermatas(parts: list[etree._Element], bars: int | None = None) -> int:
     """A fermata that at least half of the parts with a note or rest starting at that bar and beat
     have goes onto the others (the readers miss many, mostly over rests; user 2026-10-18). Returns
-    how many were added. Only parts with the song's bar count `bars` (else the most common one) take
+    how many were added. A note with a fermata loses its staccato. Only parts with the song's bar count `bars` (else the most common one) take
     part: an extra or missing bar would move the fermata."""
     counts = [len(p.findall("measure")) for p in parts]
     common = int(bars) if bars else max(set(counts), key=counts.count, default=0)   # workbook cells are text
@@ -421,6 +421,14 @@ def share_fermatas(parts: list[etree._Element], bars: int | None = None) -> int:
                     (lyric.addprevious if lyric is not None else el.append)(nt)
                 nt.append(etree.Element("fermata", type="upright"))
                 added += 1
+    for p in parts:     # the dot of a fermata is read as a staccato
+        for _, _, el in _starts(p):
+            if el.find("notations/fermata") is not None:
+                for dot in el.findall("notations/articulations/staccato"):
+                    arts = dot.getparent()
+                    arts.remove(dot)
+                    if not len(arts):
+                        arts.getparent().remove(arts)
     return added
 
 

@@ -387,3 +387,22 @@ def test_text_layer_words_become_the_staffs_syllables():
     words = [(50, 160, 40, 20, "with"), (120, 161, 30, 20, "me"), (50, 190, 40, 20, "two"), (50, 290, 40, 20, "Fl.")]
     _layer_syllables(page, st, words)
     assert [(t.value, t.verse) for t in page.texts] == [("with", 1), ("me", 1), ("two", 2)]
+
+
+def test_fermata_dot_is_no_staccato():
+    from lxml import etree
+
+    from omrbench import musicxml
+    def part(marks):
+        return etree.fromstring('<part><measure number="1"><attributes><divisions>1</divisions></attributes>'
+                                '<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>'
+                                f'<notations>{marks}</notations></note></measure></part>')
+    dot = "<articulations><staccato/></articulations>"
+    parts = [part("<fermata/>"), part("<fermata/>"), part(dot),
+             part("<fermata/><articulations><accent/><staccato/></articulations>")]
+    musicxml.share_fermatas(parts)
+    assert all(p.find(".//fermata") is not None and p.find(".//staccato") is None for p in parts)
+    assert parts[2].find(".//articulations") is None and parts[3].find(".//accent") is not None
+    lone = [part(dot), part(dot)]
+    musicxml.share_fermatas(lone)
+    assert lone[0].find(".//staccato") is not None
