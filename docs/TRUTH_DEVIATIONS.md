@@ -72,13 +72,13 @@ not decided.
 | Anastasia | 4 | Fagott, Posaune, Keyboard 2, Klarinette 2, Flöte 2 | section 3 "plain rows" (Fagott 31, 32, 42, 43, 70, 85, 93, 135, 136, 177, 185, 202, 206; ...) | marcato (^) | accent (&gt;) | to fix: these rows were skipped in the 2026-11-01 marcato fix because the parts were `plain`; the flags are gone since 2026-11-09, so `r69-a` charges 65 "marcato instead of accent" (Fagott 38, Posaune 7, Keyboard 2 7) |
 | Anastasia | 4 | Keyboard 2 | 196–206 | in the scan since 2026-10-28 (PDF page 30; the first scan lacked it) | rests | to fix: the page has notes in all bars but a few |
 | Anastasia | 2 | all | 74 (printed 72B) | double barline at the end of the bar | normal barline | fixed 2026-12-24 with the user's permission (backup `.bak-20261224`) |
-| Anastasia | 1 | Violoncello, Kontrabass, Klarinette in B 1, Keyboard 1 (both staves), Glockenspiel | 32 | fermata on the rest | no fermata | waiting for the user's OK (2026-12-24); seen on the page |
-| Anastasia | 1 | Kontrabass | 31 | fermata on the rest | no fermata | waiting for the user's OK (2026-12-24); seen on the page |
-| Anastasia | 1 | Trompete in B | 31 | one fermata | a second fermata at the end of the bar | waiting for the user's OK (2026-12-24); seen on the page |
-| Anastasia | 1 | Klarinette in B 1 | 10 | dim. starts on beat 2 (the first tenuto) | starts on beat 1 | waiting for the user's OK (2026-12-24); seen on the page |
-| Anastasia | 2 | Violine 1, Violine 2, Fagott, Trompete in B, Posaune | 29, 74 (printed 72B) | fermata on the rest | no fermata | waiting for the user's OK (2026-12-24); seen on the page |
-| Anastasia | 2 | Flöte 2 | 29 | fermata on the rest | no fermata | waiting for the user's OK (2026-12-24); read by Codex and Claude, not looked at |
-| Anastasia | 2 | Klarinette in B 2, Kontrabass | 74 (printed 72B) | fermata on the rest | no fermata | waiting for the user's OK (2026-12-24); read by Codex and Claude, not looked at |
+| Anastasia | 1 | Violoncello, Kontrabass, Klarinette in B 1, Keyboard 1 (both staves), Glockenspiel | 32 | fermata on the rest | no fermata | fixed 2026-12-24 with the user's permission (backup `.bak-20261224c`), seen on the page |
+| Anastasia | 1 | Kontrabass | 31 | fermata on the rest | no fermata | fixed 2026-12-24 with the user's permission (backup `.bak-20261224c`), seen on the page |
+| Anastasia | 1 | Trompete in B | 31 | one fermata | a second fermata at the end of the bar | fixed 2026-12-24 with the user's permission (backup `.bak-20261224c`), seen on the page |
+| Anastasia | 1 | Klarinette in B 1 | 10 | dim. starts on beat 2 (the first tenuto) | starts on beat 1 | fixed 2026-12-24 with the user's permission (backup `.bak-20261224c`), seen on the page |
+| Anastasia | 2 | Violine 1, Violine 2, Fagott, Trompete in B, Posaune | 29, 74 (printed 72B) | fermata on the rest | no fermata | fixed 2026-12-24 with the user's permission (backup `.bak-20261224c`), seen on the page |
+| Anastasia | 2 | Flöte 2 | 29 | fermata on the rest | no fermata | fixed 2026-12-24 with the user's permission (backup `.bak-20261224c`), seen on the page |
+| Anastasia | 2 | Klarinette in B 2, Kontrabass | 74 (printed 72B) | fermata on the rest | no fermata | fixed 2026-12-24 with the user's permission (backup `.bak-20261224c`), seen on the page |
 | Anastasia | 2 | all | 30 | no repeat start (only the repeat end after 73) | repeat start | fine; the output needs a rule or a workbook row for it (25 actions) |
 | Anastasia | 5A | all | 21 | two equal thin lines ("Attacca"; checked in the vector PianoReduction 2026-12-24) | double barline | truth right; the output follows the print since 2026-12-24 |
 | Anastasia | 1, 2 | all | last bar | double barline ("Attacca") | final barline | fixed 2026-12-24 with the user's permission (backup `.bak-20261224b`) |

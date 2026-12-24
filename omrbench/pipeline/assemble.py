@@ -2504,11 +2504,15 @@ def bar_index(plans: list[SysPlan], pages: list[Page]) -> list[dict]:
     for p in plans:
         sy = p.system
         w, h = size.get(sy.page, (1, 1))
+        # vocal score: how many of the staves, counted from the top, are the singers' (not the orchestra cue, the piano)
+        sung = None if sy.piano_group is None else sum(
+            len(g) for gi, g in enumerate(sy.groups()[:sy.piano_group]) if gi not in sy.cue_groups)
         for i in range(p.n):
             x0, x1 = p.xs[i] if i < len(p.xs) else (None, None)
             out.append({"bar": pos + i + 1, "printed": p.printed.get(i), "sheet": sy.page, "system": sy.id,
                         "x": None if x0 is None else [round(x0 / w, 4), round(x1 / w, 4)],
-                        "staves": [[round(st.top / h, 4), round(st.bottom / h, 4)] for st in sy.staves]})
+                        "staves": [[round(st.top / h, 4), round(st.bottom / h, 4)] for st in sy.staves],
+                        "sung": sung})
         pos += p.n
     return out
 
