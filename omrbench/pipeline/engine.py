@@ -47,6 +47,7 @@ from ..project import bar_map, letter_list
 from ..rasterize import rasterize
 from . import assemble as A
 from . import dynamics as DY
+from . import tremolo as TR
 from . import vector_place as VP
 from . import bars as B
 from . import chords as CH
@@ -475,6 +476,7 @@ class Pipeline(Engine):
             show = sample.meta.get("show") or sample.id.split("-", 1)[0]
             DY.place(plans, pages, sorted((workdir.parent.parent / "_pages" / sample.id / f"{dpi}dpi").glob("page*.png")),
                      DY.load(Path(self.bench.get("data_dir", "data")) / show), stats)
+            TR.place(plans, TR.read(workdir / "audiveris" / "out"), stats)
         A.reader_agreement(plans, pages)        # D9: R42 keeps a lone dynamic two readers agree on
         A.patch_octaves(plans, stats)
         if repairs:
