@@ -1384,7 +1384,8 @@ def place_chords(plans: list[SysPlan], pages: list[Page], symbols: list[CH.Symbo
         gi, staff_no = _group_of(plan.system, st.id)
         if gi not in plan.chosen or (piano_only and len(plan.system.groups()[gi]) != 2):
             continue
-        i = _bar_at(plan, sym.x + 1)
+        # a symbol over the first beat starts left of the barline (measured: 1.0 to 3.0 staff spaces do the same)
+        i = _bar_at(plan, sym.x + 1.5 * st.interline)
         bar = plan.chosen[gi][i]
         if id(bar) not in cleared:
             bar.items = [e for e in bar.items if e.tag != "harmony"]

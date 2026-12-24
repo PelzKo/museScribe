@@ -270,3 +270,17 @@ def test_hollow_slashes_hold_the_chord_instead_of_the_pattern():
     A.continue_patterns([plan], 4, A.Stats())
     assert [n.findtext("notehead") for n in plan.chosen[0][1].notes()] == ["diamond"]
     assert [n.findtext("pitch/step") for n in plan.chosen[0][2].notes()] == ["C", "D"]
+
+
+def test_chord_symbol_just_left_of_the_barline_belongs_to_the_next_bar():
+    from types import SimpleNamespace as NS
+
+    from omrbench.pipeline import chords as CH
+    st = NS(id=1, top=100, bottom=140, left=0, right=200, interline=10, part=1)
+    plan = A.SysPlan(NS(page=1, staves=[st], groups=lambda: [[st]]), 0, n=2, times=[("4", "4")] * 2)
+    plan.xs = [(0, 100), (100, 200)]
+    plan.chosen = {0: [_bar(), _bar()]}
+    page = NS(number=1, texts=[], chords=[])
+    syms = [CH.Symbol(1, x, 80, 10, 10, "C", 0, "major", "") for x in (60, 90)]
+    A.place_chords([plan], [page], syms, 4, A.Stats())
+    assert [sum(e.tag == "harmony" for e in b.items) for b in plan.chosen[0]] == [1, 1]
