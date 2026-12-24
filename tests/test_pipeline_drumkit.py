@@ -17,14 +17,15 @@ def test_kit_maps_snaps_and_names_instruments():
         '<score-partwise><part-list><score-part id="P1"><part-name>Drums</part-name></score-part></part-list>'
         f'<part id="P1"><measure number="1">{note("G5")}{note("A5")}{note("D5")}{note("D4")}</measure></part>'
         '</score-partwise>')
-    assert drumkit.apply(score, KIT) == 2                  # A5 -> G5, D5 -> C5; D4 has no kit neighbour
+    # A5 -> G5; D5 and D4 are lines of the standard drum set (tom, pedal hi-hat) the truths never use
+    assert drumkit.apply(score, KIT) == 1
     ns = score.findall(".//note")
     assert [n.findtext("unpitched/display-step") + n.findtext("unpitched/display-octave") for n in ns] == \
-        ["G5", "G5", "C5", "D4"]
+        ["G5", "G5", "D5", "D4"]
     assert ns[0].findtext("notehead") == "x" and ns[2].find("notehead") is None
     assert [c.tag for c in ns[0]] == ["unpitched", "duration", "instrument", "voice", "type", "stem", "notehead"]
-    assert ns[0].find("instrument").get("id") == "P1-I3" and ns[3].find("instrument") is None
-    assert len(score.findall(".//score-instrument")) == 3
+    assert all(n.find("instrument") is not None for n in ns)      # a hit without one is silent in MuseScore
+    assert drumkit.apply(score, KIT, frozenset({"Drums"})) == 0    # a one-line instrument keeps its own sound
 
 
 def test_kit_for_needs_a_drum_set(tmp_path):

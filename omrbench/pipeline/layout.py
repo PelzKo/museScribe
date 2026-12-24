@@ -52,7 +52,8 @@ class System:
     dropped: list[Staff] = field(default_factory=list)  # staves left out (meta keep_staves)
     skip: bool = False       # left out entirely (meta skip_systems)
     regrouped: bool = False  # groups are not the Audiveris parts
-    piano_group: int | None = None   # vocal score: index of the piano group (the last)
+    piano_group: int | None = None   # vocal score: index of the piano group (the last); a system without
+                                     # piano: the number of groups, so it matches none
 
     @property
     def all_staves(self) -> list[Staff]:
@@ -365,7 +366,7 @@ def regroup(pages: list[Page], keep_bottom: int | None = None, singles: bool = F
         percussion staff are two instruments, not a grand staff)
     skip: systems (1-based, counted over all pages) to leave out entirely
     piano_bottom: vocal score: the lowest n staves are the piano (track PIANO_TRACK),
-        every staff above it its own group (track = position from the top)
+        every staff above it its own group (track = position from the top); a system without piano has only those
     Group k of a system then becomes output track k (not the Audiveris part), so the
     same group lands in the same part whatever Audiveris made of the staves above it.
     """
@@ -378,12 +379,16 @@ def regroup(pages: list[Page], keep_bottom: int | None = None, singles: bool = F
             staves = sorted(sy.staves, key=lambda s: s.top)
             if piano_bottom:
                 n_voc = max(0, len(staves) - piano_bottom)
+                sung = sum(t.staff == staves[-1].id and (t.kind == "syllable" or t.role == "Lyrics")
+                           for t in page.texts)
+                if staves[-1].pstaff == 1 and sung >= 3:
+                    n_voc = len(staves)     # no brace and lyrics under the lowest staff: singers only (Anastasia 11)
                 for i, st in enumerate(staves):
                     st.part = i if i < n_voc else n_voc
                 sy.staves = staves
                 sy.regrouped = True
                 sy.piano_group = n_voc
-                sy.logical = list(range(1, n_voc + 1)) + [PIANO_TRACK]
+                sy.logical = list(range(1, n_voc + 1)) + [PIANO_TRACK] * (n_voc < len(staves))
                 continue
             if keep_bottom and len(staves) > keep_bottom:
                 sy.dropped = staves[:-keep_bottom]

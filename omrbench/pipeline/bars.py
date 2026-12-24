@@ -40,6 +40,7 @@ class Bar:
                                            # kept per song only by a vote across the parts (share_barlines)
     ranked_rest: bool = False              # vector two-staff bar: the higher-ranked reader saw only rests, so the
                                            # bar may still be the extra one of an over-counted multi-rest
+    low: bool = False                      # the reader saw a treble-8vb clef; `clefs` and pitches are without the 8
 
     def notes(self) -> list[etree._Element]:
         return [e for e in self.items if e.tag == "note"]
@@ -107,7 +108,9 @@ def homr_as_printed(part: etree._Element) -> None:
 
 def part_bars(part: etree._Element, D: int, source: str, staves: int = 1) -> list[Bar]:
     """Split a MusicXML <part> into Bars (durations rescaled to D divisions). Lyrics are
-    dropped: vocal scores get them from the page layout (lyrics.py)."""
+    dropped: vocal scores get them from the page layout (lyrics.py). The 8 of an octave clef goes and the
+    pitches become the ones the plain clef has: homr never reads the 8, Audiveris makes some up from text at the
+    clef (Ghost 12 Utility, 13 Trumpet); a singer's bars are lowered later (Bar.low, assemble._octave_treble)."""
     bars: list[Bar] = []
     div = Fraction(1)
     clefs: dict[int, Clef] = {}
@@ -151,6 +154,8 @@ def part_bars(part: etree._Element, D: int, source: str, staves: int = 1) -> lis
                     a = etree.Element("attributes")
                     for c in el.findall("clef"):
                         a.append(copy.deepcopy(c))
+                    for o in a.findall("clef/clef-octave-change"):
+                        o.getparent().remove(o)
                     items.append(a)
                     clefs.update(new_clefs)
                 continue
@@ -171,13 +176,16 @@ def part_bars(part: etree._Element, D: int, source: str, staves: int = 1) -> lis
             if c.tag == "note":
                 for ly in c.findall("lyric"):
                     c.remove(ly)
+                shift = clefs.get(int(c.findtext("staff") or 1), ("", "", ""))[2]
+                if shift and (o := c.find("pitch/octave")) is not None:
+                    o.text = str(int(o.text) - int(shift))
             if c.tag == "direction" and not _keep_direction(c):
                 continue
             items.append(c)
         if start is None:
             start = (dict(clefs), key, time)
-        bars.append(Bar(items, source, staves, start[0], start[1], start[2], multirest, start[1],
-                        frozenset(marks)))
+        bars.append(Bar(items, source, staves, {n: (*c[:2], "") for n, c in start[0].items()}, start[1], start[2],
+                        multirest, start[1], frozenset(marks), low=any(c[2] == "-1" for c in start[0].values())))
     return bars
 
 
@@ -1022,16 +1030,24 @@ def attach_wedges(bar: Bar) -> None:
             starts.add((next(o for o, e in onsets(bar) if e is el), staff))
 
 
+# staff steps from a pitch read in this clef to the treble-clef name of the same line, which is what a percussion
+# staff counts in (middle line: D3 in the bass clef, C4 in the alto clef, B4)
+CLEF_STEPS = {("F", "4"): 12, ("C", "1"): 2, ("C", "2"): 4, ("C", "3"): 6, ("C", "4"): 8}
+
+
 def to_unpitched(bar: Bar) -> Bar:
-    """homr has no percussion support: keep its rhythm, turn pitches into staff positions."""
+    """homr has no percussion support: keep its rhythm, turn pitches into staff positions. It takes the percussion
+    clef for one it knows, mostly the bass clef; the pitches are in that clef."""
     b = copy.deepcopy(bar)
     for n in b.notes():
         p = n.find("pitch")
         if p is None:
             continue
+        clef = bar.clefs.get(int(n.findtext("staff") or 1), ("", ""))[:2]
+        at = "CDEFGAB".index(p.findtext("step", "C")) + 7 * int(p.findtext("octave", "4")) + CLEF_STEPS.get(clef, 0)
         u = etree.Element("unpitched")
-        etree.SubElement(u, "display-step").text = p.findtext("step", "C")
-        etree.SubElement(u, "display-octave").text = p.findtext("octave", "4")
+        etree.SubElement(u, "display-step").text = "CDEFGAB"[at % 7]
+        etree.SubElement(u, "display-octave").text = str(at // 7)
         n.replace(p, u)
     b.clefs = {s: ("percussion", "", "") for s in (b.clefs or {1: None})}
     b.key = "0"
@@ -1125,7 +1141,7 @@ def restaff(sources: list[tuple[Bar, list[int]]]) -> Bar:
     n = new_no
     out = Bar([], src_name, max(n, 1), clefs, key, time,
               max((b.multirest for b, _ in sources), default=0),
-              barlines=frozenset().union(*(b.barlines for b, _ in sources)))
+              barlines=frozenset().union(*(b.barlines for b, _ in sources)), low=any(b.low for b, _ in sources))
     per_staff: dict[int, int] = {}
     pos_total = 0
     for (staff, _), evs in sorted(voices.items(), key=lambda kv: kv[0][0]):
@@ -1283,7 +1299,7 @@ def close_voice_gaps(bar: Bar, length: int | None) -> Bar:
     if not fix:
         return bar
     out = Bar([], bar.source, bar.staves, dict(bar.clefs), bar.key, bar.time, bar.multirest,
-              barlines=bar.barlines)
+              barlines=bar.barlines, low=bar.low)
     pos_total = 0
     for k, evs in sorted(voices.items(), key=lambda kv: (int(kv[0][0] or 1), kv[0][1])):
         if pos_total:

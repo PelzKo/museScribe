@@ -49,3 +49,16 @@ def test_side_voice_inside_the_bar():
     assert not B.bar_ok(past_end, 4, side_voices=True)
     short = bar(NOTE.format(d=2, v=1))
     assert not B.bar_ok(short, 4, side_voices=True)
+
+
+def test_bass_clef_reading_of_a_percussion_staff_becomes_staff_positions():
+    bars = B.part_bars(_part("<attributes><divisions>1</divisions><clef><sign>F</sign><line>4</line></clef></attributes>"
+                             "<note><pitch><step>D</step><octave>3</octave></pitch><duration>4</duration></note>"), 1, "crop")
+    n = B.to_unpitched(bars[0]).notes()[0]
+    assert n.findtext("unpitched/display-step") + n.findtext("unpitched/display-octave") == "B4"     # the middle line
+
+
+def test_octave_clef_goes_and_the_pitches_stay_as_printed():
+    clef = "<clef><sign>G</sign><line>2</line><clef-octave-change>-1</clef-octave-change></clef>"
+    bar, = B.part_bars(_part(f"<attributes><divisions>1</divisions>{clef}</attributes>" + NOTE.format(d=4, v=1)), 1, "a")
+    assert bar.low and bar.clefs[1] == ("G", "2", "") and bar.notes()[0].findtext("pitch/octave") == "5"

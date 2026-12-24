@@ -14,6 +14,11 @@ from lxml import etree
 KIT_FILE = Path(__file__).resolve().parents[2] / "drumkit.yaml"
 STEPS = "CDEFGAB"
 MIN_POSITIONS = 3          # a drum set, not a one-line percussion part
+# the usual drum-set lines; used where the show's truths have not shown them yet (Anastasia 18: floor tom on A4)
+STANDARD = {"D4": {"notehead": "x", "instrument": "Pedal Hi-Hat", "midi": 45},
+            "A4": {"notehead": "normal", "instrument": "High Floor Tom", "midi": 44},
+            "D5": {"notehead": "normal", "instrument": "Low-Mid Tom", "midi": 48},
+            "E5": {"notehead": "normal", "instrument": "High Tom", "midi": 51}}
 
 
 def kit_for(show: str | None, path: Path = KIT_FILE) -> dict | None:
@@ -45,8 +50,10 @@ def _insert_after(note: etree._Element, el: etree._Element, after: tuple[str, ..
     note.insert(last + 1, el)
 
 
-def apply(score: etree._Element, kit: dict) -> int:
-    """Map the unpitched notes of every all-unpitched part through `kit`; returns the notes snapped."""
+def apply(score: etree._Element, kit: dict, skip: set[str] = frozenset()) -> int:
+    """Map the unpitched notes of every all-unpitched part through `kit`; returns the notes snapped.
+    skip: names of the one-line parts (triangle, tambourine, ...), which play their own sound."""
+    near_kit, kit = kit, {**kit, **{p: e for p, e in STANDARD.items() if p not in kit}}
     ids = {pos: f"I{n}" for n, pos in enumerate(kit, start=1)}
     snapped = 0
     for part in score.findall("part"):
@@ -55,6 +62,8 @@ def apply(score: etree._Element, kit: dict) -> int:
             continue
         pid = part.get("id")
         sp = score.find(f"part-list/score-part[@id='{pid}']")
+        if sp.findtext("part-name") in skip:
+            continue
         for pos, e in kit.items():
             si = etree.SubElement(sp, "score-instrument", id=f"{pid}-{ids[pos]}")
             etree.SubElement(si, "instrument-name").text = e["instrument"]
@@ -75,7 +84,7 @@ def apply(score: etree._Element, kit: dict) -> int:
             u = n.find("unpitched")
             pos = _at(u)
             if pos not in kit:
-                near = [p for p in kit if abs(_step(p) - _step(pos)) == 1]
+                near = [p for p in near_kit if abs(_step(p) - _step(pos)) == 1]
                 if len(near) != 1:
                     continue
                 pos = near[0]

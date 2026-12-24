@@ -713,7 +713,9 @@ def play_techniques(root: etree._Element) -> int:
 # part with unpitched notes as its instrument only with a <midi-instrument> (else synthesizer / piano)
 UNPITCHED_MIDI = {"metal.triangle": 82, "drum.tambourine": 55, "metal.cymbal.splash": 56,
                   "metal.cymbal.crash": 58, "metal.bells.bell-tree": 85, "metal.bells.mark-tree": 85,
-                  "wood.wood-block": 77, "wood.castanets": 86, "metal.cowbell": 57}
+                  "wood.wood-block": 77, "wood.castanets": 86, "metal.cowbell": 57,
+                  "drum.snare-drum": 39, "wood.temple-block": 77, "rattle.shaker": 83,
+                  "metal.bells.sleigh-bells": 84}
 
 
 def set_sounds(root: etree._Element, sounds: dict, single=None) -> int:

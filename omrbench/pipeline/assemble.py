@@ -229,6 +229,15 @@ def _numbered_stacks(sy: System, labels: list[T.Placed]) -> int:
                if any(abs((pl.line.x + pl.line.right) / 2 - st.left) <= 2 * il for pl in labels))
 
 
+def _counted(k: int, starts: list[tuple[int, bool] | None], letters: list | None) -> int | None:
+    """Bars of system k by the numbers printed at its first bar and at the next system's (53 and 57: four bars).
+    None: a number was not read, or a cut in the system skips bars."""
+    if k + 1 >= len(starts) or starts[k] is None or starts[k + 1] is None or starts[k][1]:
+        return None
+    a, b = starts[k][0], starts[k + 1][0]
+    return b - a + sum(1 for n, _ in letters or () if a <= n < b)
+
+
 def _number_x(line: T.Line) -> float:
     """x that falls into the bar a printed bar number belongs to: numbers start at the
     barline or are centred on it ("244" under the barline, its left half in the bar before)."""
@@ -298,7 +307,7 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                  alts: dict | None = None, pick_mode: str = "agree",
                  weights: dict | None = None, song_time: list | None = None,
                  vector_bars: dict | None = None, perc_crop: bool = False,
-                 heads: dict | None = None) -> list[SysPlan]:
+                 heads: dict | None = None, letters: list | None = None) -> list[SysPlan]:
     """raw: the crop reader's bars as read (no vote with Audiveris, no repairs); Audiveris
     bars only for groups whose crop failed. For comparing readers without homr tuning.
     extra_votes: {system index: bar count} of another layout provider (OLA), one more vote.
@@ -310,6 +319,7 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
     pick_mode "agree": score = own weight + sum of other readings' weight x agreement (weights per
     source: crop, audiveris, alt:<name>; default 1); "fallback": alts only where neither crop nor
     Audiveris fills the bar; "agree-keep": like agree, the crop reading always takes part.
+    letters: the song's lettered bars (workbook row), for the bar count from the printed numbers.
     heads: vector.read_heads. On two-staff groups the reading with the printed number of heads goes first: a bar
     that lost notes is filled up with rests, so it adds up and would win by the reader's rank."""
     systems = [sy for p in pages for sy in p.systems]
@@ -325,11 +335,21 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
     run = 0
     # bar numbers printed below each system (one per bar in parts that number every bar)
     labels: dict[int, list[T.Placed]] = {}
+    firsts: dict[int, tuple[float, int]] = {}      # system -> (x, number) of its first bar number
+    cuts: set[int] = set()
     for p in pages:
         pt = T.classify(p)
+        cuts |= {id(pl.system) for pl, _ in pt.jumps}
+        # below the system's start, or boxed above it (scores)
+        for pl, v in [(pl, v) for pl, v in pt.numbers if not pl.above] + \
+                [(pl, int(t)) for pl, t in pt.rehearsals if t.isdecimal()]:
+            sy = pl.system
+            if pl.line.x < pl.staff.left + 4 * pl.staff.interline:      # further right: the number of bar 2
+                firsts[id(sy)] = min(firsts.get(id(sy), (float("inf"), 0)), (pl.line.x, v))
         for pl, _ in pt.numbers + pt.lettered + pt.jumps:
             if not pl.above:
                 labels.setdefault(id(pl.system), []).append(pl)
+    starts = [(firsts[id(sy)][1], id(sy) in cuts) if id(sy) in firsts and not sy.skip else None for sy in systems]
     for k, sy in enumerate(systems):
         plan = SysPlan(sy, k)
         if sy.skip:
@@ -365,6 +385,9 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
             n, how = (Counter(h_ns).most_common(1)[0][0], "crop") if h_ns else (a_n or 0, "audiveris")
         else:
             n, how = _vote(a_n, h_ns + ([extra_votes[k]] if extra_votes and extra_votes.get(k) else []))
+            if (c := _counted(k, starts, letters)) and c != n and c in {a_n, *h_ns} \
+                    and not any(st.special == "MULTI_REST" for st in sy.stacks):
+                n, how = c, "numbers"       # the readers differ: the printed bar numbers decide
         sy_labels = labels.get(id(sy), [])
         if not raw and a_n and how == "crop" and Counter(h_ns)[n] == 1 and a_n not in h_ns \
                 and a_n == len(sy.stacks) >= 2 and len(sy_labels) <= a_n \
@@ -540,6 +563,7 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                 bar = copy.deepcopy(bar)
                 bar.ranked_rest = heads is not None and len(group) == 2 and ranked is not None and ranked.rest_only
                 bar.staves = max(bar.staves, len(group))
+                bar.low = any(b.low for b in a_bars.get(gi) or ())      # homr does not read the 8
                 if clef_src is not None:
                     bar.clefs = dict(clef_src[i].clefs) or bar.clefs
                     bar.key = clef_src[i].key if clef_src[i].key is not None else bar.key
@@ -933,6 +957,7 @@ def slash_bar(sb: SL.SlashBar, old: B.Bar, D: int) -> B.Bar | None:
     Drum events (`pos`) give unpitched chords in voice 1 (stems up) / 2 (down) after a <backup>."""
     items = [e for e in old.items if e.tag in ("direction", "harmony")]
     voice, on = 1, 0
+    perc = old.clefs.get(1, ("",))[0] == "percussion"       # a pitch would switch the drum legend off (Ghost 12)
     for ev in sb.events:
         if ev.dur not in TYPES:
             return None
@@ -949,9 +974,10 @@ def slash_bar(sb: SL.SlashBar, old: B.Bar, D: int) -> B.Bar | None:
             if ev.kind == "rest":
                 etree.SubElement(n, "rest")
             else:
-                pitch = etree.SubElement(n, "unpitched" if ev.pos else "pitch")
-                etree.SubElement(pitch, "display-step" if ev.pos else "step").text = pos[0]
-                etree.SubElement(pitch, "display-octave" if ev.pos else "octave").text = pos[1:]
+                un = bool(ev.pos) or perc
+                pitch = etree.SubElement(n, "unpitched" if un else "pitch")
+                etree.SubElement(pitch, "display-step" if un else "step").text = pos[0]
+                etree.SubElement(pitch, "display-octave" if un else "octave").text = pos[1:]
             etree.SubElement(n, "duration").text = str(int(ev.dur * D))
             for kind, on_ in (("stop", ev.tie_stop), ("start", ev.tie_start)):
                 if on_:
@@ -2668,11 +2694,12 @@ def _singers_of(label: str, known: set[str], groups: dict | None = None) -> list
     return out
 
 
-def _octave_treble(part: OutPart) -> None:
+def _octave_treble(part: OutPart, all_bars: bool = True) -> None:
     """A male voice printed in treble clef sounds an octave lower: treble-8vb clef with the
-    pitches an octave down (the convention of the ground truths here)."""
+    pitches an octave down (the convention of the ground truths here). all_bars False: only where the
+    printed clef has the 8 (Bar.low)."""
     for bar in part.bars:
-        if bar is None or bar.clefs.get(1, ("G", "2", ""))[:2] != ("G", "2") \
+        if bar is None or not (all_bars or bar.low) or bar.clefs.get(1, ("G", "2", ""))[:2] != ("G", "2") \
                 or bar.clefs.get(1, ("", "", ""))[2]:
             continue
         bar.clefs = {**bar.clefs, 1: ("G", "2", "-1")}
@@ -2761,8 +2788,7 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
         for bar in part.bars:
             if bar is not None:
                 B.dedupe_unison(bar)
-        if male and male.search(part.name):
-            _octave_treble(part)
+        _octave_treble(part, all_bars=bool(male and male.search(part.name)))
     for g, els in texts.items():
         top = parts[0]
         if top.bars[g] is None:

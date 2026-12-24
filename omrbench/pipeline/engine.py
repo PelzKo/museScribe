@@ -396,12 +396,14 @@ class Pipeline(Engine):
         votes = self.measure_votes(sample, pages, workdir) if workdir else None
         alts = self.ensemble_bars(ens, systems, D)
         song_time = bar_map(sample.meta["song_time"]) if sample.meta.get("song_time") else None
+        letters = letter_list(sample.meta["song_letters"]) if sample.meta.get("song_letters") else None
         plans = A.plan_systems(pages, aud_bars, crop_bars, D, prefer, stats, raw=not repairs, extra_votes=votes,
                                  alts=alts, pick_mode=self.cfg.get("ensemble_pick", "agree"),
                                  weights=self.cfg.get("ensemble_weights"), song_time=song_time,
                                  vector_bars=None if scan else SL.read_all_systems(sample.pdf, pages),
                                  perc_crop=self.cfg.get("percussion_prefer", "crop") == "crop",
-                                 heads=None if scan else SL.read_heads(sample.pdf, pages))
+                                 heads=None if scan else SL.read_heads(sample.pdf, pages),
+                                 letters=letters)
         A.tag_read_dynamics(plans)              # D9: the dynamics homr / the Audiveris export read
         if not scan and sample.score_type != "piano_reduction":
             drums = sample.score_type == "drums"
@@ -488,8 +490,7 @@ class Pipeline(Engine):
             # "0A:" is a lettered bar before bar 1 (No. 19's printed A-D), not a pickup
             pickup = any(b == 0 and not ltr for b, ltr, _ in song_time) if song_time else None
             end = int(sample.meta["song_bars"]) - bool(pickup) if sample.meta.get("song_bars") else None
-            A.align_bars(plans, D, stats, LOG, letter_list(sample.meta["song_letters"])
-                         if sample.meta.get("song_letters") else None, end, pickup)
+            A.align_bars(plans, D, stats, LOG, letters, end, pickup)
         if repairs and sample.meta.get("song_bars"):
             A.trim_to_song_bars(plans, int(sample.meta["song_bars"]), stats, LOG)
         if song_time:
@@ -528,7 +529,8 @@ class Pipeline(Engine):
                 A.limit_wedges(parts, max_wedge, stats)
             score = A.write_score(parts, times, credits, D, beam, stats, self.song_key(sample, stats, len(times)), double_end)
             if sample.score_type == "drums" and (kit := drumkit.kit_for(sample.meta.get("show"))):
-                LOG.info(f"drum legend: {drumkit.apply(score, kit)} notes snapped to a kit position")
+                one_line = {p.name for p in parts if A.one_line_position(p.changes)}
+                LOG.info(f"drum legend: {drumkit.apply(score, kit, one_line)} notes snapped to a kit position")
         # MuseScore instruments: split parts / singers by name, a one-part score by the book's `sound`
         sounds = {i["name"]: i for i in sample.meta.get("instruments") or []
                   if isinstance(i, dict) and i.get("sound")}
