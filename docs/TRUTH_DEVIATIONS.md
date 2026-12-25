@@ -59,6 +59,10 @@ one there before the clarinet's key change), 13 doubled slurs of the Guitar remo
 fermata in bar 3. The rows "entscheiden" and "prüfen" are untouched and still open below; the PDF is outdated for the
 rest. Ghost 13 Cello 38 / 44 removed: the drawing has no double barline there (it is at 39, as in the truth).
 
+**Ghost fix pass 2026-12-25** (user permission for the bars listed in `docs/STRATEGY_2026-12-25.md` section 2; done by Claude
+in the .mscz files, backups `*.bak-20261225` next to them): 14 bars of songs 4 and 20 that both prints contradict (20 Clarinet and Trumpet
+41 / 87 / 122, Violin, Cello, Electric Piano 75, Piano 123; 4 Electric Piano 62 / 64 / 70 / 72).
+
 Status in table 1: `mistake` = probable truth error, `question` = a convention decision is needed, `open` = known,
 not decided.
 
@@ -87,6 +91,17 @@ not decided.
 | Ghost | 20 | Electric Piano | 5, 7, 11, 13, 15, 19 | two voices, staccato dots over the upper and under the lower one (Utility p. 96 and full score) | one voice with whole chords and one set of dots (bars 50-64, printed alike, have two voices) | output follows the print since 2026-12-25; costs 30 |
 | Ghost | 20 | Piano | 5, 7, 11, 13, 15, 19, 50, 52, 56, 58, 60, 64 | two voices, staccato dots (an accent on the last chord in 11, 19, 56, 64) over the upper and under the lower one (PianoReduction p. 257 ff.) | no dots in either voice | open: the dots are missing in the truth; the output has them since 2026-12-25; costs about 100 |
 | Ghost | 4 | Klavier | 23 | "8vb" under the chord (PianoReduction p. 48) | no 8vb | output follows the print since 2026-12-25 |
+| Ghost | 20 | Violin (23, 40), Cello (40) | see parts | slur | no slur | open: the output follows the print since 2026-12-25 |
+| Ghost | 20 | Cello | 21 | no slur | slur | open: the output follows the print since 2026-12-25 |
+| Ghost | 4 | Electric Piano | 68–69 | ties C, D and G | no ties | open: the output has them |
+| Ghost | 20 | Clarinet in B♭ | whole part | the page is headed "Tenor Sax" | staff named "Clarinet in B♭" | question |
+| Ghost | 20 | Piano | 12 bars, e.g. 5, 7, 50 | staccato dots | none | open: about 100 actions; question |
+| Ghost | 11a | Bass | 5 | caesura | none | open: the output has it |
+| Anastasia | 3 | all | 139, 145 | double barline (vector PianoReduction) | none | open: the output has them |
+| Anastasia | 1, 5A | all | before a cut | double barline after the last bar before the cut | song 1 after it, song 5A at the cut's end | question: which place is meant? |
+| Anastasia | 3, 4 | Männer | 3: 47, 88, 96; 4: 62–75, 189 | the dynamics of both voices | only in Frauen | open: the output has them |
+| Anastasia | 4 | Männer | 3 | lyrics | none | open: the output has them |
+| Anastasia | 2, 3, 4 | singers | 2: 28; 3: 45, 244; 4: 80 | "poco rit.", "rall.", "cresc." | none | open: the output has them |
 | Anastasia | 4 | Trompete | 52–55 (and more, R65) | 2-note slurs (52 B♭–A, 53 A–B♭, 54 A–G, E–F) | no slurs | to fix in the truth (user 2026-11-13): add the printed slurs; the pipeline keeps them (18 made-up slurs in the part; other parts may lack printed 2-note slurs too, R65) |
 | Anastasia | 4 | Männer | 65–71 | "(BASS SOLO:)" over a plain treble staff, bar 66 starts C5 | in Männer (treble-8vb) at C3 sounding: two octaves below the print | open: which octave (user checks later) |
 | Anastasia | 5A | all | 1, 16, 21 | "Slightly Relaxed Tempo (In 3)" (1), "Con mosso (In 1) (Transition)" (16), "Slower" and "Attacca" (21) | no tempo text, no tempo mark | decided (user 2026-11-26): tempo headings and transitions are kept as printed; the truths that lack them deviate. Was: 4A and 5 also lack the heading tempo words (4A has only a ♩ = 120 mark), but song 5 keeps "rit.", "rall.", "a tempo" and "Applause segue", so at least "Slower" and "Attacca" may be missing |

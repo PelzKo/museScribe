@@ -3,7 +3,7 @@
 State, rules and how things are built. Rewritten 2026-11-14; the long version with every baseline and round up to
 this date is `docs/archive/PLAN-2026-11-14.md`.
 
-Other docs: `docs/REVIEW.md` (**review a song against the print**, `scripts/review_song.py`), `docs/IMPROVEMENTS.md` (**what to do next**, what worked, what failed), `docs/ERRORS.md` (what is still
+Other docs: `docs/STRATEGY_2026-12-25.md` (**newest plan**: Ghost full score as second witness, bars to check), `docs/REVIEW.md` (**review a song against the print**, `scripts/review_song.py`), `docs/IMPROVEMENTS.md` (**what to do next**, what worked, what failed), `docs/ERRORS.md` (what is still
 wrong, by kind and cost), `docs/TRUTH_DEVIATIONS.md` (truth vs printed page), `docs/CORRECTION_INFORMATION.md`
 (conventions of the corrected scores), `docs/shows.md` (workbook, transcribe, bench), `docs/pipeline.md` (engine,
 meta keys), `docs/engine-benchmark.md` (samples, `run`), `docs/sheet_reader_requests.md`.
@@ -112,8 +112,9 @@ Truth songs (12, 174 scored parts, 40 301 notes):
 
 No truth yet: Anastasia 5A, 6 (sheets made; outputs in `results/anastasia/`), all later songs.
 
-**Current reference (2026-12-25): run `r100`, bench ids `r100-<song>` = 8 160 actions (Anastasia 6 490, Ghost 1 670)**, 13 songs;
-`docs/IMPROVEMENTS.md` sections 4 and 5.
+**Current reference (2026-12-25): 7 194 actions, 13 songs: Anastasia 6 254, Ghost 940 (run `r101`, bench ids
+`r101-<song>`)**. Measure both shows before every commit, Ghost rules can break Anastasia; `docs/IMPROVEMENTS.md` sections 4 and 5. The Ghost full score (`pdfs/Partitur_Akt_I_en.pdf`, `_II_en`) is the
+second witness of every Ghost song. All 31 Ghost songs are transcribed; 25 have no truth.
 
 Older reference: `r69-a` = 9 111 actions (Anastasia 6 762, Ghost 2 349; 14 % of typing everything in; 2026-11-13).
 Outputs `results/<show>/runs/r69-a`, bench id `r69-a`, work dirs `results/<show>/runs/h71/pipeline/` (homr 0.7.1

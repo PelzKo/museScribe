@@ -83,6 +83,26 @@ One engine that combines the others (`omrbench/pipeline/`); its runtime is the s
    also appear as labels. A clef change without a readable label switches to the next listed
    instrument.
 
+11. **Full score as second witness** (`pdf: vector`, `full_score:` in `show.yaml`; `pipeline/full_score.py`): a direct
+   reader of the drawing (glyphs, stems, beams, curves) reads the conductor's score and, the same way, the part book.
+   - **Place:** a run of systems whose page equals the score one or two bars further on is moved there by rest bars
+     (`offsets`, `assemble.move_systems`). The log says "moved by +1 bar(s)".
+   - **Notes:** where a bar differs from the score, the book's page decides: if it confirms our notes they stay, else
+     the reading the page and the score share is taken, with ties, marks and lyrics kept. The bars that stay in doubt
+     are written to `bars.json` (`check`) and coloured by `review_song.py`.
+   - **Letters:** rehearsal letters are the score's, in every part.
+   - `staves:` maps the printed labels to `[book, semitones from written to sounding, staves]`. A staff without a label keeps
+     the book it had on the systems before.
+   - **Marks from the drawing** (`vector.py`, `assemble.place_marks`, `place_slurs`, `low_octaves`): articulations at the
+     voice they are drawn at, slurs and ties from the curves, notes under an 8vb line an octave lower.
+     Dynamics, hairpins, fermatas, caesuras, trills and arpeggios replace the readers' ones; a syllable goes to the note
+     drawn over it. This holds for every vector book with the font `EngraverFontSet` (Ghost) or `Petrucci` (Anastasia
+     piano reduction), also without a full score.
+   - Finale glyph codes: heads `œ` `˙` `w`, cross `¿`, diamonds `·` `|` `O`, slashes `Û` (stem) `’` (none), flags `j J r R K`,
+     repeats `‘ «`, staccatissimo `' Æ`, sfz `ß`, fp `Í`, ppp `∏`, caesura `"`, strong accent and staccato `¨`, trill `Ÿ`,
+     32nd rest `®`, turned `~` = arpeggio. Not read: 8va `√` (6 places: Ghost 8 Bass, 12 piano), flat runs of `~`
+     (shakes, slides: 6 Trumpet, 2 Guitar, 19 Utility, 15 Drums).
+
 `<run>/pipeline/<sample>/pipeline.json` records what was taken from where (bars per source,
 multi-rest expansions, alignment rest bars, crops that failed); `<run>/run.log` has the details.
 

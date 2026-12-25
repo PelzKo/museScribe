@@ -32,8 +32,11 @@ song end follows the print (`r94` = 8 358). Then the export was made clean for M
 Reference then: `r95` = 8 354 (8 373 after four fermatas and a hairpin were corrected in the truths).
 
 2026-12-25: all entries of `docs/POSSIBLE_PROBLEMS.md` checked and fixed (section 5, "Problem list").
-**Current reference: `r100` = 8 160 (Anastasia 6 490, Ghost 1 670).** The bench ids are per song (`r100-<song>`). All songs of
+Reference then: `r100` = 8 160 (Anastasia 6 490, Ghost 1 670). The bench ids are per song (`r100-<song>`). All songs of
 `results/<show>/<song>/` are refreshed from it; the files before are in `results/backup-2026-12-24/`.
+
+2026-12-25, later: the Ghost full score as a second witness (section 5, `docs/STRATEGY_2026-12-25.md`).
+**Current reference: Ghost 940 + Anastasia 6 254 (run `r101`) = 7 194.**
 
 ## 1. Rules for every change
 
@@ -291,6 +294,7 @@ Totals are comparable only inside one block; the blocks differ in songs, truths 
 | 2026-12-24, two truth barlines corrected | `r85-t24` 8 849 -> `r86-heads` 8 709 -> `r87-chord` 8 658 -> `r88-ferm` 8 626 -> `r89-flam` 8 570 -> `r90-play` 8 518 -> `r91-trem` 8 468 -> `r92-label` 8 468 -> notes 8 412 -> `r93` **8 403** | section 5, "Panel of 2026-12-24" |
 | 2026-12-24, truths of Anastasia 1-4 corrected (T9, last barlines) | `r93` rescored 8 412 -> `r94` **8 358** | the song end as printed |
 | 2026-12-24, clean MuseScore export (P9, P10) | `r94` 8 358 -> `r95` **8 354** | all 50 `combined.mscz` open without "corrupted" (17 did not before) |
+| 2026-12-25, 14 truth bars of Ghost 4 / 20 corrected; the full score as second witness | 8 126 -> 7 800 -> 7 713 -> 7 694 -> 7 660 -> 7 711 -> 7 696 -> 7 684 -> 7 669 -> 7 677 -> 7 676 -> 7 628 -> 7 572 -> 7 531 -> 7 523 -> 7 318 -> 7 289 -> 7 224 -> 7 204 -> **7 194** | section 5, "Second witness"; the rises are marks the print has and the truth lacks (TRUTH_DEVIATIONS). From `ee9121e` to `60dab4f` the real total was about 1 770 higher: Anastasia was broken and not measured |
 | 2026-12-25, problem list P1-P29 | `r95` rescored 8 373 -> 8 335 -> 8 246 -> 8 235 -> `r97` 8 187 -> `r100` **8 160** | section 5, "Problem list"; wrong bar totals 31 -> 7 books |
 
 ## 5. What worked (accepted)
@@ -438,6 +442,59 @@ Problem list of 2026-12-24 / 25 (P1-P29, `docs/POSSIBLE_PROBLEMS.md`; -213 toget
 - When a system is counted again, a reading with exactly as many empty bars as it has too many loses these and stays the
   reading **-27**, no part worse (`assemble._without_surplus`).
 
+Second witness of 2026-12-25 (Ghost, `data/ghost/pdfs/Partitur_*.pdf`, `show.yaml` block `full_score`)
+- Drawn counts over multi-bar rests **-32** (`vector.read_counts`, `assemble.exact_counts`): 13 Trumpet stood 14 bars early.
+- Notes of the full score where a bar differs **-294**, then the book's own page decides between the two **-87**
+  (`full_score.read_song`, `read_pages`, `place_notes`): ours stays when the page agrees with it, and a bar neither print
+  has loses its notes.
+- Slurs and ties from the drawn curves (`vector`, `assemble.place_slurs`): a slur touches the middle of a head or the
+  stem, a tie runs beside it; over a line break by where it starts and ends.
+- Rehearsal letters from the full score (`assemble.set_letters`); articulations to the voice they are drawn at.
+- One reading of the music font (`vector.text_spans`): the PianoReduction's `EngraverFontSet` is Mac Roman read as
+  Latin-1, so half its glyphs had other names than in the part books.
+- 8vb **-15**: a drawn 8vb line (`assemble.low_octaves`) and patches marked "(loco & 8vb)" (`OTTAVA_ON`).
+- Passages one or two bars beside the full score are moved (`full_score.offsets`, `assemble.move_systems`), drawn
+  barlines decide on two-staff systems when all staves agree **-12**. 0 of the 12 come from the moves: the truth songs
+  had none of these errors, the open songs 41 systems.
+- Words as the PDF writes them (`ocr.exact_words`) instead of OCR on vector pages; octave labels per staff until the
+  next patch (`assemble.patch_octaves`); a known pickup bar stays (`align_bars`) **-9**.
+- Drawn barlines only in books where the readers agree (`plan_systems`, `trust_drawn`), ties over a line break, the
+  pickup bar a book does not count **-6** (and Anastasia repaired, see section 4).
+- Repeat signs, tremolos and the drum book's ties from the drawing (`vector_place.repeat_signs`, `place_rolls`),
+  barlines of multi-bar rests kept **+8**: print wins over truth (Anastasia 3 bars 139 and 145, 5A).
+- No phantom bars between repeat signs; a multi-bar rest is one where the thick line is on every staff; a bar without a
+  drawn note is a rest (`clear_empty_bars`): 0, the truth songs had none, the open songs about 100 bars.
+- Crosses and diamonds (`place_heads`); bars with crosses rebuilt from the page (`vector_notes`): 1 036 of 1 036 heads in
+  the guitar of 9, 12, 16, 19; bars of a part book with cue-size heads only are rests **-1**.
+- Slashes of keyboard and piano staves, the main time of songs with a pickup **-48**.
+- Singers' staves from the drawing, printed times on systems, two staves of one singer kept apart **-56**.
+- Marks and ties of slash bars, staccatissimo / sfz / fp / caesura glyphs, a syllable goes to the note drawn over it
+  (`Bar.drawn_x`), no 7 sharps for transposing parts (`assemble.written_key`) **-41**. Ghost has 5 554 syllables now (5 368).
+- Printed trills and arpeggios replace the readers' ones (`vector_place.place_ornaments`) **-8**.
+- **Anastasia's piano reduction is a vector PDF too** (font `Petrucci`, same glyph codes as `EngraverFontSet`; its barlines
+  are as wide as stems, `vector.over_staves`): singers, double barlines and lyrics from the drawing **-205**. The lyric font
+  is every size of a font named "Lyrics" (`vector._lyric_font`), before that a music font was taken in 17 of 40 songs;
+  the open songs have 4 398 syllables (3 518).
+- Printed dynamics of a vector book are never "made up" (`omrbench-drawn`, exempt from R42), piano reductions take
+  dynamics and hairpins from the drawing, a mark between two voices belongs to the nearer one **-29**. Ghost, all 31 songs:
+  printed dynamics missing 162 -> 4 of 1 136, unprinted ones 45 -> 4.
+- Bar counts from the printed numbers (`align_bars`, `recounts`): a courtesy key or time at the line's end is no bar; where
+  bars are missing and exactly one line has a reader that counted that many more, its bars are taken (not in drum books)
+  **-65**. All parts of all 71 songs have the same bar count now; before, six parts of Anastasia ran one to three bars late.
+  A missed barline needs room: one of Audiveris' bars is 1.5 times as wide as usual, or its bars stop before the line's end.
+  Numbers of a line whose bar count differs from Audiveris' barlines sit at guessed bars; they are ignored when the lines
+  around it contradict them (17 Trombone, 19A Violin 1).
+- Marks in bars rebuilt from the drawing stood at twice their beat (cursor and `<offset>`), 25 on the open Ghost songs; a
+  line's first bar counts its notes from the first chord, not from the clef **-10**.
+- Lyrics of vector books **-20**: the hyphens between syllables name the lyric fonts (`vector._lyric_font`; 8, 9, 13A set
+  some lyrics in another size), and the syllables in the upper two thirds of the gap belong to the staff above (16 Oda Mae),
+  except when they outnumber the notes struck there (3 bar 31: the next staff's upper voice).
+  Cue-size dynamics that stand at the piano staves stay in the piano part (`assemble.piano_cue_dynamics`, 61 on the open songs).
+- MuseScore's "corrupt" warning at combining named two songs (Ghost 9, Anastasia 16): incomplete triplets, now settled
+  (`bars.settle_voices`). It drops octave lines without an end; patch lines (`patch_octaves`) are closed now.
+- Checks that find a shifted book without a truth: compare each system with the full score, and each book's own drawn
+  barlines with the vote of the song. Both are clean for all 31 songs.
+
 ## 6. What did not work (do not retry without a new idea)
 
 | tried | result | why |
@@ -500,6 +557,15 @@ Problem list of 2026-12-24 / 25 (P1-P29, `docs/POSSIBLE_PROBLEMS.md`; -213 toget
 | Slash on every grace note, pitched too (panel) | -19, one part +11 | only percussion prints it regularly |
 | Cue rule switched off for percussion and two-staff parts (panel) | -49, of it -53 in 4 Keyboard 2 | open: measure again after the truth of 4 Keyboard 2 bars 196-206 and the new reading of that book |
 | List of bars to check by hand (`CHECK.md` idea, panel) | hits no better than chance | the pipeline's own doubts do not point at the errors |
+| The full score's reading wherever it exists (2026-12-25) | song 5 89 -> 308, song 13 35 -> 201 | the score does not follow the house rules, "sim." is written out |
+| Notes of the score one octave off counted as equal when choosing (2026-12-25) | removed again | the whole show prints one 8va line, so it only hid real octave errors; the book's page settles it |
+| Drawn barlines also settle the count for `recounts` (2026-12-25, `u8`) | songs 9 and 10: the piano book one bar late | a bar split over a line break is drawn as two; `SysPlan.counts` stays, `SysPlan.drawn` is separate |
+| Drawn barlines decide in every book (2026-12-25, `ee9121e`) | Anastasia 6 490 -> 8 260 | its scans draw stems and brackets as thin as barlines; now only in books where the readers agree (`trust_drawn`) |
+| A count printed over a bar always makes it a multi-bar rest (2026-12-25) | wrong bars in Anastasia, Ghost 13 Cello | needs the thick line on every staff of the group |
+| Lone words of vector books kept like the dynamics (2026-12-25, `v66`) | +77 | the truths leave most cues and expression words out |
+| homr's bars for a missed barline in drum books too (2026-12-25, `v70`) | song 3 drums +7, 29 bars 8-11 wrong | homr reads drums poorly; Audiveris' bars and one rest are less work |
+| Small notes of the piano reductions kept as a voice (2026-12-25) | not taken | the truths leave notes of other instruments out (TRUTH_DEVIATIONS section 2; Anastasia 5) |
+| Double barline before a cut left where it is printed (R27 off, 2026-12-25) | 5A -28, song 1 +41 | the two truths place it differently |
 | Range check on single-staff parts (R15) | nothing to gain | no note is more than a whole tone outside its range; the far-off notes are on keyboards |
 
 ## 7. Learnings
