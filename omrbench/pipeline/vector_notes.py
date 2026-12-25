@@ -147,7 +147,7 @@ def _note(spelled: tuple | None, dur: F, D: int, voice: str, staff: int, chord: 
     if dur in B.VALUES or triplet:
         B._set_value(n, int(dur * D), D, triplet)
     if spelled is not None and printed:
-        etree.SubElement(n, "accidental").text = {1: "sharp", -1: "flat", 0: "natural"}[alter]
+        etree.SubElement(n, "accidental").text = {2: "double-sharp", 1: "sharp", -1: "flat", -2: "flat-flat", 0: "natural"}[alter]
     etree.SubElement(n, "staff").text = str(staff)
     if old is not None:
         n.extend(copy.deepcopy(t) for tag in ("notations", "notehead") for t in old.findall(tag))

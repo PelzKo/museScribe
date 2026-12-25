@@ -57,6 +57,7 @@ class SysPlan:
     # of the voices not on a vocal staff (dialogue, stage directions)
     singers: dict[tuple[int, int], list[tuple[int, str]]] = field(default_factory=dict)
     voice_text: dict[int, list[etree._Element]] = field(default_factory=dict)
+    drawn: bool = False     # the bar count is that of the drawn barlines (vector pages)
 
 
 @dataclass
@@ -439,10 +440,15 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                 v_times = any(ts for *_, ts in vector_bars.get(sy.page, ()))
             else:
                 vx = None
+        drawn = [next((xs for t, xs, _ in vector_bars.get(sy.page, ()) if abs(t - st.top) < il), []) for st in sy.staves] \
+            if vector_bars and not raw else []
+        if vx is None and drawn and len({len(xs) for xs in drawn}) == 1 and drawn[0]:
+            n, how = len(drawn[0]), "vector"
         stats.systems[how] += 1
         if recount and k in recount:
             n, how = recount[k], "recount"
             h_bars = {gi: _without_surplus(v, n) for gi, v in h_bars.items()}
+        plan.drawn = how == "vector"
         plan.n, plan.counts = n, None if vx else (n, frozenset(c for c in (a_n, *h_ns) if c))
         if n == 0:
             plans.append(plan)
@@ -451,6 +457,8 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
         staff_right = max(s.right for s in sy.staves) if sy.staves else 0
         if vx:
             plan.xs = vx
+        elif drawn and all(len(xs) == n for xs in drawn):       # Audiveris may miss one barline and see one too many
+            plan.xs = drawn[0]
         elif len(sy.stacks) == n:
             plan.xs = [(s.left, s.right) for s in sy.stacks]
         elif sy.stacks and len(sy.stacks) < n and staff_right - sy.stacks[-1].right >= 8 * il:
@@ -1987,6 +1995,8 @@ def resegment_rest_systems(plans: list[SysPlan], D: int, stats: Stats) -> None:
     for k, plan in enumerate(plans):
         if not plan.n or not plan.chosen or not all(b.rest_only for g in plan.chosen.values() for b in g):
             continue
+        if plan.drawn:
+            continue        # the barlines are drawn: nothing to rebuild
         ev = sorted(plan.evidence)
         if not ev:
             continue
@@ -2171,6 +2181,38 @@ def _drop_bar(plans: list[SysPlan], k: int, i: int) -> None:
     plan.n -= 1
     if plan.n:
         _clamp_vocal(plan)
+
+
+def move_systems(plans: list[SysPlan], offsets: dict[int, tuple[int, int, int]], D: int, log=None) -> int:
+    """Put passages that stand a bar beside their place in the full score (`full_score.offsets`) right: rest bars go in on
+    one side and empty bars out on the other, so that everything else stays. Returns the number of moved systems."""
+    def empty(k, i) -> bool:
+        return all(n.find("rest") is not None for g in plans[k].chosen.values() for n in g[i].notes())
+
+    def between(a, b) -> list:          # the empty bars after bar a and before bar b, (plan index, bar)
+        return [(k, i) for k, plan in enumerate(plans) for i in range(plan.n) if a < (k, i) < b and empty(k, i)]
+    runs, moved = [], 0
+    for k in sorted(offsets):
+        if runs and runs[-1][0] == offsets[k][0]:
+            runs[-1][2] = k
+        else:
+            runs.append([offsets[k][0], k, k])
+    ends = [((a, offsets[a][1]), (z, offsets[z][2])) for _, a, z in runs]
+    for r in range(len(runs) - 1, -1, -1):          # from the end: the bars before keep their place
+        d, a, z = runs[r]
+        before = ends[r - 1][1] if r else (-1, 0)
+        after = ends[r + 1][0] if r + 1 < len(runs) else (len(plans), 0)
+        gap = between(ends[r][1], after) if d > 0 else between(before, ends[r][0])
+        if not d or len(gap) < abs(d) or r + 1 < len(runs) and runs[r + 1][0] or r and runs[r - 1][0]:
+            continue
+        into = (a, 0) if d > 0 else (after[0], 0) if after[0] < len(plans) else (len(plans) - 1, plans[-1].n)
+        jobs = [(q, "drop") for q in gap[-abs(d):]] + [(into, "rest")]
+        for (k, i), what in sorted(jobs, reverse=True):
+            _drop_bar(plans, k, i) if what == "drop" else _insert_rests(plans[k], i, abs(d), D)
+        moved += z - a + 1
+        if log:
+            log.info(f"full score: systems #{plans[a].index + 1} to #{plans[z].index + 1} moved by {d:+d} bar(s)")
+    return moved
 
 
 def trim_to_song_bars(plans: list[SysPlan], bars: int, stats: Stats, log=None) -> None:

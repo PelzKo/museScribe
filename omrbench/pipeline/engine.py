@@ -508,6 +508,13 @@ class Pipeline(Engine):
                     return again
         if repairs and sample.meta.get("song_bars"):
             A.trim_to_song_bars(plans, int(sample.meta["song_bars"]), stats, LOG)
+        score: dict = {}
+        if repairs and not scan and (fs := sample.meta.get("full_score")) and song_time:
+            n = sum(p.n for p in plans)
+            score = FS.read_score(fs["cfg"], sample.dir, fs["song"], A.song_positions(
+                song_time, stats.letters, stats.pickup, n), self.song_key(sample, stats, n), stats.pickup)
+            A.move_systems(plans, FS.offsets(plans, score.get(fs["book"], {}), FS.read_pages(plans, pages, sample.pdf, D)),
+                           D, LOG)
         if song_time:
             A.apply_song_time(plans, song_time, D, stats)
         doubt: set = set()
@@ -515,10 +522,7 @@ class Pipeline(Engine):
             stats.slurs = A.place_slurs(plans, marks, columns)
         if repairs and not scan:
             A.apply_repeats(plans, SL.read_all_repeats(sample.pdf, pages), stats)
-            if (fs := sample.meta.get("full_score")) and song_time:
-                n = sum(p.n for p in plans)
-                score = FS.read_score(fs["cfg"], sample.dir, fs["song"], A.song_positions(
-                    song_time, stats.letters, stats.pickup, n), self.song_key(sample, stats, n), stats.pickup)
+            if score:
                 changed, doubt = FS.place_notes(plans, score.get(fs["book"], {}), FS.read_pages(plans, pages, sample.pdf, D), D,
                                                sample.score_type == "drums")
                 A.set_letters(plans, score.get("letters"))

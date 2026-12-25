@@ -135,9 +135,10 @@ def _clefs(glyphs, st) -> list:
     return sorted(g for g in glyphs if g[3] in VP.TOP_LINE and st[0] - 2 < g[1] < st[4] + 2 and g[4] > 10)
 
 
-def _systems(p, labels) -> list[dict]:
+def _systems(p, labels, last: dict) -> list[dict]:
     """The systems of a page of the score: printed number, bars [(left, right)], staves [(book, staff in book, lines,
-    semitones, glyphs, clefs)] and the drawing."""
+    semitones, glyphs, clefs)] and the drawing. last: {(staves of the system, staff): (book, semitones)} so far in the
+    song, for a staff without a label (Ghost 18 prints none beside the Utility from bar 82 on)."""
     page = _page(p)
     hl, vl, staves, words = (page[k] for k in ("hl", "vl", "staves", "words"))
     if not staves:
@@ -160,6 +161,11 @@ def _systems(p, labels) -> list[dict]:
                     for i in sorted(ids, key=lambda i: abs(mid[i] - w[1]))[:2 if two else 1]:
                         books.setdefault(i, (book, semitones))
                     break
+        named = {book for book, _ in books.values()}
+        for i in ids:
+            if i not in books and (old := last.get((len(ids), i - ids[0]))) and old[0] not in named:
+                books[i] = old
+        last.update({(len(ids), i - ids[0]): book for i, book in books.items()})
         found = []
         for i in ids:
             if i in books:
@@ -391,11 +397,18 @@ def read_song(cfg: dict, pdfs: Path, sid: str, times: list[str], keys: list[int]
     if pdf is None:
         return {}
     with pymupdf.open(pdf) as doc:
-        systems = [sy for i in range(pages[0], pages[1] + 1) for sy in _systems(doc[i], cfg["staves"])]
+        last: dict = {}
+        systems = [sy for i in range(pages[0], pages[1] + 1) for sy in _systems(doc[i], cfg["staves"], last)]
     out, tails = defaultdict(dict), {}
 
     def small(staff) -> float:
         return 0 if staff[0] in cfg.get("small_notes", ()) else .9 * (staff[2][4] - staff[2][0])
+
+    def key(staff, bar) -> int:
+        fifths = written_key(keys[bar - 1], staff[3])
+        other = fifths - (12 if fifths > 0 else -12)        # printed in D flat, not C sharp (Ghost 2 Trumpet)
+        signs = VN.key_signatures(staff[4], staff[5], (staff[2][4] - staff[2][0]) / 4, staff[2][0]) if abs(fifths) > 4 else ()
+        return other if any(f == other for _, f in signs) else fifths
     at = 1 - pickup
     for k, sy in enumerate(systems):
         sy["number"] = at = sy["number"] if k and sy["number"] else at
@@ -415,7 +428,7 @@ def read_song(cfg: dict, pdfs: Path, sid: str, times: list[str], keys: list[int]
         for bar, (l, r) in enumerate(sy["bars"], first):
             if bar > len(times) or len(sy["bars"]) < n:         # a missed barline: nothing here is certain
                 continue
-            read = _read_bar(sy, l, r, F(times[bar - 1]) * 4, lambda staff, _: written_key(keys[bar - 1], staff[3]), small, tails)
+            read = _read_bar(sy, l, r, F(times[bar - 1]) * 4, lambda staff, _: key(staff, bar), small, tails)
             # a tied note after an unread bar: as the key has it (the book's page checks it)
             tails.update({q: {} for q, last in tails.items() if last is None})
             for (book, no), chords in read.items():
@@ -493,6 +506,33 @@ def _sequence(chords: list[Chord], length: F) -> list[tuple] | None:
 
 def _count(chords: list[Chord]) -> Counter:
     return Counter((c.onset, s, o, a, c.value) for c in chords for s, o, a, _ in c.notes)
+
+
+def offsets(plans: list, score: dict, page: dict) -> dict[int, tuple[int, int, int]]:
+    """Plan index -> (bars to move it by, its first and last bar that says so): how many bars after its place in the output
+    a system stands in the score, 0 confirmed. Only up to 2 bars: a repeated pattern fits further away too."""
+    out, bar0 = {}, 1
+    for k, plan in enumerate(plans):
+        rows, hit = [], Counter()
+        groups = [gi for gi in plan.chosen if plan.system.piano_group in (None, gi)]
+        for i in range(plan.n if len(groups) == 1 else 0):
+            for staff in range(1, len(plan.system.groups()[groups[0]]) + 1):
+                own = page.get((k, groups[0], i, staff))
+                if isinstance(own, list) and any(len(x) == 4 and None not in x for c in own for x in c.notes):
+                    rows.append((i, _count(own)))
+                    for d in range(-2, 3):
+                        theirs = score.get((bar0 + i + d, staff))
+                        hit[d] += isinstance(theirs, list) and _count(theirs) == rows[-1][1]
+        bar0 += plan.n
+        if not rows:
+            continue
+        best = max(hit, key=lambda d: (hit[d], -abs(d)))
+        kinds = len({frozenset(c.items()) for _, c in rows})
+        if hit[best] and (best == 0 or hit[best] >= max(2, .7 * len(rows)) and hit[best] > 2 * hit[0] and kinds > 1):
+            out[k] = best, rows[0][0], rows[-1][0]
+        elif hit[best] and not hit[0] and len(rows) == 1 and out and out[max(out)][0] == best:
+            out[k] = best, rows[0][0], rows[-1][0]      # one bar more of a moved passage
+    return out
 
 
 def place_notes(plans: list, score: dict, page: dict, D: int, drums: bool = False) -> tuple[set, set]:

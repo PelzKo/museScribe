@@ -164,3 +164,36 @@ def test_a_page_reading_that_does_not_fill_the_bar_loses():
     full, short = [chord(n, 1, ("A", 4)) for n in range(4)], [chord(n, F(1, 2), ("A", 4)) for n in range(4)]
     assert FS.place_notes([plan], {(1, 1): full, (2, 1): same}, {(0, 0, 0, 1): short, (0, 0, 1, 1): same}, D)[1] == {1}
     assert read(bar) == [(n, "A", 1) for n in range(4)]
+
+
+def test_a_passage_a_bar_beside_the_score_is_moved():
+    from omrbench.pipeline import assemble as A
+    system = SimpleNamespace(piano_group=None, groups=lambda: [[None]])
+    steps = iter("CDEFGABC")
+
+    def plan(k, *kinds):
+        bars = [B.rest_bar(1, 4 * D, D) if r == "r" else B.Bar(list(etree.fromstring(
+            f"<measure>{note(next(steps), 4)}</measure>")), "crop", 1) for r in kinds]
+        return A.SysPlan(system, k, len(bars), [(0, 1)] * len(bars), {0: bars}, [("4", "4")] * len(bars))
+
+    def steps_of(plans):
+        return "".join(b.notes()[0].findtext("pitch/step") or "-" for p in plans for b in p.chosen[0])
+    # printed: C D, then rest, E F G, rest; in the output the rest between them stands after G
+    plans = [plan(0, "n", "n"), plan(1, "n", "n", "n"), plan(2, "r", "r", "n")]
+    assert steps_of(plans) == "CDEFG--A"
+    score = {(bar, 1): [chord(0, 4, (s, 4))] if s != "-" else [] for bar, s in enumerate("CD-EFG-A", 1)}
+    page = {(k, 0, i, 1): [chord(0, 4, (b.notes()[0].findtext("pitch/step"), 4))] if b.notes()[0].find("pitch") is not None
+            else [] for k, p in enumerate(plans) for i, b in enumerate(p.chosen[0])}
+    found = FS.offsets(plans, score, page)
+    assert {k: v[0] for k, v in found.items()} == {0: 0, 1: 1, 2: 0}
+    assert A.move_systems(plans, found, D) == 1
+    assert steps_of(plans) == "CD-EFG-A" and sum(p.n for p in plans) == 8
+    # no empty bar to give up on the other side: nothing moves
+    assert A.move_systems(plans[:1], {0: (1, 0, 1)}, D) == 0
+
+
+def test_a_double_sharp_is_written():
+    from omrbench.pipeline import vector_notes as VN
+    for alter, name in ((2, "double-sharp"), (-2, "flat-flat")):
+        el = VN._note(("F", 5, alter, True), F(1), D, "1", 1, False, None)
+        assert el.findtext("pitch/alter") == str(alter) and el.findtext("accidental") == name
