@@ -73,8 +73,8 @@ def test_the_scores_notes_replace_a_bar_that_differs_and_keep_its_marks():
     assert len([n for n in bar.notes() if n.findtext("time-modification/actual-notes") == "3"]) == 3
 
 
-def test_the_book_wins_where_the_score_rests_or_is_an_octave_off():
-    for chords, doubt in ([], {1}), ([chord(0, 4, ("C", 5))], set()), ("slash", set()), (None, {1}):
+def test_the_book_wins_where_the_score_rests():
+    for chords, doubt in ([], {1}), ("slash", set()), (None, {1}):
         plan, bar = plan_of(note("C", 4))
         assert FS.place_notes([plan], {(1, 1): chords}, {}, D) == (set(), doubt)
         assert read(bar) == [(0, "C", 4)]
@@ -127,8 +127,8 @@ def test_beams_across_two_staves_count_together():
     assert seen == {1: [0, 1, 2, 3], 2: [F(1, 2), F(3, 2), F(5, 2), F(7, 2)]}
 
 
-def test_a_bar_under_an_8va_line_keeps_its_octave():
-    score = {(1, 1): [chord(0, 1, ("C", 5)), chord(1, 1, ("D", 5)), chord(2, 1, ("E", 5)), chord(3, 1, ("F", 5))]}
-    plan, bar = plan_of(note("C", 1) + note("D", 1) + note("E", 1) + note("G", 1))
+def test_a_wrong_octave_is_corrected():
+    score = {(1, 1): [chord(n, 1, (s, 3)) for n, s in enumerate("CDEF")]}
+    plan, bar = plan_of("".join(note(s, 1) for s in "CDEF"))
     FS.place_notes([plan], score, {}, D)
-    assert [n.findtext("pitch/octave") for n in bar.notes()] == ["4"] * 4 and read(bar)[3][1] == "F"
+    assert [n.findtext("pitch/octave") for n in bar.notes()] == ["3"] * 4

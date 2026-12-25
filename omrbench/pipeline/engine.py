@@ -490,7 +490,6 @@ class Pipeline(Engine):
                      DY.load(Path(self.bench.get("data_dir", "data")) / show), stats)
             TR.place(plans, TR.read(workdir / "audiveris" / "out"), stats)
         A.reader_agreement(plans, pages)        # D9: R42 keeps a lone dynamic two readers agree on
-        A.patch_octaves(plans, stats)
         if repairs and not scan:
             A.exact_counts(plans, SL.read_counts(sample.pdf, pages))
         if repairs:
@@ -525,6 +524,7 @@ class Pipeline(Engine):
                     columns |= A.place_marks(plans, marks, pages, stats, only=changed)
                     stats.slurs = A.place_slurs(plans, marks, columns)
                 LOG.info(f"full score: {len(changed)} bar(s) take its notes, to check: {sorted(doubt) or 'none'}")
+        A.patch_octaves(plans, stats)       # after everything that compares notes with the page
         beam = bool(self.cfg.get("auto_beam", True))
         max_wedge = int(self.cfg.get("max_wedge_bars", 2))
         double_end = A.ends_double(plans, pages)

@@ -428,6 +428,19 @@ def read_hairpins(pdf, pages: list) -> dict[int, list]:
                 if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"}
 
 
+def _outer(curve, group: list) -> tuple:
+    """The chord's head a curve goes to: the highest under it, the lowest over it."""
+    above = curve[2] + curve[3] < 2 * sum(g[1] for g in group) / len(group)
+    return (min if above else max)(group, key=lambda g: g[1])
+
+
+def _is_tie(curve, a: list, b: list) -> bool:
+    """A curve between two neighbour columns with equal outer heads: a slur goes from the middle of a head to the middle
+    of the other, a tie from behind the first to the near edge of the second (measured on all Ghost books)."""
+    p, q = _outer(curve, a), _outer(curve, b)
+    return abs(p[1] - q[1]) < .3 and not (curve[0] < p[0] + .58 * p[2] and curve[1] > q[0] + .42 * q[2])
+
+
 def _slurs(curves, groups: list[list], st, staves, left: float, right: float):
     """(start column, end column) of the slurs of one staff; None: the slur comes from the system before / goes on in
     the next one. A curve between two staves belongs to the staff whose heads it touches."""
@@ -450,28 +463,29 @@ def _slurs(curves, groups: list[list], st, staves, left: float, right: float):
         elif k is None and m is not None and x0 < groups[0][0][0] and x0 > left:
             yield None, m
         elif k is not None and m is not None and k < m:
-            above = y0 + y1 < 2 * sum(g[1] for g in groups[k]) / len(groups[k])
-            a, b = ((min if above else max)(g[1] for g in groups[q]) for q in (k, m))
-            if m > k + 1 or abs(a - b) > .3:        # else a tall tie
+            if m > k + 1 or not _is_tie(c, groups[k], groups[m]):
                 yield k, m
 
 
 def _ties(curves, groups: list[list], st, staff_of, right: float):
     """(column, head, curve) of the tie curves of one staff: a flat curve from a head to the head at the
-    same height in the next column, or off the system end from the last column (#39)."""
+    same height in the next column, or off the system end from the last column (#39). A tall one joins the outer heads."""
     sp = (st[4] - st[0]) / 4
     for curve in curves:
         x0, x1, y0, y1 = curve
         yc = (y0 + y1) / 2
-        if y1 - y0 > 2 * sp or staff_of(yc) is not st:
+        tall = y1 - y0 > 2 * sp
+        if y1 - y0 > 4 * sp or staff_of(yc) is not st:
             continue
         k = max((k for k, g in enumerate(groups) if g[0][0] + g[0][2] <= x0 + sp), default=None)
         if k is None or abs(groups[k][0][0] + groups[k][0][2] - x0) > 2 * sp:
             continue
-        near = [h for h in groups[k] if abs(h[1] - yc) <= 1.5 * sp]
+        near = [h for h in groups[k] if abs(h[1] - yc) <= max(1.5 * sp, (y1 - y0) / 2 + sp)]
         if k + 1 < len(groups) and abs(groups[k + 1][0][0] - x1) <= 2 * sp:
+            if tall:
+                near = [_outer(curve, groups[k])] if _is_tie(curve, groups[k], groups[k + 1]) else []
             near = [h for h in near if any(abs(h[1] - g[1]) < 0.3 for g in groups[k + 1])]
-        elif not (k == len(groups) - 1 and x1 >= right - 2 * sp):
+        elif tall or not (k == len(groups) - 1 and x1 >= right - 2 * sp):
             continue
         if near:
             yield k, min(near, key=lambda h: abs(h[1] - yc)), curve
@@ -613,6 +627,16 @@ def _digits(pdf_page) -> list[tuple[float, float, float, str]]:
             if sp["size"] > 0.9 * big for c in sp["chars"] if c["c"].isdigit()]
 
 
+SIGNATURE = set("&?VBãb#n0123456789cC")       # clefs, accidentals, time signatures of the music fonts
+
+
+def _only_signature(chars: list[tuple[float, float, str]], st: list[float], a: float, b: float) -> bool:
+    """Nothing but a clef, key or time stands between two barlines, and no more room than they need."""
+    sp = (st[4] - st[0]) / 4
+    here = [c for x, y, c in chars if a - 1 <= x < b and st[0] - 1.5 * sp < y < st[4] + 1.5 * sp]
+    return bool(here) and set(here) <= SIGNATURE and b - a < (8 + 2 * sum(c not in "&?VBã" for c in here)) * sp
+
+
 def read_systems(pdf_page, page) -> list[tuple[float, list[tuple[float, float]], list]]:
     """(staff top, [(left, right) of every printed bar], [(x, time signature)]) of each staff, in the
     coordinates of `page`: the exact bar count, bar x ranges and printed times of a born-digital page."""
@@ -630,16 +654,19 @@ def read_systems(pdf_page, page) -> list[tuple[float, list[tuple[float, float]],
         if d["type"] == "f" and r.height > 4 * r.width:
             vlines.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
     chars = _digits(pdf_page)
+    music = [(c["origin"][0], c["origin"][1], c["c"]) for bl in pdf_page.get_text("rawdict")["blocks"]
+             for ln in bl.get("lines", []) for s in ln["spans"] if "Times" not in s["font"] for c in s["chars"] if c["c"].strip()]
     out = []
     for st in _staves(hlines):
         left = min(x0 for x0, _, y in hlines if abs(y - st[0]) < 0.2)
         right = max(x1 for _, x1, y in hlines if abs(y - st[0]) < 0.2)
         edges = [left] + _barlines(vlines, st[0], st[4], left, right) + [right]
         sp = (st[4] - st[0]) / 4
-        # no bars: the gap inside a repeat barline ":||:" (< 1.5 spaces), the clef / time before a start
-        # repeat and the courtesy signature after the last barline (< 6 spaces at a staff end; Ghost 5 drums)
+        # no bars: the gap inside a repeat barline ":||:" (< 1.5 spaces), the clef / key / time before a start
+        # repeat and the courtesy signature after the last barline (< 6 spaces at a staff end, or nothing else in it)
+        ends = (0, len(edges) - 2) if len(edges) > 2 else ()
         bars = [(a, b) for k, (a, b) in enumerate(zip(edges, edges[1:]))
-                if b - a >= (6 if k in (0, len(edges) - 2) else 1.5) * sp]
+                if b - a >= (6 if k in ends else 1.5) * sp and not (k in ends and _only_signature(music, st, a, b))]
         out.append((st[0] * sx, [(a * sx, b * sx) for a, b in bars], [(x * sx, t) for x, t in _time_sigs(chars, st)]))
     return out
 

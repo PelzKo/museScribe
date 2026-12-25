@@ -1300,9 +1300,19 @@ def place_slurs(plans: list[SysPlan], mark_bars: list[SL.SlashBar], columns: dic
                             open_.setdefault((plan.system.logical[gi], si), []).append(at)
                         else:
                             pairs.append((at, (page, top, x), si))
-    for notes in columns.values():
-        for n in notes:
+    # a slur with an end outside the known columns (a grace note, a bar not read) stays the reader's
+    known, keep = {n for notes in columns.values() for n in notes}, set()
+    for gi in {gi for plan in plans for gi in plan.chosen}:
+        begun: dict = {}
+        for n in (n for plan in plans for bar in plan.chosen.get(gi, ()) for n in bar.notes()):
             for sl in n.findall("notations/slur"):
+                if sl.get("type") == "start":
+                    begun[sl.get("number", "1")] = n, sl
+                elif (first := begun.pop(sl.get("number", "1"), None)) and not (n in known and first[0] in known):
+                    keep |= {sl, first[1]}
+    for n in known:
+        for sl in n.findall("notations/slur"):
+            if sl not in keep:
                 sl.getparent().remove(sl)
     done = 0
     for a, b, si in pairs:
@@ -1372,7 +1382,8 @@ def place_sim(plans: list[SysPlan], lines: list[tuple]) -> None:
             break
 
 
-OTTAVA_ON = re.compile(r"\(.*\b8va\)", re.I)       # "STR. ENS. (loco & 8va)": a patch an octave up
+# "STR. ENS. (loco & 8va)": a patch an octave up; "+Vc. (8va)", "Vc. (loco), Util: (8va)": only who plays along
+OTTAVA_ON = re.compile(r"^[^+,:]*\([^+,:]*\b8va\)", re.I)
 OTTAVA_OFF = re.compile(r"\(loco\)", re.I)
 
 

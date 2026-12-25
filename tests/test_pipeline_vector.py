@@ -184,6 +184,33 @@ def test_tie_curves_pair_a_head_with_the_same_height_in_the_next_column():
               (76, 199, 106, 109)]                         # last column off the system end
     found = list(_ties(curves, groups, st, lambda y: st, right=200))
     assert [f[:2] for f in found] == [(0, a), (2, groups[2][0])]
+    wide = [[(210, 133.2, 9, "w")], [(296, 133.2, 9, "w")]]     # Ghost 13 Reed 98: 8.7 high over a whole bar
+    lines = [128.2, 133.2, 138.2, 143.2, 148.2]
+    assert [f[0] for f in _ties([(217, 298.8, 120.9, 129.6)], wide, lines, lambda y: lines, 500)] == [0]
+    chords = [[(278, 122, 9, "w"), (278, 140, 9, "w")], [(416, 122, 7, "œ"), (416, 140, 7, "œ")]]
+    tall = [(285, 417.7, 106.7, 118.6), (285, 417.7, 143.8, 154.7)]     # Ghost 13 Piano 190: over 2 spaces high
+    assert [f[1][1] for f in _ties(tall, chords, lines, lambda y: lines, 500)] == [122, 140]
+    slur = [(282.5, 419.5, 143.8, 154.7)]      # ends at the middle of the head
+    assert not list(_ties(slur, chords, lines, lambda y: lines, 500))
+
+
+def test_a_label_of_who_plays_along_is_no_octave_patch():
+    for label in "+Vc. (8va)", "(+vln 8va)", "Vc. (loco), Util: (loco &amp; 8va)":
+        plan = A.SysPlan(None, 0, n=2)
+        plan.chosen = {0: [_bar(), _bar(label)]}
+        A.patch_octaves([plan], A.Stats())
+        assert [n.findtext("pitch/octave") for n in plan.chosen[0][1].notes()] == \
+            [n.findtext("pitch/octave") for n in plan.chosen[0][0].notes()]
+
+
+def test_only_a_signature_between_two_barlines_is_no_bar():
+    from omrbench.pipeline.vector import _only_signature
+    st = [0, 5, 10, 15, 20]
+    key = [(0, 15, "&"), (12, 0, "b"), (16, 7, "b"), (20, 3, "b"), (24, 10, "b")]
+    assert _only_signature(key, st, 0, 40)
+    assert not _only_signature(key + [(34, 10, "œ")], st, 0, 40)        # a note
+    assert not _only_signature(key, st, 0, 120)                         # room for a bar
+    assert not _only_signature([], st, 0, 40)
 
 
 def test_slurs_join_columns_and_run_over_the_system_break():

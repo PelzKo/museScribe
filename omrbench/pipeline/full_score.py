@@ -486,15 +486,6 @@ def _sequence(chords: list[Chord], length: F) -> list[tuple] | None:
     return out
 
 
-def _same(a: Counter, b: Counter) -> bool:
-    """Equal notes, whole octaves apart allowed (8va lines, treble-8vb clefs)."""
-    return any(_shift(a, k) == b for k in (0, 1, -1, 2, -2))
-
-
-def _shift(notes: Counter, k: int) -> Counter:
-    return Counter({(on, s, o + k, *rest): n for (on, s, o, *rest), n in notes.items()})
-
-
 def _count(chords: list[Chord]) -> Counter:
     return Counter((c.onset, s, o, a, c.value) for c in chords for s, o, a, _ in c.notes)
 
@@ -517,7 +508,7 @@ def place_notes(plans: list, score: dict, page: dict, D: int) -> tuple[set, set]
         for staff in range(1, staves + 1):
             a, b = score.get((j + 1, staff)), page.get((*where, staff))
             if a and b and "slash" not in (a, b) and a[0].notes[:1] and len(a[0].notes[0]) == 4:
-                agree[where[0]] += 1 if _same(_count(a), _count(b)) else -1
+                agree[where[0]] += 1 if _count(a) == _count(b) else -1
     changed, doubt = set(), set()
     for j, (bar, staves, time, where) in enumerate(track):
         length = B.bar_length(time, D)
@@ -531,12 +522,12 @@ def place_notes(plans: list, score: dict, page: dict, D: int) -> tuple[set, set]
                     doubt.add(j + 1)
                 continue
             have = Counter((F(on, D), *VP._pitch(n), F(int(n.findtext("duration", "0")), D)) for on, n in old)
-            if chords is not None and _same(_count(chords), have):
+            if chords is not None and _count(chords) == have:
                 continue
             if isinstance(own, list) and sum(agree[where[0] + d] for d in (-1, 0, 1)) > 0:
-                if _same(_count(own), have):
+                if _count(own) == have:
                     continue
-                if chords is not None and not _same(_count(own), _count(chords)):
+                if chords is not None and _count(own) != _count(chords):
                     chords = own
                     doubt.add(j + 1)
             else:
@@ -545,8 +536,6 @@ def place_notes(plans: list, score: dict, page: dict, D: int) -> tuple[set, set]
             if evs is None or any((dur * D).denominator != 1 for dur, *_ in evs):
                 doubt.add(j + 1)
                 continue
-            want = _count(chords)       # under an 8va line the book has the sounding octave
-            shift = next((k for k in (1, -1, 2, -2) if 2 * (_shift(want, k) & have).total() >= want.total()), 0)
-            VN.rebuild(bar, staff, [(dur, v, [(s, o + shift, *x) for s, o, *x in ns]) for dur, v, ns in evs], D)
+            VN.rebuild(bar, staff, evs, D)
             changed.add(where)
     return changed, doubt

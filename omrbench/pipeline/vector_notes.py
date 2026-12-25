@@ -104,8 +104,8 @@ def key_signatures(glyphs, clefs, sp: float, top: float | None = None) -> list[t
     heads = [g for g in glyphs if g[3] in HEADS]
     big = 0.8 * max((g[4] for g in glyphs), default=0)
     runs: list[list] = []
-    for g in sorted(g for g in glyphs if g[3] in ("b", "#") and g[4] >= big):
-        if any(0 < h[0] - g[0] < 2.2 * sp and abs(h[1] - g[1]) < 0.3 * sp for h in heads):
+    for g in sorted(g for g in glyphs if g[3] in ("b", "#", "n") and g[4] >= big):
+        if any(0 < h[0] - g[0] < (3.3 if g[3] == "n" else 2.2) * sp and abs(h[1] - g[1]) < 0.3 * sp for h in heads):
             continue            # the accidental of a note
         if runs and g[0] - runs[-1][-1][0] < 1.6 * sp and g[3] == runs[-1][-1][3]:
             runs[-1].append(g)
@@ -115,14 +115,15 @@ def key_signatures(glyphs, clefs, sp: float, top: float | None = None) -> list[t
     first = min((h[0] for h in heads), default=1e9)
 
     def alone(g) -> bool:
-        """One sharp / flat inside the line is a key only on the F / B line, without a note behind it."""
+        """One sign inside the line is a key only on the F / B line, without a note behind it."""
         clef = [c for c in clefs if c[0] < g[0]]
         if top is None or not clef or not top - sp / 4 < g[1] < top + 4.25 * sp:
             return False
         d = VP.TOP_LINE[clef[-1][3]] - round((g[1] - top) / (sp / 2))
-        return STEPS[d % 7] == ("F" if g[3] == "#" else "B") and not any(
+        return STEPS[d % 7] in {"#": "F", "b": "B", "n": "FB"}[g[3]] and not any(
             0 < h[0] - g[0] < 3.3 * sp and abs(h[1] - g[1]) < 0.3 * sp for h in heads)
-    return [(start, 0)] + [(r[0][0], len(r) * (1 if r[0][3] == "#" else -1)) for r in runs
+    # naturals end the old key; signs of a new one behind them are the next run
+    return [(start, 0)] + [(r[0][0], len(r) * {"#": 1, "b": -1, "n": 0}[r[0][3]]) for r in runs
                            if len(r) > 1 or 0 < r[0][0] - start < 6 * sp and r[0][0] < first or alone(r[0])]
 
 

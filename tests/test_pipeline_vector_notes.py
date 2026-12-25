@@ -37,6 +37,8 @@ def test_read_bar_two_voices():
 def test_key_signature_is_no_accidental():
     glyphs = [(0, 115, 8, "&", 20), (12, 110, 4, "b", 20), (16, 102, 4, "b", 20), (40, 110, 4, "#", 20), _head(46)]
     assert VN.key_signatures(glyphs, glyphs[:1], SP) == [(0, 0), (12, -2)]
+    naturals = [(60, 0, 3, "n", 20, ""), (64, 0, 3, "n", 20, "")]
+    assert VN.key_signatures(glyphs + naturals, glyphs[:1], SP)[-1] == (60, 0)      # the old key ends
 
 
 def test_rebuild_keeps_the_other_staff_and_the_marks():
