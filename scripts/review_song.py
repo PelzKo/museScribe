@@ -51,6 +51,7 @@ CODEX_STOP = 90      # % of the 5-hour window: do not start another song
 CLAUDE_STOP = 80     # % of the 5-hour window: the fallback leaves the rest to the user's own work
 MARKS = {"artic", "dyn", "hairpin", "slur", "fermata", "text"}      # what a `plainArticulation` part does not have
 OFF_STAFF, OFF_PAGE, HOUSE_RULE = "not a staff of this book", "not a bar of these images", "house rule: this part has none"
+NO_DOUBT = OFF_STAFF, OFF_PAGE, HOUSE_RULE      # refused for these reasons: nothing to look at
 HINTS = {"length", "range", "spelling", "clef", "span", "tie", "doubling"}     # review_lint findings worth a second look
 
 # The same for every call, so both plans can bill it as cached input
@@ -488,14 +489,16 @@ def show_bars(bars):
     return ", ".join(f"{a}-{z}" if a != z else str(a) for a, z in runs)
 
 
-def to_check(books, done):
-    """{part (first staff id): (bars the review changed, the bars beside them and those the pipeline doubts)}.
-    Measured on the songs with a truth: 16 % of the bars, 78 % of the edits that are left."""
+def to_check(books, done, refused, last):
+    """{part (first staff id): (bars the review changed, the bars beside them, those with a correction that could not
+    be put in and those the pipeline doubts)}; last: the song's last bar. Measured: docs/REVIEW.md."""
     out = {}
     for b in books:
         for s in b.staves:
             red = {o["b"] for o in done if o["s"] in s.ids}
-            near = {n + d for n in red for d in (-1, 1) if n + d > 0} | {r["bar"] for r in b.index if r.get("check")}
+            near = {n + d for n in red for d in (-1, 1)} | {r["bar"] for r in b.index if r.get("check")} | {
+                o["b"] for o, why in refused if isinstance(o, dict) and o["s"] in s.ids and why not in NO_DOUBT}
+            near = {n for n in near if 0 < n <= last}
             out[s.ids[0]] = red, near - red
     return out
 
@@ -505,10 +508,8 @@ def colour_bars(mscx, books, bars):
     for s in (s for b in books for s in b.staves):
         for rgb, some in zip(E.CHECK, bars[s.ids[0]]):
             for sid in s.ids:
-                last = len(E.staff(score, sid).findall("Measure"))
                 for n in some:
-                    if n <= last:
-                        E.colour(score, sid, n, rgb)
+                    E.colour(score, sid, n, rgb)
     E.save(tree, str(mscx))
 
 
@@ -532,7 +533,7 @@ def report(title, books, jobs, failed, done, refused, findings, cost, bars):
         if b.part.name in unread:
             lines.append("- **Unreadable in the scan:** " + "; ".join(unread[b.part.name]))
         for o, why in refused:
-            if isinstance(o, dict) and o["s"] in s.ids and why not in (OFF_STAFF, OFF_PAGE, HOUSE_RULE):
+            if isinstance(o, dict) and o["s"] in s.ids and why not in NO_DOUBT:
                 lines.append(f"- **Check bar {o['b']}:** {o['k']} `{json.dumps(o['set'], ensure_ascii=False)}` was not put in: {why}")
         kinds = {}
         for o in mine:
@@ -651,7 +652,8 @@ def review(proj, song, args, results):
         ops, refused = collect(have)
         done, bad = A.apply_checked(base / "base", base / "work", ops)
         safe_fixes(base / "work" / "combined.mscx", plain)
-        bars = to_check(books, done)
+        last = min(len(s.findall("Measure")) for s in T._score(base / "work" / "combined.mscx").findall("Staff"))
+        bars = to_check(books, done, refused + bad, last)
         findings = lint(base / "work" / "combined.mscx", plain)
         colour_bars(base / "work" / "combined.mscx", books, bars)
         target = out / "combined_checked.mscz" if args.tag else folder / "combined_checked.mscz"

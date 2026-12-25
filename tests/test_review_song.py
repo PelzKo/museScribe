@@ -111,10 +111,10 @@ def test_report_by_part(tmp_path):
     j.bars = list(range(1, 41))
     done = [{"s": 4, "b": n, "k": "dyn", "set": []} for n in (1, 2, 3, 9)]
     text = R.report("Song", [b], [j], [], done, [({"s": 3, "b": 6, "k": "tie", "set": [1]}, "no such pitch")],
-                    {4: ["12: odd"]}, [], R.to_check([b], done))
+                    {4: ["12: odd"]}, [], R.to_check([b], done, [], 9))
     assert text.index("## Flöte 1") < text.index("## Oboe")
     assert "Piccolo (Reed 1)" in text and "dyn in bars 1-3, 9" in text and "bar 12: odd" in text
-    assert "Look at: 1-3, 9 (red); 4, 8, 10 (orange)" in text
+    assert "Look at: 1-3, 9 (red); 4, 8 (orange)" in text
     assert "**Check bar 6:**" in text and "**Unreadable in the scan:** p. 3-4 bars 1-40: 7" in text
 
 
@@ -125,13 +125,21 @@ def test_check_bars_get_their_colour_and_lose_it(tmp_path):
     b = book()
     b.staves = [R.Staves("Klavier", "Piano", [3, 4])]
     b.index = [{"bar": 4, "check": True}, {"bar": 3, "check": False}, {"bar": 9, "check": True}]
-    R.colour_bars(mscx, [b], R.to_check([b], [{"s": 4, "b": 1, "k": "dyn", "set": []}]))
+    R.colour_bars(mscx, [b], R.to_check([b], [{"s": 4, "b": 1, "k": "dyn", "set": []}], [], 4))
     tree, score = R.E.load(str(mscx))
     of = lambda s, n: {tuple(int(c.get(k)) for k in "rgb") for c in R.E.bar(score, s, n).iter("color")}  # noqa: E731
     red, orange = R.E.CHECK
     assert [of(3, n) for n in range(1, 5)] == [of(4, n) for n in range(1, 5)] == [{red}, {orange}, set(), {orange}]
     score.find(".//Note").append(R.E.etree.Element("color", r="0", g="0", b="255", a="255"))
     assert R.E.uncolour(score, R.E.CHECK) == 12 and [c.get("b") for c in score.iter("color")] == ["255"]
+
+
+def test_a_correction_that_did_not_fit_is_a_check_bar():
+    b = book()
+    s = b.staves[0]
+    refused = [({"s": s.ids[0], "b": 5, "k": "tie", "set": [1]}, "no such pitch"),
+               ({"s": s.ids[0], "b": 7, "k": "artic", "set": []}, R.HOUSE_RULE), ("junk", "not understood")]
+    assert R.to_check([b], [], refused, 9)[s.ids[0]] == (set(), {5})
 
 
 def test_hand_corrected_file_is_kept(tmp_path):

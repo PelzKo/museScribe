@@ -22,14 +22,16 @@ You need `results/<show>/<song>/combined.mscz` (from `omrbench transcribe`), Mus
 
 In `combined_checked.mscz` the notes and rests of the bars to look at are coloured, part by part:
 
-| Colour | Bars | Share of the errors that are left |
-|---|---|---|
-| red | the review changed something | 59 % of them in 9 % of the bars |
-| orange | the bar before and after a red one; in Ghost also bars where the conductor's score has other notes and it is open which print is right | with red: 78 % of them in 16 % of the bars |
-| black | nothing found | 22 % |
+| Colour | Bars |
+|---|---|
+| red | the review changed something |
+| orange | the bar before and after a red one; a correction that did not fit; in Ghost also bars where our notes, the part book and the conductor's score do not agree |
+| black | nothing found, or the page was not read (the report names those pages at the top) |
 
-(Measured on Anastasia 1-5A and Ghost 5; on songs 1 and 2, which were not used for tuning, 66 % of the errors in 19 % of
-the bars.) The report lists the same bars per part ("Look at"). To get everything black again when you are done:
+How much that catches: in the two songs reviewed as a whole and not used for tuning (Anastasia 1 and 2) red and orange are
+19 % of the bars and hold 66 % of the errors that are left. With the hard parts used for tuning added (Anastasia 3-5, Ghost
+5) it is 16 % of the bars and 78 % of the errors; red alone 9 % and 59 %. So a black bar is not proven right. A slur or
+hairpin colours only the bar it starts in. The report lists the same bars per part ("Look at"). To get everything black again when you are done:
 
 ```bash
 python scripts/review_tool.py uncolour results/anastasia/8/combined_checked.mscz anastasia-8.mscz
