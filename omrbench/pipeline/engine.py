@@ -469,6 +469,7 @@ class Pipeline(Engine):
         if not scan:
             VP.place_doubles(plans, pages, sample.pdf)
             VP.place_fermatas(plans, pages, sample.pdf, D)
+            VP.place_ornaments(plans, pages, sample.pdf, D)
         # "cont. in same style ... still fingerpicking": the written pattern goes on over the slashes
         # (after the chord symbols, which take their beat from the slashes)
         # drum books (R44): the groove written over the slash bars that follow it

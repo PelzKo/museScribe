@@ -269,6 +269,50 @@ def place_fermatas(plans: list, pages: list, pdf, D: int) -> None:
             etree.SubElement(_notations(els[on]), "fermata", type="upright" if c == "U" else "inverted")
 
 
+def arpeggios(pdf_page) -> list[tuple]:
+    """(x, top, bottom) of the vertical wavy lines: a column of turned "~", or one glyph with an arrow (Ghost 20C)."""
+    cols = [[c["origin"][0], c["origin"][1] - 1.2 * s["size"], c["origin"][1] + 1.2 * s["size"]] for s in SL.text_spans(pdf_page)
+            if s["font"].split("+")[-1] == "EngraverTextT" for c in s["chars"] if c["c"] == "J"]
+    waves = [(c["origin"][0], c["bbox"][1], c["bbox"][3]) for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) if abs(ln["dir"][1]) > 0.97
+             for s in ln["spans"] if s["font"].split("+")[-1] in ("Maestro", FONT) for c in s["chars"] if c["c"] == "~"]
+    for x, y0, y1 in sorted(waves, key=lambda w: w[1]):
+        col = next((c for c in cols if abs(c[0] - x) < 4 and y0 - c[2] < 3), None)
+        if col:
+            col[2] = max(col[2], y1)
+        else:
+            cols.append([x, y0, y1])
+    return [tuple(c) for c in cols]
+
+
+def place_ornaments(plans: list, pages: list, pdf, D: int) -> None:
+    """The printed trills and arpeggios replace the readers' ones (singers with a trill: 14 of 19 in Ghost were false)."""
+    for p, page, sx, glyphs, _ in _pages(pdf, pages):
+        mine = _on_page(plans, page)
+        for el in [e for q in mine for g in q.chosen.values() for b in g for n in b.notes()
+                   for e in (*n.iter("trill-mark"), *n.iter("wavy-line"), *n.iter("arpeggiate"))]:
+            up = el.getparent()
+            up.remove(el)
+            if up.tag == "ornaments" and not len(up):
+                up.getparent().remove(up)
+        marks = [(x + w, y, "trill-mark") for x, y, w, c, _ in glyphs if c == "Ÿ"]
+        for ax, y0, y1 in arpeggios(p):     # on every chord it stands before
+            marks += [(x + w / 2, y, "arpeggiate") for x, y, w, c, size in glyphs
+                      if c in SL.HEADS and 0 < x + w / 2 - ax < size and y0 - 5 < y < y1 + 5]
+        for x, y, tag in marks:
+            x, y = x * sx, y * sx
+            plan = V._system_of(page, mine, y)
+            if plan is None:
+                continue
+            st = min(plan.system.staves, key=lambda t: max(t.top - y, y - t.bottom, 0))
+            gi, g = next((k, g) for k, g in enumerate(plan.system.groups()) if st in g)
+            i = V._bar_index(plan, x)
+            pos = V._positions(plan, gi, i, g, page, D, g.index(st) + 1) if gi in plan.chosen and i is not None else []
+            near = min(pos, key=lambda q: abs(q[0] - x), default=None)
+            if near and abs(near[0] - x) < 3 * st.interline and near[2].find(f"notations//{tag}") is None:
+                nt = _notations(near[2])
+                etree.SubElement(nt if tag == "arpeggiate" else etree.SubElement(nt, "ornaments"), tag)
+
+
 def _spell(h, clefs, glyphs, top: float, sp: float, carried: dict, key: dict) -> tuple | None:
     """(step, octave, alter, accidental printed) of a head glyph; `carried` = the bar's accidentals so far."""
     clef = [c for c in clefs if c[0] < h[0]]

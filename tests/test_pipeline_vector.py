@@ -465,3 +465,17 @@ def test_a_thick_line_is_a_rest_whatever_was_read():
         plan.chosen[0][0].barlines = frozenset({"double"})
         A.exact_counts([plan], {1: [(100, 50, 16, thick)]}, 12)
         assert plan.chosen[0][0].rest_only == rest and plan.chosen[0][0].barlines == {"double"}
+
+
+def test_arpeggio_is_a_column_of_turned_waves():
+    from omrbench.pipeline.vector_place import arpeggios
+
+    def line(x, ys, dy, font="Maestro"):
+        return {"dir": (0.0, dy), "spans": [{"font": font, "size": 20, "chars": [
+            {"c": "~", "origin": (x, y + 6), "bbox": (x - 16, y, x + 4, y + 6)} for y in ys]}]}
+
+    class Page:
+        def get_text(self, _):
+            return {"blocks": [{"lines": [line(200, (180, 186, 192), -1.0), line(300, (180,), -1.0), line(300, (400, 406), 1.0),
+                                          {**line(50, (180, 180), 0.0), "dir": (1.0, 0.0)}]}]}   # a trill's line lies flat
+    assert sorted(arpeggios(Page())) == [(200, 180, 198), (300, 180, 186), (300, 400, 412)]
