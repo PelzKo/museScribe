@@ -78,7 +78,8 @@ glissando, tuplet3:2{ ... }, grace: = grace note, "word" after a note = lyric, S
 These are NOT differences, do not report them:
 - Under an 8va line the transcription has the notes one octave higher than printed (sounding pitch).
 - Cue notes (small heads, or after another instrument's label up to "Play") are rests in the transcription; a line
-  marked as another player's (label, small notes) is left out.
+  marked as another player's (label, small notes) is left out. A whole-bar rest printed in the same staff as notes says
+  the same: the player rests, the notes are a cue. Where the transcription has some of these notes, give rM for the bar.
 - Labels ("Solo", "to Flute", "Harp", "snares on"), boxed bar numbers, tempo words, "rit." and metronome marks are left
   out, and so are barlines, repeats, Attacca and key signatures: they are handled elsewhere.
 - "Mute" / "con sord." = "gedämpft", "Open" / "senza sord." = "offen". "l.v." ties are left out.

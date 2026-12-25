@@ -15,6 +15,7 @@ DPI = 225
 MAX_HEIGHT = 2200           # of one image; both readers scale larger ones down
 MAX_AREA = 7.5e6            # pixels of one call, what two full pages at 200 dpi have
 PAD = 2.6                   # staff heights kept above and below a system when nothing else is near
+NOISE = 8                   # dark pixels of a row that is blank paper
 BAND = 30                   # height of the band with the bar numbers
 
 
@@ -67,7 +68,11 @@ def cuts(ink, found, height, width):
         room = (limit - edge) * way
         ideal = edge + way * (PAD * height if room >= 2 * PAD * height else room / 2)
         reach = near if room >= 2 * PAD * height else max(0, room / 2 - near)
-        return quietest(ink, ideal - reach, ideal + reach + 1, ideal)
+        row = quietest(ink, ideal - reach, ideal + reach + 1, ideal)
+        if ink[row] > NOISE:        # through music (stems under a high beam): further out there may be a blank row
+            far = quietest(ink, *sorted((ideal, limit - way * 0.3 * height)), ideal)
+            row = far if ink[far] < ink[row] / 2 else row
+        return row
 
     for i, s in enumerate(found):
         top, bottom = s.staves[0][0] * h, s.staves[-1][1] * h
