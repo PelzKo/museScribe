@@ -270,9 +270,28 @@ def test_dedup_lyrics_keeps_first_voice_only():
         '<score-part id="P2"><part-name>Men</part-name></score-part>'
         '<score-part id="P3"><part-name>Anya</part-name></score-part></part-list>'
         + part("P1", ["la", "di"]) + part("P2", ["La", "di"]) + part("P3", ["la", "di"]) + "</score-partwise>")
-    assert dedup_lyrics(root, ["Women", "Men"]) == 1
-    counts = [len(p.findall(".//lyric")) for p in root.findall("part")]
-    assert counts == [2, 0, 2]      # Anya is not listed: keeps hers
+    women, men, anya = root.findall("part")
+    anya.findall(".//lyric/text")[1].text = "dum"
+    assert dedup_lyrics([women, men, anya]) == 3
+    assert [[t.text for t in p.findall(".//lyric/text")] for p in (women, men, anya)] == [["la", "di"], [], ["dum"]]
+
+
+def test_men_get_marks_only_where_they_differ_from_the_women():
+    from lxml import etree
+    from omrbench.musicxml import dedup_sung_marks
+
+    def part(dyn, stop):
+        wedge = "<direction><direction-type><wedge type='{}'/></direction-type></direction>"
+        note = "<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>"
+        return etree.fromstring(
+            f"<part><measure><attributes><divisions>1</divisions></attributes><direction><direction-type><dynamics><{dyn}/>"
+            f"</dynamics></direction-type></direction>{wedge.format('crescendo')}{note}{note}"
+            f"{wedge.format('stop') + note if stop == 2 else note + wedge.format('stop')}</measure></part>")
+    women, men = part("p", 2), part("p", 2)
+    assert dedup_sung_marks([women], men) == 2 and men.find(".//direction") is None
+    assert women.find(".//dynamics/p") is not None and len(women.findall(".//wedge")) == 2
+    men = part("f", 3)      # another dynamic, a hairpin with another end
+    assert dedup_sung_marks([women], men) == 0 and len(men.findall(".//direction")) == 3
 
 
 def test_barline_vote_needs_two_books():
@@ -312,7 +331,8 @@ def test_one_double_barline_at_a_cut_is_one_vote():
             for i in range(5)) + '</part>')
     books = [[part(at)] for at in (0, 2, 2, 9, 9)]
     musicxml.share_barlines(books, 5)
-    assert all([i for i, m in enumerate(b[0]) if m.findtext("barline/bar-style") == "light-light"] == [2] for b in books)
+    # it belongs to the bar before the cut (user 2026-12-25), also when most books read it after the empty bars
+    assert all([i for i, m in enumerate(b[0]) if m.findtext("barline/bar-style") == "light-light"] == [0] for b in books)
 
 
 def test_tie_over_three_bars_and_slur_over_seven_are_dropped():

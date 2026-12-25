@@ -1,8 +1,8 @@
 """What a review gained: hand-edit penalty per part before and after, for songs with a truth file.
 
-python scripts/review_score.py <show> <song> [<checked.mscz> ...]
+python scripts/review_score.py <show> <song> [<reviewed.mscz> ...]
 
-Compares combined.mscz and each given file (default: combined_checked.mscz of the song) with the truth. Both go
+Compares the song's score in all_musescore/ and each given file (default: its _aireview.mscz) with the truth. Both go
 through the same MuseScore export, so the numbers differ a little from `omrbench bench`, which scores the pipeline's
 own MusicXML. Use the result only to judge the method: never tune a review on the song it is scored on.
 """
@@ -19,6 +19,7 @@ import review_song as R  # noqa: E402
 import review_tool as T  # noqa: E402
 from omrbench import bench, config, musicxml, project, truth  # noqa: E402
 from omrbench.metrics import edits  # noqa: E402
+from omrbench.transcribe import SCORES_DIR  # noqa: E402
 
 
 def export(mscz, folder):
@@ -61,17 +62,17 @@ def main(argv):
     song, results = proj.songs[argv[1]], Path(cfg["results_dir"])
     if not song.truth:
         raise SystemExit(f"{song.id} has no truth file")
-    folder = results / proj.name / song.id
+    score = results / proj.name / SCORES_DIR / f"{song.score_name}.mscz"
     with tempfile.TemporaryDirectory() as t:
         with contextlib.redirect_stdout(io.StringIO()):
-            T.extract(folder / "combined.mscz", t)
+            T.extract(score, t)
         books = R.plan(proj, song, results, Path(t) / "combined.mscx")
     troot = truth.load(song.truth_files, results / "cache", cfg.get("musescore_cli"))
     tparts = {bench._norm(n): p for n, p in truth.parts(troot)}
     for n in {bench._norm(n) for p in song.parts for n in p.plain} & tparts.keys():
         musicxml.strip_marks(tparts[n])
     unfinished, words = {bench._norm(n) for n in song.unfinished}, edits.system_words(troot)
-    files = [folder / "combined.mscz", *(map(Path, argv[2:]) if argv[2:] else [folder / "combined_checked.mscz"])]
+    files = [score, *(map(Path, argv[2:]) if argv[2:] else [score.with_name(f"{song.score_name}_aireview.mscz")])]
     scores = [penalties(f, books, tparts, words, unfinished) for f in files]
     for i, f in enumerate(files):
         print(f"[{i}] {f}")

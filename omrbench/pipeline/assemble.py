@@ -2671,12 +2671,6 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
             # between systems: at the end of the previous one (where the cut is printed)
             k, i = flat[j - 1][0], flat[j - 1][1] + 1
         _insert_rests(plans[k], i, d, D)
-        if why.startswith("cut mark") and i > 0:
-            # R27: the double barline printed before the cut goes to the last skipped bar (the truths)
-            for g in plans[k].chosen.values():
-                if "double" in g[i - 1].barlines:
-                    g[i - 1].barlines -= {"double"}
-                    g[i + d - 1].barlines |= {"double"}
         stats.alignment_bars_added += d
         msg = f"bar numbers: {d} rest bar(s) inserted before {at(min(j, len(flat) - 1))} ({why})"
         stats.notes.append(msg)
@@ -3231,9 +3225,13 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
                         if piece.rest_only:
                             continue
                         name = first.get(L, f"Voice {L}")
-                    # a duet label ("DOWAGER+ANASTASIA") puts the line into each singer's part
-                    for k, single in enumerate(_singers_of(name, known, groups)):
-                        for nth in count(lines.get((id(p), name, gi), 1)):
+                    # a duet label ("DOWAGER+ANASTASIA") puts the line into each singer's part; of two staves with
+                    # different notes under one label ("ALL:" = Women, Men) each singer gets one
+                    singers, line = _singers_of(name, known, groups), lines.get((id(p), name, gi), 0)
+                    if line and len(singers) > 1:
+                        singers, line = [singers[min(line, len(singers)) - 1]], 1
+                    for k, single in enumerate(singers):
+                        for nth in count(line or 1):
                             part = voices.setdefault((single, nth), OutPart(
                                 T.singer_name(single) + (f" {nth}" if nth > 1 else ""), 1, [None] * total))
                             old = part.bars[pos + i]

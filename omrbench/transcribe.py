@@ -13,6 +13,9 @@ Outputs, per song (results/<show>/<song>/) or sample (results/samples/<sample>/)
     combined.musicxml / .mscz   all of the folder's files stacked as parts of one score, from
                                 bar 1, parts named after the file (.mscz needs the MuseScore CLI)
     manifest.json               per PDF: input key, run, engine, code version, time
+    ../all_musescore/<number>_<title>.mscz   (shows) copy of the newest combined.mscz, named after the
+                                song's title in the workbook; `review_song.py` reads it and writes
+                                <number>_<title>_aireview.mscz beside it
 
 A PDF whose input key (PDF size/mtime, resolved meta, engine settings) is unchanged since its
 last output is skipped unless --force; a code change alone doesn't redo it.
@@ -26,6 +29,7 @@ Per run, results/<show>/runs/<timestamp>/ (results/samples/runs/... for samples)
 """
 from __future__ import annotations
 
+import filecmp
 import hashlib
 import json
 import os
@@ -197,6 +201,12 @@ def combine(files: list[tuple[str, Path]], out: Path, layout: dict | None = None
     order = staff_order(labels, files_of, layout.get("staff_order") or [])
     score = musicxml.merge_parts(roots, order)
     musicxml.pad_parts(score)
+    for part in score.findall("part"):       # MuseScore: implicit = "exclude from bar count" (72A, a pickup bar)
+        bars = part.findall("measure")
+        for m, label in zip(bars, project_mod.bar_labels(layout, len(bars))):
+            m.set("number", label)
+            if label == "0" or not label.isdigit():
+                m.set("implicit", "yes")
     labels = [labels[i] for i in order]
     short = layout.get("short_names") or {}
     # title/credits of the first piece don't describe the combination
@@ -278,7 +288,8 @@ class Job:
     meta: dict
     sid: str              # log / work dir id, "anastasia-1--Horn"
     hide_empty: bool = False   # show.yaml `hide_empty_staves` (U2): combined.mscz parts "Hide if empty"
-    layout: dict | None = None  # show.yaml `staff_order` / `short_names` for combined.mscz
+    layout: dict | None = None  # for combined.mscz: show.yaml `staff_order` / `short_names`, the sheet's `letters` / `time`
+    score_name: str | None = None   # shows: name of the song's score in SCORES_DIR
 
 
 def input_key(job: Job, engine: str, spec: dict) -> str:
@@ -325,7 +336,9 @@ def project_jobs(cfg: dict, name: str, songs=None, parts=None) -> tuple[Path, li
                 continue
             jobs.append(Job(song.id, part.name, part.pdf, part.meta, f"{proj.name}-{song.id}--{part.name}",
                             bool(proj.show.get("hide_empty_staves")),
-                            {k: proj.show[k] for k in ("staff_order", "short_names") if proj.show.get(k)}))
+                            {**{k: proj.show[k] for k in ("staff_order", "short_names") if proj.show.get(k)},
+                             **{k: part.meta[f"song_{k}"] for k in ("letters", "time") if part.meta.get(f"song_{k}")}},
+                            song.score_name))
     if parts and (unknown := set(parts) - {p.name for s in selected for p in s.parts}):
         problems.append(f"no part {', '.join(sorted(unknown))} in the selected songs")
     return Path(cfg["results_dir"]) / proj.name, [s.id for s in selected], jobs, problems
@@ -498,7 +511,8 @@ def _transcribe(cfg: dict, root: Path, run_dir: Path, groups: list[str], jobs_in
         files = [(Path(o).stem, root / g / o) for job in order[g]
                  for o in output_names(job.name, job.meta) if (root / g / o).exists()]
         if files and (g in changed or not (root / g / "combined.musicxml").exists()):
-            _combine(g, files, root / g, cfg, any(j.hide_empty for j in order[g]), order[g][0].layout)
+            with publishing(root / g, order[g][0].score_name):
+                _combine(g, files, root / g, cfg, any(j.hide_empty for j in order[g]), order[g][0].layout)
     LOG.info(f"latest outputs in {root}/<{'song' if root.name != 'samples' else 'sample'}>/, "
              f"this run in {run_dir}")
     return failed
@@ -529,9 +543,27 @@ def share_marks(dest: Path, jobs: list[Job]) -> None:
     for kind, playing in (("dynamics", 4), ("fermata", 3), ("words", 4)):
         n = musicxml.drop_lone_marks(list(books.values()), kind, playing, song_bars)
         LOG.info(f"{dest.name}: {n} {kind} only one book has removed")
+    order = next(((j.layout or {}).get("staff_order") for j in jobs), None) or []
     for f, r, _ in roots:
+        if f.stem.endswith(" - Voices"):
+            dedup_singers(r, order)
         musicxml.strip_internal_attrs(r)
         musicxml.write(r, f)
+
+
+def dedup_singers(root, order: list[str]) -> None:
+    """House rules for staves that sing together, from the top staff down: lyrics stay in the uppermost one, the men
+    get marks only where they differ from it."""
+    from .pipeline.assemble import MALE_VOICES
+    men = re.compile(MALE_VOICES + r"| 2$", re.I)      # "All 2", "Voice 2": the lower staff of a choir without a label
+    labels, _ = part_labels([""], [root])
+    parts = root.findall("part")
+    top_down = staff_order(labels, [0] * len(labels), order)
+    names = [sp.findtext("part-name") or "" for sp in root.findall("part-list/score-part")]
+    marks = sum(musicxml.dedup_sung_marks([parts[k] for k in top_down[:i]], parts[j])
+                for i, j in enumerate(top_down) if men.search(names[j]))
+    LOG.info(f"singers: {musicxml.dedup_lyrics([parts[i] for i in top_down])} syllables and {marks} of the men's marks "
+             "are only in the staff above")
 
 
 # truths (U2): every part "Hide if empty: always", empty staves hidden except in the first system
@@ -637,6 +669,46 @@ def _combine(group: str, files: list[tuple[str, Path]], dest: Path, cfg: dict, h
                             "between parts and filled them; saved with -f)")
         except Exception as e:  # noqa: BLE001
             LOG.error(f"{mscz.name} FAILED {type(e).__name__}: {e}")
+
+
+SCORES_DIR = "all_musescore"      # results/<show>/all_musescore/: the newest score of every song in one folder
+
+
+@contextmanager
+def publishing(folder: Path, name: str | None):
+    """Copy the combined.mscz the block writes into the song folder to SCORES_DIR/<name>.mscz. A file there that is
+    not our last copy (corrected by hand) is kept under a dated name."""
+    new = folder / "combined.mscz"
+    target = folder.parent / SCORES_DIR / f"{name}.mscz"
+    edited = target.exists() and not (new.exists() and filecmp.cmp(new, target, shallow=False))
+    before = new.stat().st_mtime_ns if new.exists() else None
+    yield
+    if not name or not new.exists() or new.stat().st_mtime_ns == before:      # a sample; no MuseScore
+        return
+    target.parent.mkdir(exist_ok=True)
+    if edited:
+        kept = target.with_name(f"{name}.{time.strftime('%Y%m%d-%H%M%S')}.mscz")
+        target.rename(kept)
+        LOG.warning(f"{target.name} was changed by hand: kept as {kept.name}")
+    shutil.copyfile(new, target)
+    LOG.info(f"-> {target}")
+    if (reviewed := target.with_name(f"{name}_aireview.mscz")).exists():
+        LOG.info(f"{reviewed.name} is from an older score now: run review_song.py again")
+
+
+def publish_run(cfg: dict, project: str, run: str, songs=None) -> None:
+    """Make a reassembled and combined run the latest one: its files go into results/<show>/<song>/ and SCORES_DIR."""
+    root, groups, jobs, _ = project_jobs(cfg, project, songs)
+    for g in groups:
+        src = root / "runs" / run / g
+        if not (src / "combined.mscz").exists():
+            LOG.error(f"{g}: no {src / 'combined.mscz'}, nothing published")
+            continue
+        with publishing(root / g, next(j.score_name for j in jobs if j.group == g)):
+            for f in [*src.glob("*.musicxml"), *src.glob("*.mscz"), *src.glob(f"{VOTE_DIR}/*.musicxml")]:
+                to = root / g / f.relative_to(src)
+                to.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(f, to)
 
 
 def combine_run(cfg: dict, project: str, run: str, songs=None) -> None:

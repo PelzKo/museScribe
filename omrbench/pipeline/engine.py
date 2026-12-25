@@ -626,11 +626,6 @@ class Pipeline(Engine):
         if sample.meta.get("words") == "drop":
             # R12: a book whose truths carry no expression text (Anastasia keyboards: patches, cue labels)
             LOG.info(f"words: drop: {sum(musicxml.drop_words(r) for r in [score, *(files or {}).values()])} removed")
-        if plain_text := sample.meta.get("plain_text"):
-            # workbook `plainText`: lyrics sung together are printed in the first voice only
-            # the score and the Voices file hold the same voices: report the larger count, not the last file's
-            n = max(musicxml.dedup_lyrics(root, plain_text) for root in [score, *(files or {}).values()])
-            LOG.info(f"plainText: lyrics dropped in {n} bar(s) of later voices")
         if not scan:
             for root in [score, *(files or {}).values()]:
                 for p in root.findall("part"):

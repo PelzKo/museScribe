@@ -440,30 +440,64 @@ def _starts(part: etree._Element):
                 pos += Fraction(int(el.findtext("duration") or 0), div)
 
 
-def dedup_lyrics(root: etree._Element, labels: list[str]) -> int:
-    """Workbook `plainText`: a bar whose lyrics (onset, duration, text of every lyric note) equal those of an
-    earlier listed part in score order loses its lyrics; partial matches keep both. Returns bars cleared."""
-    want = {_norm_text(x) for x in labels}
-    names = {sp.get("id"): _norm_text(sp.findtext("part-name") or "") for sp in root.iterfind("part-list/score-part")}
-    seen: list[dict[int, tuple]] = []
-    cleared = 0
-    for p in root.findall("part"):
-        if names.get(p.get("id")) not in want:
-            continue
-        bars: dict[int, list] = {}
-        for bi, pos, n in _starts(p):
-            if n.find("lyric") is not None:
-                text = " ".join(_norm_text(t.text or "") for t in n.iterfind("lyric/text"))
-                bars.setdefault(bi, []).append((pos, n.findtext("duration"), text, n))
-        mine = {bi: tuple(x[:3] for x in v) for bi, v in bars.items()}
-        for bi, key in mine.items():
-            if any(s.get(bi) == key for s in seen):
-                for *_, n in bars[bi]:
-                    for ly in n.findall("lyric"):
-                        n.remove(ly)
-                cleared += 1
-        seen.append(mine)
-    return cleared
+def dedup_lyrics(parts: list[etree._Element]) -> int:
+    """A syllable several singers have at the same time stays in the uppermost staff only (house rule, user 2026-12-25;
+    the truth of Anastasia 4 does it syllable by syllable). `parts` from the top down. Returns syllables removed."""
+    seen: set[tuple] = set()
+    removed = 0
+    for p in parts:
+        mine = [((bi, pos, " ".join(_norm_text(t.text or "") for t in n.iterfind("lyric/text"))), n)
+                for bi, pos, n in _starts(p) if n.find("lyric") is not None]
+        for key, n in mine:
+            if key in seen:
+                for ly in n.findall("lyric"):
+                    n.remove(ly)
+                removed += 1
+        seen |= {k for k, _ in mine}
+    return removed
+
+
+def _sung_marks(part: etree._Element) -> dict[tuple, list]:
+    """(bar, beat, what) -> elements of the dynamics, words and hairpins (a hairpin with its end) of a singer."""
+    out: dict[tuple, list] = {}
+    opened: dict[str, tuple] = {}
+    div = 1
+    for bi, m in enumerate(part.findall("measure")):
+        pos = Fraction(0)
+        for el in m:
+            if el.tag == "attributes" and el.findtext("divisions"):
+                div = int(el.findtext("divisions"))
+            elif el.tag in ("backup", "forward") or el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+                d = Fraction(int(el.findtext("duration") or 0), div)
+                pos += -d if el.tag == "backup" else d
+            elif el.tag == "direction":
+                at = pos + Fraction(int(el.findtext("offset") or 0), div)
+                for dy in el.iterfind("direction-type/dynamics"):
+                    out.setdefault((bi, at, " ".join(_dyn_token(x) for x in dy)), []).append(dy)
+                for w in el.iterfind("direction-type/words"):
+                    out.setdefault((bi, at, _norm_text(w.text or "")), []).append(w)
+                for w in el.iterfind("direction-type/wedge"):
+                    if w.get("type") != "stop":
+                        opened[w.get("number", "1")] = (bi, at, w)
+                    elif w.get("number", "1") in opened:
+                        b0, a0, start = opened.pop(w.get("number", "1"))
+                        out.setdefault((b0, a0, start.get("type"), bi, at), []).extend([start, w])
+    return out
+
+
+def dedup_sung_marks(upper: list[etree._Element], men: etree._Element) -> int:
+    """The men's staff gets a dynamic, hairpin or word only where it differs from the staves above it (user
+    2026-12-25). Returns the marks removed."""
+    above = {k for p in upper for k in _sung_marks(p)}
+    same = [els for k, els in _sung_marks(men).items() if k in above]
+    for el in (x for els in same for x in els):
+        kind = el.getparent()
+        kind.remove(el)
+        if not len(kind) and (d := kind.getparent()) is not None:
+            d.remove(kind)
+            if d.find("direction-type") is None:
+                d.getparent().remove(d)
+    return len(same)
 
 
 def share_fermatas(parts: list[etree._Element], bars: int | None = None) -> int:
@@ -619,14 +653,15 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
         nbooks += any(p in voters for p in b)
         for k in mine:
             votes[k] = votes.get(k, 0) + 1
-    # one printed double barline at a cut stands before its empty bars in some books and after them in others (5B)
+    # one printed double barline at a cut stands before its empty bars in some books and after them in others (5B):
+    # it belongs to the last bar before the cut (user 2026-12-25)
     silent = {i for i in range(common) if not any(n.find("rest") is None for p in voters for n in p.findall("measure")[i].iter("note"))}
     doubles = sorted(i for i, mark in votes if mark == "double")
     at = None
     for i in doubles:
         if at is not None and silent.issuperset(range(at + 1, i + 1)):
-            few, i = sorted((at, i), key=lambda j: votes[j, "double"])
-            votes[i, "double"] += votes.pop((few, "double"))
+            votes[at, "double"] += votes.pop((i, "double"))
+            i = at
         at = i
     keep = {k for k, n in votes.items() if n >= 0.45 * nbooks}     # R27: 6 of 13 books (song 4) count
     # R27: a kept repeat start without an end before the next start gets the end most books have there

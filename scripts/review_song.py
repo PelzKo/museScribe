@@ -11,9 +11,10 @@ python scripts/review_song.py <show> --open                    every song withou
        [--fresh]                      ask again for pages that have an answer
        [--tag NAME] [--model M] [--effort E] [--jobs 6]
 
-Reads results/<show>/<song>/combined.mscz, writes combined_checked.mscz next to it and review/oneshot/report.md
-(what changed and what to look at, part by part). With --tag everything stays in review/oneshot-NAME/ (experiments).
-combined.mscz is never changed; a combined_checked.mscz that was edited by hand is kept under a new name.
+Reads results/<show>/all_musescore/<number>_<title>.mscz, writes <number>_<title>_aireview.mscz next to it and
+results/<show>/<song>/review/oneshot/report.md (what changed and what to look at, part by part). With --tag everything
+stays in review/oneshot-NAME/ (experiments). The score that is read is never changed; an _aireview.mscz that was edited
+by hand is kept under a new name.
 Answers are kept per call: after a stop or a limit, run the same command again and it goes on.
 How it works, costs, rules: docs/REVIEW.md. The reader sees only the page images and our staves as text, never the repo.
 """
@@ -44,7 +45,7 @@ import review_image as I  # noqa: E402
 import review_lint as L  # noqa: E402
 import review_tool as T  # noqa: E402
 from omrbench import config, musicxml, project  # noqa: E402
-from omrbench.transcribe import output_names, parse_pages, part_labels, staff_order  # noqa: E402
+from omrbench.transcribe import SCORES_DIR, output_names, parse_pages, part_labels, staff_order  # noqa: E402
 
 MODEL = {"codex": ("gpt-6.1-terra", "high"), "claude": ("claude-sonnet-5-6", "medium")}
 CODEX_STOP = 90      # % of the 5-hour window: do not start another song
@@ -171,7 +172,7 @@ def plan(proj, song, results, mscx):
     score = T._score(mscx)
     parts = score.findall("Part")
     if len(parts) != len(order):
-        raise SystemExit(f"{song.id}: combined.mscz has {len(parts)} parts, the song folder's files {len(order)}: "
+        raise SystemExit(f"{song.id}: the score has {len(parts)} parts, the song folder's files {len(order)}: "
                          "combine it again (omrbench transcribe)")
     measures = {int(s.get("id")): s.findall("Measure") for s in score.findall("Staff")}
     books, n = {}, 0
@@ -614,7 +615,7 @@ def save_checked(work, target, state):
 
 def review(proj, song, args, results):
     folder = results / proj.name / song.id
-    source = folder / "combined.mscz"
+    source = results / proj.name / SCORES_DIR / f"{song.score_name}.mscz"
     if not source.exists():
         print(f"{song.id}: no {source}, skipped")
         return False
@@ -628,7 +629,7 @@ def review(proj, song, args, results):
         books = [b for b in plan(proj, song, results, mscx) if not args.books or b.part.name in args.books]
         sheet = project.read_workbook(proj.workbook)[song.id]["settings"]
         if args.plan:
-            jobs = make_jobs(books, mscx, out, proj.name, song.id, sheet.get("letters"))
+            jobs = make_jobs(books, mscx, out, proj.name, song.id, sheet)
             for b in books:
                 print(f"{song.id} | {b.part.name} | " + "; ".join(j.where for j in jobs if j.book is b)
                       + ("" if b.index else " (no bar index: whole pages)") + f"\n    {describe(b, proj.name)}")
@@ -636,7 +637,7 @@ def review(proj, song, args, results):
             return True
         plain = ",".join(s.name for b in books for s in b.staves if s.plain)
         safe_fixes(mscx, plain)
-        jobs = make_jobs(books, mscx, out, proj.name, song.id, sheet.get("letters"), lint(mscx, plain))
+        jobs = make_jobs(books, mscx, out, proj.name, song.id, sheet, lint(mscx, plain))
         todo = [] if args.apply else [j for j in jobs if args.fresh or not j.answered()]
         print(f"{proj.name} {song.id}: {len(jobs)} calls, {sum(j.answered() for j in jobs)} answered before", flush=True)
         before = U.both()
@@ -657,7 +658,7 @@ def review(proj, song, args, results):
         bars = to_check(books, done, refused + bad, last)
         findings = lint(base / "work" / "combined.mscx", plain)
         colour_bars(base / "work" / "combined.mscx", books, bars)
-        target = out / "combined_checked.mscz" if args.tag else folder / "combined_checked.mscz"
+        target = out / "combined_checked.mscz" if args.tag else source.with_name(f"{song.score_name}_aireview.mscz")
         save_checked(base / "work", target, out / "checked.sha256")
         cost = cost_lines(tokens(have), before if todo else {}, after)
         text = report(f"Review of {proj.name.capitalize()} {song.id}, {song.title}", books, have, failed, done,

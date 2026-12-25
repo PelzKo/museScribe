@@ -29,8 +29,7 @@ Song sheet layout (sheets whose name starts with "_" are ignored):
                in the output and in the truth it is scored against. A piano reduction lists truth
                part names and / or voice labels instead ("Männer, Men"): listed labels and labels
                mapped only to listed truth parts get it. (optional column; was `plain` before 2026-11-01)
-  plainText    voice labels / truth parts whose shared lyrics are printed only in the first of them
-               (not read yet: docs/IMPROVEMENTS.md R22)
+  plainText    not used any more: shared lyrics stay in the uppermost singer of every song (transcribe.dedup_singers)
   notes        ignored
 
   A4.. "time" <printed bar: time, ...> "1: 4/4, 68: 2/4, 69: 4/4" (optional; lettered bars "72A: 3/4",
@@ -78,6 +77,14 @@ class Song:
     errors: list[str] = field(default_factory=list)   # rows that could not be resolved
     unfinished: list[str] = field(default_factory=list)   # truth parts not hand-corrected yet
     truth_files: list[Path] = field(default_factory=list)   # all of B2; `truth` is the first
+
+    @property
+    def score_name(self) -> str:
+        """File name of the song's score without the ending: 4A, 'Underscore after "A rumor in St. Petersburg"'
+        -> 04a_Underscore_after_A_rumor_in_St_Petersburg."""
+        number, letter = re.match(r"(\d*)(.*)", self.id).groups()
+        words = re.sub(r"\W+", "_", re.sub(r"['’‘`\".“”„]", "", self.title)).strip("_")
+        return "_".join(x for x in (number.zfill(2) + letter.lower(), words) if x)
 
 
 @dataclass
@@ -153,8 +160,11 @@ def part_meta(row: dict, show: dict, ctx: dict) -> dict:
                    for k, x in library.items()}
     if len(entries) == 1 and not drums:
         name, own = entries[0]
-        if t := {**(library.get(name) or {}), **own}.get("transpose"):
+        played = {**(library.get(name) or {}), **own}
+        if t := played.get("transpose"):
             meta["transpose"] = t
+        if played.get("german") and "german" in meta:      # a song on tenor sax only: not the book's usual clarinet
+            meta.update({k: played[k] for k in ("german", "sound", "ms_name") if k in played})
     elif entries:
         meta["instruments"] = [_instrument(n, library, own) for n, own in entries]
         if not drums and not extra.get("doubling"):
@@ -250,6 +260,21 @@ def letter_list(spec: str) -> list[tuple[int, str]]:
     return sorted(out)
 
 
+def bar_labels(settings: dict, n: int) -> list[str]:
+    """The printed number of each of the n output bars, from the sheet's `letters` and `time` rows: "0" = pickup bar,
+    "72A" = lettered bar. Only bars with a plain number are counted in the score (house rule, user 2026-12-25)."""
+    extra: dict[int, list[str]] = {}
+    for num, letter in letter_list(settings.get("letters") or ""):
+        extra.setdefault(num, []).append(f"{num}{letter}")
+    out = ["0"] if any(b == 0 and not c for b, c, _ in bar_map(settings.get("time") or "")) else []
+    out += extra.get(0, [])
+    k = 0
+    while len(out) < n:
+        k += 1
+        out += [str(k), *extra.get(k, [])]
+    return out[:n]
+
+
 def find(data_dir: Path, name: str) -> Path | None:
     """The show folder for a name ("anastasia") or a path (folder or its show.yaml)."""
     for p in (Path(name), Path(data_dir) / name):
@@ -297,8 +322,6 @@ def load(folder: Path) -> Project:
                         [n for n, _ in split_instruments_cell(row["instruments"])])
             if row["plainarticulation"]:
                 plain_row(part, row["plainarticulation"])
-            if row["plaintext"]:
-                part.meta["plain_text"] = [x.strip() for x in row["plaintext"].split(",") if x.strip()]
             song.parts.append(part)
         songs[sid] = song
     return Project(folder.name, folder, show, workbook, pdfs, songs)

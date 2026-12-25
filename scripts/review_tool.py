@@ -24,7 +24,7 @@ from pathlib import Path
 
 from lxml import etree
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 
 MS = "/mnt/c/Program Files/MuseScore 4/bin/MuseScore4.exe"
 
@@ -249,32 +249,10 @@ def _lyrics(chord):
     return out
 
 
-def labels(letters):
-    """Workbook `letters` ('49A-B, 132A-C') -> {ordinal bar: printed label} for the bars after which lettered bars
-    follow: 49A-B makes ordinal 50 = 49A, 51 = 49B, 52 = 50, ..."""
-    extra = {}
-    for spec in (letters or "").replace(";", ",").split(","):
-        spec = spec.strip()
-        if not spec:
-            continue
-        n = int("".join(ch for ch in spec if ch.isdigit()))
-        a, _, z = spec[len(str(n)):].partition("-")
-        extra[n] = [chr(c) for c in range(ord(a), ord(z or a) + 1)]
-    out, printed, i = {}, 0, 0
-    while i < 10 ** 4:
-        printed += 1
-        i += 1
-        out[i] = str(printed)
-        for ch in extra.get(printed, []):
-            i += 1
-            out[i] = f"{printed}{ch}"
-        if printed > 2000:
-            break
-    return out
-
-
 def dump(path, ids, bars=None, letters=None):
+    """`letters`: the workbook's `letters` cell, or the song's settings (with `time`, which shows a pickup bar)."""
     import review_edit as E
+    from omrbench.project import bar_labels
     root = etree.parse(str(path)).getroot().find("Score")
     trans, drums, n = {}, {}, 0
     for p in root.findall("Part"):
@@ -284,7 +262,8 @@ def dump(path, ids, bars=None, letters=None):
             trans[str(n)] = int(p.findtext("Instrument/transposeChromatic") or 0)
             drums[str(n)] = kit
     ranges = _ranges(bars)
-    lab = labels(letters) if letters else {}
+    settings = letters if isinstance(letters, dict) else {"letters": letters}
+    lab = dict(enumerate(bar_labels(settings, max(len(s.findall("Measure")) for s in root.findall("Staff"))), 1))
     for sid in str(ids).split(","):
         staff = root.find(f"Staff[@id='{sid}']")
         print(f"== staff {sid} ({'drum set: instrument names' if drums[sid] else 'written pitch'}; "

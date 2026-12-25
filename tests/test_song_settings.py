@@ -261,6 +261,9 @@ def test_german_names_take_the_book_number():
     ins = part_meta(row, show, {})["instruments"]
     assert [i["german"] for i in ins] == ["Klarinette in B 2", "Oboe"]
     assert part_meta({**row, "instruments": "Clarinet"}, show, {})["german"] == "Klarinette in B 2"
+    show["parts"] = {"Reed 2": {"german": "Reed", "sound": "r"}}        # the book's name gives way to a song's only instrument
+    assert part_meta({**row, "instruments": "Oboe"}, show, {})["german"] == "Oboe"
+    assert part_meta(row, show, {})["german"] == "Reed"
     root = etree.fromstring("<score-partwise><part-list><score-part id='P1'><part-name>Clarinet</part-name>"
                             "</score-part></part-list><part id='P1'/></score-partwise>")
     set_sounds(root, {"Clarinet": ins[0]})
@@ -415,6 +418,26 @@ def test_two_staves_of_one_label_and_a_drum_staff_among_the_singers():
     assert list(parts("EC", {(0, 0): [(0, "SAM")], (1, 0): [(0, "SAM")], (0, 1): [(2, "MOLLY")]})) == ["Sam", "Sam 2", "Molly"]
     duet = {(0, 0): [(0, "SAM")], (1, 0): [(0, "SAM & MOLLY")], (0, 1): [(0, "MOLLY")]}
     assert parts("EC", duet) == {"Sam": ["C", "C"], "Sam 2": ["E"], "Molly": ["E", "C"]}     # his own line and the duet's
+
+
+def test_a_group_label_on_two_staves_gives_each_singer_one_of_them():
+    from types import SimpleNamespace as NS
+    from lxml import etree
+    from omrbench.pipeline import bars as B
+    system = NS(page=1, stacks=[], piano_group=None, logical={0: 1, 1: 2}, groups=lambda: [0, 1], cue_groups=set())
+    p = A.SysPlan(system, 0, n=1, times=[("4", "4")])
+    p.chosen = {i: [B.Bar([etree.fromstring(f"<note><pitch><step>{s}</step><octave>5</octave></pitch><duration>4</duration>"
+                                            "<voice>1</voice></note>")], "crop")] for i, s in enumerate("CE")}
+    p.singers = {(0, 0): [(0, "ALL")], (1, 0): [(0, "ALL")]}
+    parts, _, _ = A.build_vocal_parts([p], 1, A.Stats(), groups={"All": ["Women", "Men"]})
+    assert {q.name: q.bars[0].notes()[0].findtext("pitch/step") for q in parts} == {"Women": "C", "Men": "E"}
+
+
+def test_printed_bar_labels():
+    from omrbench.project import bar_labels
+    assert bar_labels({"letters": "2A-B, 4C"}, 8) == ["1", "2", "2A", "2B", "3", "4", "4C", "5"]
+    assert bar_labels({"letters": "0A-B", "time": "0A: 3/4, 2: 2/2"}, 4) == ["0A", "0B", "1", "2"]
+    assert bar_labels({"time": "0: 1/4, 1: 4/4"}, 3) == ["0", "1", "2"]
 
 
 def test_singers_keep_their_staff_when_empty_staves_are_hidden():
