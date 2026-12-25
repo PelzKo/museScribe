@@ -2321,9 +2321,16 @@ def recounts(plans: list[SysPlan], surplus: list[tuple[int, int, int]]) -> dict[
         w = [st.right - st.left for st in p.system.stacks]
         return len(w) == p.counts[0] >= 3 and w[-1] < 0.35 * sorted(w[:-1])[len(w) // 2 - 1]
 
+    def missed(p: SysPlan) -> bool:
+        """Audiveris' bars leave room for one more: one is far wider than the others, or they stop before the line's end."""
+        w = [st.right - st.left for st in p.system.stacks]
+        usual = sorted(w[1:] or w)[(len(w[1:] or w) - 1) // 2] if w else 0
+        return usual > 0 and (max(w) >= 1.5 * usual
+                              or max(s.right for s in p.system.staves) - p.system.stacks[-1].right >= 0.5 * usual)
+
     out = {}
     for first, last, d in surplus:
-        open_ = [k for k in range(first, last + 1) if k not in out and plans[k].counts]
+        open_ = [k for k in range(first, last + 1) if k not in out and plans[k].counts and (d > 0 or missed(plans[k]))]
         hits = [k for k in open_ if plans[k].counts[0] - d in plans[k].counts[1]] or \
             [k for k in open_ if d == 1 and narrow(plans[k])]
         if len(hits) == 1:
@@ -2500,6 +2507,15 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
     chain = refined
     on_chain = set(chain)
 
+    # a line with more or fewer bars than Audiveris has barlines only guesses where its bars are: its numbers do not
+    # count when they contradict the lines before and after it by the same amount (Anastasia 17 Trombone 37-40)
+    for k, p in enumerate(plans):
+        own = [t for t in chain if flat[min(obs[t].j, len(flat) - 1)][0] == k and obs[t].kind != "end"]
+        i = chain.index(own[0]) if own else 0
+        after = chain[i + len(own):i + len(own) + 1]
+        if own and after and p.counts and p.counts[0] != len(p.system.stacks) and len({obs[t].offset for t in own}) == 1 \
+                and obs[own[0]].offset != (obs[chain[i - 1]].offset if i else base) == obs[after[0]].offset:
+            chain = [t for t in chain if t not in own]
     steps = []          # (anchor obs, previous offset, previous anchor j)
     prev_off, prev_j = base, -1
     for t in chain:

@@ -513,7 +513,9 @@ class Pipeline(Engine):
             # missing bars of a drum book: homr counts them, but Audiveris' bars and a rest are less work than its drums
             if fresh and (fix := A.recounts(plans, [t for t in stats.surplus or [] if t[2] > 0 or sample.score_type != "drums"])):
                 again = self.assemble(sample, fresh[0], books, fresh[1], fresh[2], workdir, recount=fix)
-                if sum(abs(d) for *_, d in fresh[2].surplus or []) < sum(abs(d) for *_, d in stats.surplus):
+                shrinks = any(n < plans[k].counts[0] for k, n in fix.items())       # then the bars too many must get fewer
+                if all(sum(size(d) for *_, d in fresh[2].surplus or []) < sum(size(d) for *_, d in stats.surplus)
+                       for size in (abs, *([lambda d: max(d, 0)] if shrinks else []))):
                     LOG.info("bar counts settled by the printed numbers: " + ", ".join(
                         f"{where(systems, k)} {n} bars" for k, n in fix.items()))
                     return again

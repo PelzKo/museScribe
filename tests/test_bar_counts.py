@@ -14,19 +14,22 @@ def test_counted_from_the_numbers_at_two_system_starts():
 
 
 def test_recount_takes_the_one_system_that_explains_the_surplus():
-    def plan(n, others, widths=None):
+    def plan(n, others, widths=None, right=None):
         stacks, x = [], 0
         for w in widths or [400] * n:
             stacks.append(NS(left=x, right=x + w))
             x += w
-        return NS(counts=(n, frozenset({n, *others})), system=NS(stacks=stacks))
+        return NS(counts=(n, frozenset({n, *others})), system=NS(stacks=stacks, staves=[NS(right=right or x)]))
 
     assert A.recounts([plan(4, []), plan(5, [4]), plan(3, [])], [(0, 2, 1)]) == {1: 4}
     assert A.recounts([plan(5, [4]), plan(5, [4])], [(0, 1, 1)]) == {}       # two could: leave it
     # both readers took the key signature at the line end for a bar
     assert A.recounts([plan(4, []), plan(5, [], [400, 380, 410, 390, 90])], [(0, 1, 1)]) == {1: 4}
     assert A.recounts([plan(5, [], [400, 380, 410, 390, 90])], [(0, 0, 2)]) == {}
-    assert A.recounts([plan(4, []), plan(2, [2, 3]), plan(4, [4])], [(0, 2, -1)]) == {1: 3}  # a missed barline (Anastasia 19)
+    # a missed barline: inside (Anastasia 8) or before the line's end (19); no room for one more: another cause (28)
+    assert A.recounts([plan(4, []), plan(3, [4], [600, 400, 900]), plan(4, [4])], [(0, 2, -1)]) == {1: 4}
+    assert A.recounts([plan(3, [4], [600, 400, 450], right=1900)], [(0, 0, -1)]) == {0: 4}
+    assert A.recounts([plan(3, [4], [600, 500, 450])], [(0, 0, -1)]) == {}
 
 
 def test_bar_number_belongs_to_the_nearest_barline():

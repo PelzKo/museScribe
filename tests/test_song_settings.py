@@ -321,6 +321,12 @@ def test_a_bar_too_many_is_found_by_the_printed_numbers():
     plans = [plan(0, [9, 9, 2], {}, lettered={0: (0, "A"), 1: (0, "B")}), plan(1, [9, 9], {0: 1, 1: 2})]
     A.align_bars(plans, 1, A.Stats(), letters=[(0, "A"), (0, "B")], pickup=False)
     assert plans[0].n == 2 and plans[1].n == 2
+    # 17 Trombone: five bars on Audiveris' four, so the line's numbers sit at the wrong bars; the lines around it agree
+    plans = [plan(0, [9, 9], {0: 1, 1: 2}), plan(1, [9] * 5, {2: 4, 3: 5, 4: 6}, rests=[0]), plan(2, [9, 9], {0: 8, 1: 9})]
+    plans[1].counts, plans[1].system.stacks = (5, frozenset({4, 5})), [NS(left=x, right=x + 9) for x in range(0, 36, 9)]
+    A.align_bars(plans, 1, A.Stats())
+    assert [p.n for p in plans] == [2, 5, 2]
+    assert [b.rest_only for b in plans[1].chosen[0]] == [True] + [False] * 4      # none dropped here, none added after it
     # 26 Drums: one bar more than two printed numbers leave room for
     plans = [plan(0, [9] * 5, {0: 1, 1: 2, 3: 3, 4: 4})]
     A.align_bars(plans, 1, A.Stats())
