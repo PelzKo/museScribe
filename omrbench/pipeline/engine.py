@@ -486,6 +486,8 @@ class Pipeline(Engine):
             TR.place(plans, TR.read(workdir / "audiveris" / "out"), stats)
         A.reader_agreement(plans, pages)        # D9: R42 keeps a lone dynamic two readers agree on
         A.patch_octaves(plans, stats)
+        if repairs and not scan:
+            A.exact_counts(plans, SL.read_counts(sample.pdf, pages))
         if repairs:
             A.expand_multirests(plans, crop_bars, D, stats)
         if repairs and self.cfg.get("align_bar_numbers", True):

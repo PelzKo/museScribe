@@ -230,6 +230,22 @@ def test_time_sigs_on_staff_lines():
     assert SL._time_sigs(chars, st) == [(50, ("4", "4")), (200, ("12", "8"))]
 
 
+def test_drawn_rest_counts_replace_the_ocr_ones():
+    # Ghost 13 Trumpet: "16" over a multi-bar rest, read as 10 by the OCR; "4" is a time signature on the staff
+    from types import SimpleNamespace as NS
+    st = [100, 105, 110, 115, 120]
+    chars = [(50, 105, 4, "4"), (50, 115, 4, "4"), (148, 95, 4, "1"), (152, 95, 4, "6"), (248, 95, 4, "2"), (300, 60, 4, "9")]
+    counts = SL._counts(chars, st)
+    assert counts == [(152, 16), (250, 2)]
+    plan = A.SysPlan(NS(page=1, staves=[NS(top=100, interline=5)]), 0, n=3, xs=[(60, 100), (100, 250), (250, 400)],
+                     mr={0: ("count", 7, 7), 1: ("count", 10, 10), 2: ("range", 5, 9)}, evidence=[(152, "count", 10, 10)])
+    A.exact_counts([plan], {1: [(100, x, n) for x, n in counts]})
+    assert plan.mr == {1: ("count", 16, 16), 2: ("range", 5, 9)}        # the "2" over a barline: a two-bar repeat
+    assert plan.evidence == [(152, "count", 16, 16)]
+    A.exact_counts([plan], {})                                          # a scan: untouched
+    assert plan.mr[1] == ("count", 16, 16)
+
+
 def test_dynamics_glyphs_merge_into_one_token():
     from types import SimpleNamespace as NS
     from omrbench.pipeline import vector

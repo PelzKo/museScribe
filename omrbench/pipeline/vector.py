@@ -572,6 +572,16 @@ def _time_sigs(chars: list[tuple[float, float, float, str]], st: list[float]) ->
             for d0, d1, den in dens if abs((x0 + x1) - (d0 + d1)) / 2 < sp]
 
 
+def _digits(pdf_page) -> list[tuple[float, float, float, str]]:
+    """Full-size music-font digits (x, baseline, width, char): time signatures and multi-rest counts."""
+    spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]
+             if sp["font"].split("+")[-1].startswith(("Maestro", "EngraverFontSet"))
+             and "Times" not in sp["font"] and "Percussion" not in sp["font"]]
+    big = max((sp["size"] for sp in spans), default=0)
+    return [(c["bbox"][0], c["origin"][1], c["bbox"][2] - c["bbox"][0], c["c"]) for sp in spans
+            if sp["size"] > 0.9 * big for c in sp["chars"] if c["c"].isdigit()]
+
+
 def read_systems(pdf_page, page) -> list[tuple[float, list[tuple[float, float]], list]]:
     """(staff top, [(left, right) of every printed bar], [(x, time signature)]) of each staff, in the
     coordinates of `page`: the exact bar count, bar x ranges and printed times of a born-digital page."""
@@ -588,13 +598,7 @@ def read_systems(pdf_page, page) -> list[tuple[float, list[tuple[float, float]],
                     vlines.append((a.x, min(a.y, b.y), max(a.y, b.y)))
         if d["type"] == "f" and r.height > 4 * r.width:
             vlines.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
-    # full-size music-font digits (x, baseline, width, char): time signatures and multi-rest counts
-    spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]
-             if sp["font"].split("+")[-1].startswith(("Maestro", "EngraverFontSet"))
-             and "Times" not in sp["font"] and "Percussion" not in sp["font"]]
-    big = max((sp["size"] for sp in spans), default=0)
-    chars = [(c["bbox"][0], c["origin"][1], c["bbox"][2] - c["bbox"][0], c["c"]) for sp in spans
-             if sp["size"] > 0.9 * big for c in sp["chars"] if c["c"].isdigit()]
+    chars = _digits(pdf_page)
     out = []
     for st in _staves(hlines):
         left = min(x0 for x0, _, y in hlines if abs(y - st[0]) < 0.2)
@@ -620,6 +624,36 @@ def read_all_systems(pdf, pages: list) -> dict[int, list]:
         out = {pages[i].number: read_systems(p, pages[i]) for i, p in enumerate(doc)
                if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"}
     return out if any(len(xs) > 1 for staves in out.values() for _, xs, _ in staves) else {}
+
+
+def _counts(chars: list[tuple[float, float, float, str]], st: list[float]) -> list[tuple[float, int]]:
+    """(x centre, number) of the bar counts over staff `st` ("16" over a multi-bar rest, "2" over a two-bar
+    repeat): music-font digits with their baseline up to three spaces above the top line."""
+    sp = (st[4] - st[0]) / 4
+    out: list[list] = []
+    for x, _, w, c in sorted(c for c in chars if st[0] - 3 * sp < c[1] < st[0]):
+        if out and x - out[-1][1] < sp / 2:
+            out[-1][1:] = [x + w, out[-1][2] + c]
+        else:
+            out.append([x, x + w, c])
+    return [((x0 + x1) / 2, int(t)) for x0, x1, t in out if int(t) > 1]
+
+
+def read_counts(pdf, pages: list) -> dict[int, list[tuple[float, float, int]]]:
+    """Page.number -> (staff top, x centre, bars) of the counts printed over multi-bar rests, vector pages only."""
+    import pymupdf as fitz
+
+    from ..pdfkind import classify_page
+    from ..rasterize import FITZ_LOCK
+    out = {}
+    with FITZ_LOCK, fitz.open(pdf) as doc:
+        for i, p in enumerate(doc):
+            if i >= len(pages) or not p.get_fonts() or classify_page(p, i + 1).kind != "vector":
+                continue
+            sx = pages[i].width / p.rect.width if p.rect.width else 1.0
+            chars = _digits(p)
+            out[pages[i].number] = [(st[0] * sx, x * sx, n) for st in _staves(_drawings(p)[0]) for x, n in _counts(chars, st)]
+    return out
 
 
 def read_heads(pdf, pages: list) -> dict[int, list[tuple[float, float]]]:
