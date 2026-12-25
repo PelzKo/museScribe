@@ -19,6 +19,7 @@ FLAGS = {"j": 1, "J": 1, "r": 2, "R": 2}
 DIAMOND = {c for c, shape in SL.HEAD_SHAPES.items() if shape == "diamond"}         # half with a stem, else whole
 HALF, WHOLE = set("˙") | DIAMOND, set("w")
 HEADS = set("œ¿") | HALF | WHOLE
+SLASHES = set("Û’")         # with a stem; a beat without one
 TYPES = {F(4): "whole", F(2): "half", F(1): "quarter", F(1, 2): "eighth", F(1, 4): "16th", F(1, 8): "32nd"}
 STEPS = "CDEFGAB"
 
@@ -66,20 +67,24 @@ def read_bar(heads, rests, glyphs, stems, shapes, top: float, sp: float, length:
         right = g[0] + g[2]
         return any(d[3] == "." and right - 0.5 <= d[0] <= right + reach * sp and abs(d[1] - g[1]) <= rise * sp for d in glyphs)
 
+    # ":" of a repeat barline
+    glyphs = [g for g in glyphs if g[3] != "." or not any(o[3] == "." and abs(o[0] - g[0]) < 0.5 and abs(abs(o[1] - g[1]) - sp)
+                                                          < 0.2 * sp and abs(o[1] + g[1] - 2 * top - 4 * sp) < 0.4 * sp for o in glyphs)]
     groups: dict = {}
     for h in heads:
-        stem = ("whole", round(h[0]))
+        stem = ("beat" if h[3] == "’" else "whole", round(h[0]))
         if h[3] not in WHOLE:
-            reach = (1.3 if h[3] in "Û’" else 0.6) * sp         # the stem of a slash starts at its end
+            reach = (1.3 if h[3] in SLASHES else 0.6) * sp         # the stem of a slash starts at its end
             near = [s for s in stems if h[0] - 1 <= s[0] <= h[0] + h[2] + 1 and s[1] - reach <= h[1] <= s[2] + reach]
-            if not near and h[3] not in DIAMOND | {"¿"}:
+            if not near and h[3] not in DIAMOND | {"¿", "’"}:
                 return None
             stem = near and min(near, key=lambda s: min(abs(s[0] - h[0]), abs(s[0] - h[0] - h[2]))) or stem
         groups.setdefault(stem, []).append(h)
     evs = []        # (x, duration, voice, heads, width)
     for stem, hs in groups.items():
-        dur, voice = F(4), 0
-        if stem[0] != "whole":
+        # slashes without stems share a bar of their own: halves in 2/2 (9 PianoReduction 127)
+        dur, voice = F(4) if stem[0] == "whole" else length / len(heads) if all(h[3] == "’" for h in heads) and not rests else F(1), 0
+        if stem[0] not in ("whole", "beat"):
             up = min(h[1] for h in hs) - stem[1] > stem[2] - max(h[1] for h in hs)
             voice, end = (1, stem[1]) if up else (2, stem[2])
             flags = max((FLAGS[g[3]] for g in glyphs if g[3] in FLAGS and abs(g[0] - stem[0]) < hs[0][2]
@@ -266,13 +271,14 @@ def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curve
     for i, bar in enumerate(bars):
         l, r = plan.xs[i]
         here = [g for g in glyphs if l <= g[0] * sx < r]
-        heads = [g for g in here if g[3] in HEADS and g[4] >= 0.8 * full]
+        heads = [g for g in here if g[3] in HEADS | SLASHES and g[4] >= 0.8 * full] or \
+            [g for g in here if g[3] in SLASHES]        # small ones over the piano (22 PianoReduction 23)
         rests = [g for g in here if g[3] in RESTS and g[4] >= 0.8 * full]
         length = B.bar_length(plan.times[i], D)
-        if single:              # one-staff parts: only the bars with crosses, which no reader knows (16 Guitar)
-            if not any(h[3] == "¿" for h in heads):
-                continue
-            heads = sorted(heads + [g for g in here if g[3] in "Û’"])     # slashes between them (24 Guitar)
+        # one-staff parts: only the bars with crosses, which no reader knows (16 Guitar), and slashes `place_slashes` left
+        if single and not any(h[3] == "¿" for h in heads) and (not any(h[3] in SLASHES for h in heads) or any(
+                n.findtext("notehead") == "slash" for n in bar.notes())):
+            continue
         evs = read_bar(heads, rests, here, stems, shapes, top, sp, F(length, D)) if heads and length else None
         if evs is None:
             continue
@@ -282,7 +288,9 @@ def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curve
             d = VP.TOP_LINE[clefs[0][3]] - round((h[1] - top) / (sp / 2))
             if d in prev and prev["key"] == key and tied(h, curves, sp):       # not into a new key (1 Violin 58)
                 carried[d] = prev[d]
-        read = [(dur, v, [VP._spell(h, clefs, glyphs, top, sp, carried, key) for h in hs]) for _, dur, v, hs in evs]
+        # a slash stands for the middle line, as in `slash_bar`
+        read = [(dur, v, [VP._spell((h[0], top + 2 * sp, *h[2:]) if h[3] in SLASHES else h, clefs, glyphs, top, sp, carried, key)
+                          for h in hs]) for _, dur, v, hs in evs]
         if any(None in s for _, _, s in read):
             prev = {}
             continue

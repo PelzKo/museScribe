@@ -145,20 +145,22 @@ def place_heads(plans: list, pages: list, pdf) -> int:
                         cols: list[list] = []
                         for g in by_staff.get(k, ()):
                             if l <= g[0] * sx < r:
-                                if cols and g[0] - cols[-1][0][0] <= 1.01 * g[2]:
+                                if cols and g[3] != "’" and g[0] - cols[-1][0][0] <= 1.01 * g[2]:      # "’": wider than a beat
                                     cols[-1].append(g)
                                 else:
                                     cols.append([g])
-                        if not any(g[3] in SL.HEAD_SHAPES for c in cols for g in c):
+                        if not any(g[3] in SL.HEAD_SHAPES or g[3] in "Û’" for c in cols for g in c):
                             continue
                         at: dict[int, list] = {}
                         for on, note in _staff_notes(plan.chosen[gi][i], si):
                             at.setdefault(on, []).append(note)
                         events = [NS(x=c[0][0] * sx, heads=sorted(c, key=lambda g: g[1])) for c in cols]
-                        pairs = zip(events, sorted(at)) if len(at) == len(events) else match_columns(plan, gi, i, si, events, at, page)
-                        for ev, on in pairs:
+                        same = len(at) == len(events)
+                        # slashes with other notes on them: a pattern written out (`continue_patterns`), or a misread bar
+                        known = SL.HEAD_SHAPES | ({"Û": "slash", "’": "slash"} if same else {})
+                        for ev, on in zip(events, sorted(at)) if same else match_columns(plan, gi, i, si, events, at, page):
                             notes = sorted(at[on], key=_step, reverse=True)
-                            shapes = [{**SL.HEAD_SHAPES, "Û": "slash", "’": "slash"}.get(g[3]) for g in ev.heads]
+                            shapes = [known.get(g[3]) for g in ev.heads]
                             if len(shapes) != len(notes):
                                 shapes = shapes[:1] * len(notes) if len(set(shapes)) == 1 else []
                             for note, shape in zip(notes, shapes):

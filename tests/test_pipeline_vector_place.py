@@ -172,6 +172,13 @@ def test_drawn_crosses_and_diamonds_become_note_heads(monkeypatch):
     monkeypatch.setattr(VP.SL, "_staves", lambda h: [[100, 105, 110, 115, 120]])
     assert VP.place_heads([plan], [], None) == 2
     assert [n.findtext("notehead") for n in bar.notes()] == ["x", None, None, "diamond"]     # only the crossed note of the chord
+    # slashes only onto as many notes: a written-out pattern stands over them (4 Guitar 16)
+    glyphs[:] = [(20, 115, 13, "’", 19), (30, 115, 13, "’", 19), (50, 115, 13, "’", 19)]
+    bar.items[:] = [_note("G", 4), _note("E", 5), _note("G", 4)]
+    assert VP.place_heads([plan], [], None) == 3 and all(n.findtext("notehead") == "slash" for n in bar.notes())
+    bar.items[:] = [_note("G", 4) for _ in range(8)]
+    monkeypatch.setattr(VP, "match_columns", lambda plan, gi, i, si, events, at, page: zip(events, sorted(at)))
+    assert VP.place_heads([plan], [], None) == 0
 
 
 def test_a_head_beside_a_chord_finds_its_accidental_left_of_the_chord():

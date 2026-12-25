@@ -265,10 +265,10 @@ def _onset_at(plan: SysPlan, bar: B.Bar, i: int, x: float, length: int | None) -
     return min(ons, key=lambda o: abs(o - raw))
 
 
-def _main_time(song_time: list[tuple[int, str, str]]) -> tuple[str, str]:
-    """The time signature that covers most bars of the song (entries in bar order)."""
+def _main_time(song_time: list[tuple[int, str, str]], song_bars: int | None = None) -> tuple[str, str]:
+    """The time signature that covers most bars of the song (entries in bar order; the last one up to the song's end)."""
     span: Counter = Counter()
-    for (n, _, v), nxt in zip(song_time, song_time[1:] + [(song_time[-1][0] + 1, "", "")]):
+    for (n, _, v), nxt in zip(song_time, song_time[1:] + [((song_bars or song_time[-1][0]) + 1, "", "")]):
         span[v] += max(nxt[0] - n, 1)
     return tuple(span.most_common(1)[0][0].split("/"))
 
@@ -318,7 +318,7 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                  weights: dict | None = None, song_time: list | None = None,
                  vector_bars: dict | None = None, perc_crop: bool = False,
                  heads: dict | None = None, letters: list | None = None,
-                 recount: dict[int, int] | None = None) -> list[SysPlan]:
+                 recount: dict[int, int] | None = None, song_bars: int | None = None) -> list[SysPlan]:
     """raw: the crop reader's bars as read (no vote with Audiveris, no repairs); Audiveris
     bars only for groups whose crop failed. For comparing readers without homr tuning.
     extra_votes: {system index: bar count} of another layout provider (OLA), one more vote.
@@ -339,7 +339,7 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
     plans: list[SysPlan] = []
     cur_time = None
     allowed = {tuple(v.split("/")) for _, _, v in song_time or ()}
-    main_time = _main_time(song_time) if song_time else None
+    main_time = _main_time(song_time, song_bars) if song_time else None
     # the longest run of each time in the song: a misread carried past it falls back to the main time
     max_run: dict = {}
     for (n0, _, v), (n1, _, _) in zip(song_time or [], (song_time or [])[1:]):

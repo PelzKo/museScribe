@@ -55,6 +55,14 @@ def test_crosses_and_slashes_in_one_bar():
     assert [e[1] for e in VN.read_bar(heads[1:2], [], heads, [], [], TOP, SP, F(4))] == [4]
 
 
+def test_slashes_without_stems_share_the_bar():
+    beats = [_head(x, 110, "’") for x in (10, 40, 70, 100)]
+    assert [e[1] for e in VN.read_bar(beats, [], beats, [], [], TOP, SP, F(4))] == [1] * 4
+    assert [e[1] for e in VN.read_bar(beats[:2], [], beats, [], [], TOP, SP, F(4))] == [2, 2]       # 2/2
+    chord = [_head(5, 105), _head(20, 105)]                 # two quarters, then slashes for the rest of the bar
+    assert [e[1] for e in VN.read_bar(chord + beats[1:3], [], beats, [_up(5, 105), _up(20, 105)], [], TOP, SP, F(4))] == [1] * 4
+
+
 def test_the_box_of_a_long_tie_reaches_away_from_the_head():
     head = _head(50, 110)
     assert VN.tied(head, [(0, 49, 111, 122)], SP) and not VN.tied(head, [(0, 49, 111, 130)], SP)
