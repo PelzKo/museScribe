@@ -431,6 +431,11 @@ def test_a_group_label_on_two_staves_gives_each_singer_one_of_them():
     p.singers = {(0, 0): [(0, "ALL")], (1, 0): [(0, "ALL")]}
     parts, _, _ = A.build_vocal_parts([p], 1, A.Stats(), groups={"All": ["Women", "Men"]})
     assert {q.name: q.bars[0].notes()[0].findtext("pitch/step") for q in parts} == {"Women": "C", "Men": "E"}
+    # a label that names its singers stands for its own staff only: the choir below is one part more (Ghost 9)
+    p.singers = {(0, 0): [(0, "CLARA & LOUISE")]}
+    system.logical = {0: 1, 1: 1}
+    parts, _, _ = A.build_vocal_parts([p], 1, A.Stats())
+    assert {q.name: q.bars[0].notes()[0].findtext("pitch/step") for q in parts} == {"Clara": "C", "Louise": "C", "Clara 2": "E"}
 
 
 def test_printed_bar_labels():

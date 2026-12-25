@@ -3226,10 +3226,13 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
                             continue
                         name = first.get(L, f"Voice {L}")
                     # a duet label ("DOWAGER+ANASTASIA") puts the line into each singer's part; of two staves with
-                    # different notes under one label ("ALL:" = Women, Men) each singer gets one
+                    # different notes under one group label ("ALL:" = Women, Men) each singer gets one. A label that names
+                    # its singers stands for its own staff; the one below is somebody else's (Ghost 9): one part more
                     singers, line = _singers_of(name, known, groups), lines.get((id(p), name, gi), 0)
-                    if line and len(singers) > 1:
+                    if line and len(singers) > 1 and not _DUET.search(name):
                         singers, line = [singers[min(line, len(singers)) - 1]], 1
+                    elif line > 1:
+                        singers = singers[:1]
                     for k, single in enumerate(singers):
                         for nth in count(line or 1):
                             part = voices.setdefault((single, nth), OutPart(
