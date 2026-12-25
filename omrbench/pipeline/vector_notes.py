@@ -13,12 +13,11 @@ from . import bars as B
 from . import vector as SL
 from . import vector_place as VP
 
-# EngraverFontSet glyphs (two codes each: text layers differ); None = a whole-bar rest
-RESTS = {"∑": None, "·": None, "Ó": F(2), "î": F(2), "Œ": F(1), "Î": F(1), "‰": F(1, 2), "ä": F(1, 2),
-         "≈": F(1, 4), "Å": F(1, 4)}
+# EngraverFontSet glyphs; None = a whole-bar rest
+RESTS = {"∑": None, "Ó": F(2), "Œ": F(1), "‰": F(1, 2), "≈": F(1, 4)}
 FLAGS = {"j": 1, "J": 1, "r": 2, "R": 2}
-HALF, WHOLE = set("úÎ˙"), set("w")
-HEADS = set("œÏ") | HALF | WHOLE
+HALF, WHOLE = set("˙"), set("w")
+HEADS = set("œ") | HALF | WHOLE
 TYPES = {F(4): "whole", F(2): "half", F(1): "quarter", F(1, 2): "eighth", F(1, 4): "16th", F(1, 8): "32nd"}
 STEPS = "CDEFGAB"
 

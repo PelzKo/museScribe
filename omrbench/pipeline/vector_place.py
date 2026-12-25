@@ -11,7 +11,7 @@ from . import vocal as V
 
 FONT = "EngraverFontSet"
 TOP_LINE = {"&": 38, "?": 26}           # clef glyph -> diatonic number (C0 = 0) of the top staff line: F5, A3
-ACCIDENTALS = {"b": -1, "#": 1, "n": 0}
+ACCIDENTALS = {"b": -1, "#": 1, "n": 0, "‹": 2}
 SHARPS, FLATS = "FCGDAEB", "BEADGCF"
 
 
@@ -26,8 +26,7 @@ def _pages(pdf, pages: list):
             if i >= len(pages) or not any(f[3].split("+")[-1] == FONT for f in p.get_fonts()) \
                     or classify_page(p, i + 1).kind != "vector":
                 continue
-            spans = [s for b in p.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"]
-                     if s["font"].split("+")[-1] == FONT]
+            spans = [s for s in SL.text_spans(p) if s["font"].split("+")[-1] == FONT]
             glyphs = [(c["bbox"][0], c["origin"][1], c["bbox"][2] - c["bbox"][0], c["c"], s["size"])
                       for s in spans for c in s["chars"]]
             yield p, pages[i], pages[i].width / p.rect.width, glyphs, max((s["size"] for s in spans), default=0)

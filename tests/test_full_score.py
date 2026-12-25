@@ -149,6 +149,16 @@ def test_notes_neither_print_has_go():
     assert rest.find("rest").get("measure") == "yes" and rest.findtext("duration") == str(4 * D)
 
 
+def test_a_singers_cue_in_the_drum_book_goes_when_the_score_has_a_rest():
+    plan, bar = plan_of(note("C", 4))
+    assert FS.place_notes([plan], {(1, 1): []}, {}, D, drums=True) == ({(0, 0, 0)}, set())
+    assert bar.notes()[0].find("rest") is not None
+    plan, bar = plan_of(note("C", 4))
+    bar.notes()[0].remove(bar.notes()[0].find("pitch"))         # a kit note stays, to be checked
+    assert FS.place_notes([plan], {(1, 1): []}, {}, D, drums=True) == (set(), {1})
+
+
+
 def test_a_page_reading_that_does_not_fill_the_bar_loses():
     plan, bar, same = two_bars("".join(note(s, 1) for s in "CDEF"))
     full, short = [chord(n, 1, ("A", 4)) for n in range(4)], [chord(n, F(1, 2), ("A", 4)) for n in range(4)]

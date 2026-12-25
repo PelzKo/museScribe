@@ -18,14 +18,14 @@ GLYPHS = {   # font -> {char: (kind, quarters)}
     "EngraverFontSet": {"Û": ("slash", None), "’": ("slash", None), "|": ("hollow", None), "Ó": ("rest", Fraction(2)),
                         "∑": ("rest", Fraction(4)), "‰": ("rest", Fraction(1, 2)),
                         "Œ": ("rest", Fraction(1)), "œ": ("head", None),
-                        "Ï": ("head", None), "ú": ("head", None), "w": ("head", None),
+                        "˙": ("head", None), "w": ("head", None),
                         "J": ("flag", None), "j": ("flag", None), ".": ("dot", None),
                         ">": ("accent", None), "-": ("tenuto", None), "≈": ("rest", Fraction(1, 4)),
                         "o": ("open", None),        # open hi-hat
                         "ﬂ": ("accent-staccato", None), "˘": ("accent-staccato", None)},  # one glyph, both marks
     "EngraverFontExtras": {"+": ("stopped", None)},      # closed hi-hat
     # drum heads: black normal / x heads take their value from the stem; ⊗ half (X), ⊗ / normal whole
-    "MaestroPercussion": {"œ": ("drum", None), "x": ("drum", None), "X": ("drum", Fraction(2)),
+    "MaestroPercussion": {"œ": ("drum", None), "x": ("drum", None), "X": ("drum", Fraction(2)), "˙": ("drum", Fraction(2)),
                           "Y": ("drum", Fraction(4)), "w": ("drum", Fraction(4))},
 }
 
@@ -91,10 +91,22 @@ def _barlines(vlines: list[tuple], top: float, bottom: float, left: float, right
     return out
 
 
+def text_spans(pdf_page) -> list[dict]:
+    """The text spans of a page, with their characters. The piano reduction's music font is Mac Roman read as Latin-1
+    ("Ï" for "œ", "·" for a whole rest that is a diamond head in the other books): put right here for every reader."""
+    spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]]
+    chars = [c for sp in spans if "EngraverFontSet" in sp["font"] for c in sp["chars"]]
+    if not any(c["c"] in "œ∑Œ‰Ó˙≈" for c in chars):
+        for c in chars:
+            if "\x7f" < c["c"] < "\u0100":
+                c["c"] = c["c"].encode("latin-1").decode("mac_roman")
+    return spans
+
+
 def _glyphs(pdf_page) -> list[tuple]:
     """(x, y, w, kind, quarters) of the music-font glyphs in GLYPHS; y = the head centre / baseline."""
     glyphs = []
-    spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]]
+    spans = text_spans(pdf_page)
     full = max((sp["size"] for sp in spans if sp["font"].startswith("MaestroPercussion")), default=0)
     for span in spans:
         table = next((t for f, t in GLYPHS.items() if span["font"].startswith(f)), None)
@@ -278,10 +290,10 @@ def read_drum_page(pdf_page, page) -> list[SlashBar]:
     return out
 
 
-HEADS = set("œÏúwÎ˙")             # EngraverFontSet note heads (black, half: Ï ú ˙, whole)
-# "˘" / "ﬂ" (or "ß", else sfz: only centred on a head): accent + staccato above / below in one glyph
+HEADS = set("œw˙")                # EngraverFontSet note heads
+# "˘" / "ﬂ": accent + staccato above / below in one glyph
 MARKS = {">": ["accent"], "^": ["strong-accent"], "˘": ["accent", "staccato"], "ﬂ": ["accent", "staccato"],
-         "ß": ["accent", "staccato"], ".": ["staccato"], "-": ["tenuto"], "≤": ["up-bow"], "≥": ["down-bow"]}
+         ".": ["staccato"], "-": ["tenuto"], "≤": ["up-bow"], "≥": ["down-bow"]}
 
 
 def read_marks(pdf_page, page) -> list[SlashBar]:
@@ -289,35 +301,49 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
     at the same x), its `marks` from the glyphs centred on it. A "." beside a head is an augmentation
     dot, a "-" on the staff side of a head outside the staff a ledger line; cue-size heads are skipped."""
     sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
-    spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]
+    spans = [sp for sp in text_spans(pdf_page)
              if sp["font"].startswith("EngraverFontSet")]
-    heads, marks = [], []
+    heads, marks, others = [], [], []
     for sp in spans:
         for ch in sp["chars"]:
             g = (ch["bbox"][0], ch["origin"][1], ch["bbox"][2] - ch["bbox"][0], ch["c"])
+            if ch["c"] in "Û’|·¿":
+                others.append(g)
             if ch["c"] in HEADS:
                 heads.append((*g, sp["size"]))
             elif ch["c"] in MARKS:
                 marks.append(g)
     if not heads:
         return []
-    hlines, vthin, _, _, curves = _drawings(pdf_page)
+    hlines, vthin, stems, _, curves = _drawings(pdf_page)
     staves = _staves(hlines)
     if not staves:
         return []
+
     def staff_of(y):
         return min(staves, key=lambda s: max(s[0] - y, y - s[4], 0))
     # cue heads are smaller than the others of their staff; a piano staff can be printed small as a whole
     full = {st[0]: max((h[4] for h in heads if staff_of(h[1]) is st), default=0) for st in staves}
+    every = {st[0]: [[h] for h in heads + others if staff_of(h[1]) is st] for st in staves}      # cue heads, slashes too
     heads = [h[:4] for h in heads if h[4] >= 0.8 * full[staff_of(h[1])[0]]]
     out, columns = [], {st[0]: [] for st in staves}     # staff top -> heads of one onset (a second sits beside the chord)
     for h in sorted(heads, key=lambda h: h[0]):
         groups = columns[staff_of(h[1])[0]]
-        if groups and h[0] - groups[-1][0][0] <= 1.1 * h[2]:
+        if groups and h[0] - groups[-1][0][0] <= 1.01 * h[2]:         # a second in a chord: .7-1.0 on all pages, else > 1.02
             groups[-1].append(h)
         else:
             groups.append([h])
-    owned = _own_curves(curves, columns, staves)
+    owned = _own_curves(curves, every, staves)
+
+    stem = {h: [s for s in stems if min(abs(s[0] - h[0]), abs(s[0] - h[0] - h[2])) < .6 and s[1] - 1.5 <= h[1] <= s[2] + 1.5]
+            for h in heads}
+
+    def at(h, x, w):        # a mark is centred on the head or the stem, or starts with the head (a 2 heads wide "ﬂ")
+        mid = x + w / 2
+        return min(abs(h[0] + h[2] / 2 - mid), abs(h[0] - x)) <= .4 * h[2] or any(abs(s[0] - mid) < .15 * h[2] for s in stem[h])
+
+    def away(h, y):         # from a mark to the head or the end of its stem
+        return min(abs(y - e) for e in [h[1], *(e for _, *ends in stem[h] for e in ends)])
     for st in staves:
         top, bottom = st[0], st[4]
         sp = (bottom - top) / 4
@@ -335,9 +361,7 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
             else:
                 evs[k].slurs.append((None if m is None else groups[m][0][0] * sx, over))
         for x, y, w, c in marks:
-            # the head right below / above: centred on it, or starting with it ("ß" also comes 2 heads wide)
-            near = min((h for h in heads if min(abs(h[0] + h[2] / 2 - x - w / 2), abs(h[0] - x)) <= 0.4 * h[2]),
-                       key=lambda h: abs(h[1] - y), default=None)
+            near = min((h for h in heads if at(h, x, w)), key=lambda h: (away(h, y), abs(h[1] - y)), default=None)
             k = next((k for k, g in enumerate(groups) if near in g), None)
             # with two voices a mark sits beyond the stem end; a bowing above everything else
             if k is None or not 0.6 * sp <= abs(near[1] - y) <= (9 if c in "≤≥" else 7.5) * sp:
@@ -365,7 +389,7 @@ DYN_TOKENS = {"p", "pp", "ppp", "mp", "mf", "f", "ff", "fff", "fp", "sf", "sfz",
 def read_dynamics_page(pdf_page, page) -> list[tuple[float, float, str]]:
     """(x centre, y centre, token) in page pixels of the full-size dynamics of one vector page."""
     sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
-    spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]
+    spans = [sp for sp in text_spans(pdf_page)
              if sp["font"].split("+")[-1] == "EngraverFontSet"]
     full = max((sp["size"] for sp in spans), default=0)
     out = []
@@ -465,7 +489,8 @@ def _own_curves(curves, groups: dict[float, list], staves: list) -> dict[float, 
 
 def _slurs(curves, groups: list[list], st, left: float, right: float):
     """(start column, end column, over the notes?) of the slurs of one staff; None: the slur comes from the system
-    before / goes on in the next one."""
+    before / goes on in the next one. A tie over the break starts behind the middle of the line's last head and ends
+    before the middle of the first; a slur touches the middle or the stem."""
     sp = (st[4] - st[0]) / 4
     for c in curves:
         x0, x1, y0, y1 = c
@@ -477,10 +502,17 @@ def _slurs(curves, groups: list[list], st, left: float, right: float):
             d, k = min(near, default=(9 * sp, None))
             return k if d <= 1.2 * sp else None
         k, m = column(x0), column(x1)
+        if m is not None and x1 > max(right - .6 * sp, groups[m][-1][0] + 1.3 * groups[m][-1][2]) \
+                and min(abs(y - h[1]) for y in (y0, y1) for h in groups[m]) > 2.5 * sp:
+            m = None                # it runs off the line high over the last note
         if m is None and x1 >= right - 2.5 * sp and k is not None:
-            yield k, None, _over(c, groups[k])
+            h = _outer(c, groups[k])
+            if k < len(groups) - 1 or not .65 < (x0 - h[0]) / h[2] < 1.05:
+                yield k, None, _over(c, groups[k])
         elif k is None and m is not None and x0 < groups[0][0][0] and x0 > left:
-            yield None, m, _over(c, groups[m])
+            h = _outer(c, groups[m])
+            if m or x1 > h[0] + .4 * h[2]:
+                yield None, m, _over(c, groups[m])
         elif k is not None and m is not None and k < m:
             if m > k + 1 or not _is_tie(c, groups[k], groups[m]):
                 yield k, m, _over(c, groups[k])
@@ -543,17 +575,15 @@ def read_repeats(pdf_page, page) -> list[Repeat]:
     """Measure-repeat signs on the middle of a staff, in the coordinates of `page`."""
     sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
     signs, numbers = [], []
-    for block in pdf_page.get_text("rawdict")["blocks"]:
-        for line in block.get("lines", []):
-            for span in line["spans"]:
-                text = "".join(ch["c"] for ch in span["chars"]).strip()
-                if text.isdecimal() and span["chars"]:
-                    numbers.append((span["bbox"][0], span["bbox"][3], int(text)))
-                table = next((t for f, t in REPEAT_GLYPHS.items() if span["font"].startswith(f)), {})
-                for ch in span["chars"]:
-                    if ch["c"] in table:
-                        b = ch["bbox"]
-                        signs.append(((b[0] + b[2]) / 2, ch["origin"][1], table[ch["c"]]))
+    for span in text_spans(pdf_page):
+        text = "".join(ch["c"] for ch in span["chars"]).strip()
+        if text.isdecimal() and span["chars"]:
+            numbers.append((span["bbox"][0], span["bbox"][3], int(text)))
+        table = next((t for f, t in REPEAT_GLYPHS.items() if span["font"].startswith(f)), {})
+        for ch in span["chars"]:
+            if ch["c"] in table:
+                b = ch["bbox"]
+                signs.append(((b[0] + b[2]) / 2, ch["origin"][1], table[ch["c"]]))
     if not signs:
         return []
     hlines, vthin = [], []
@@ -639,7 +669,7 @@ def _time_sigs(chars: list[tuple[float, float, float, str]], st: list[float]) ->
 
 def _digits(pdf_page) -> list[tuple[float, float, float, str]]:
     """Full-size music-font digits (x, baseline, width, char): time signatures and multi-rest counts."""
-    spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]
+    spans = [sp for sp in text_spans(pdf_page)
              if sp["font"].split("+")[-1].startswith(("Maestro", "EngraverFontSet"))
              and "Times" not in sp["font"] and "Percussion" not in sp["font"]]
     big = max((sp["size"] for sp in spans), default=0)
@@ -676,8 +706,8 @@ def read_systems(pdf_page, page) -> list[tuple[float, list[tuple[float, float]],
         if d["type"] == "f" and r.height > 4 * r.width:
             vlines.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
     chars = _digits(pdf_page)
-    music = [(c["origin"][0], c["origin"][1], c["c"]) for bl in pdf_page.get_text("rawdict")["blocks"]
-             for ln in bl.get("lines", []) for s in ln["spans"] if "Times" not in s["font"] for c in s["chars"] if c["c"].strip()]
+    music = [(c["origin"][0], c["origin"][1], c["c"]) for s in text_spans(pdf_page) if "Times" not in s["font"]
+             for c in s["chars"] if c["c"].strip()]
     out = []
     for st in _staves(hlines):
         left = min(x0 for x0, _, y in hlines if abs(y - st[0]) < 0.2)
@@ -747,7 +777,7 @@ def read_heads(pdf, pages: list) -> dict[int, list[tuple[float, float]]]:
     with FITZ_LOCK, fitz.open(pdf) as doc:
         for p, page in zip(doc, pages):
             sx = page.width / p.rect.width if p.rect.width else 1.0
-            spans = [sp for b in p.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]
+            spans = [sp for sp in text_spans(p)
                      if sp["font"].startswith("EngraverFontSet")]
             full = max((sp["size"] for sp in spans), default=0)
             out[page.number] = [((ch["bbox"][0] + ch["bbox"][2]) / 2 * sx, ch["origin"][1] * sx)

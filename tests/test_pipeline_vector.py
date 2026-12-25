@@ -101,6 +101,18 @@ def test_copy_marks_from_audiveris_only_onto_unmarked_notes():
     assert [[a.tag for a in n.find("notations/articulations")] for n in crop.notes()] == [["accent"], ["staccato"]]
 
 
+def test_the_piano_reductions_music_font_is_read_as_the_other_books():
+    from types import SimpleNamespace as NS
+
+    def text(chars, font="AAAA+EngraverFontSet"):
+        span = {"font": font, "chars": [{"c": c} for c in chars]}
+        SL.text_spans(NS(get_text=lambda kind: {"blocks": [{"lines": [{"spans": [span]}]}]}))
+        return "".join(c["c"] for c in span["chars"])
+    assert text("ÏúÎ·À>Õ") == "œ˙Œ∑¿>’"
+    assert text("œ·ß") == "œ·ß"                             # a diamond and sfz in the other books
+    assert text("Ï", font="AAAA+TimesNewRoman") == "Ï"
+
+
 def test_read_marks_from_glyphs():
     import pymupdf
     from types import SimpleNamespace as NS
@@ -114,7 +126,7 @@ def test_read_marks_from_glyphs():
     chars = [ch("œ", 100, 110), ch(">", 100, 125), ch(".", 102.4, 128, 2.4),     # accent + staccato below
              ch("œ", 150, 110), ch(".", 160, 107.5, 2.4),                         # augmentation dot
              ch("œ", 300, 130), ch("-", 300, 125),                                # ledger line
-             ch("œ", 350, 105), ch("ß", 350, 92, 14.4)]                           # accent + staccato (wide)
+             ch("œ", 350, 105), ch("ﬂ", 350, 92, 14.4)]                           # accent + staccato (wide)
     page = NS(rect=NS(width=500), get_drawings=lambda: lines,
               get_text=lambda kind: {"blocks": [{"lines": [{"spans": [
                   {"font": "EngraverFontSet", "size": 20, "chars": chars}]}]}]})
@@ -230,9 +242,11 @@ def test_slurs_join_columns_and_run_over_the_system_break():
     from omrbench.pipeline.vector import _slurs
     st = [100, 105, 110, 115, 120]
     groups = [[(x, y, 5, "œ")] for x, y in ((30, 110), (60, 105), (90, 105), (120, 100))]
-    curves = [(5, 32, 90, 95), (33, 92, 85, 95), (63, 92, 85, 100), (123, 198, 85, 95)]
-    #          from before      a slur            a tall tie          off the end
+    curves = [(5, 32.5, 90, 95), (33, 92, 85, 95), (63, 92, 85, 100), (122.5, 198, 85, 95), (5, 31, 90, 95), (124, 198, 85, 95)]
+    #          from before        a slur            a tall tie          off the end          ties over the two breaks
     assert list(_slurs(curves, groups, st, 0, 200)) == [(None, 0, True), (0, 2, True), (3, None, True)]
+    # from the note before the last to the end of the line: over it, or down to it
+    assert list(_slurs([(92.5, 129, 80, 85), (92.5, 129, 80, 95)], groups, st, 0, 130)) == [(2, None, True), (2, 3, True)]
 
 
 def test_a_curve_between_two_staves_belongs_to_the_heads_it_touches():

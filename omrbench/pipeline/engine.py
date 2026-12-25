@@ -519,9 +519,10 @@ class Pipeline(Engine):
                 n = sum(p.n for p in plans)
                 score = FS.read_score(fs["cfg"], sample.dir, fs["song"], A.song_positions(
                     song_time, stats.letters, stats.pickup, n), self.song_key(sample, stats, n), stats.pickup)
-                changed, doubt = FS.place_notes(plans, score.get(fs["book"], {}), FS.read_pages(plans, pages, sample.pdf, D), D)
+                changed, doubt = FS.place_notes(plans, score.get(fs["book"], {}), FS.read_pages(plans, pages, sample.pdf, D), D,
+                                               sample.score_type == "drums")
                 A.set_letters(plans, score.get("letters"))
-                if changed:         # the printed marks and curves of these bars onto the new notes
+                if changed and sample.score_type != "drums":        # the printed marks and curves of these bars onto the new notes
                     columns |= A.place_marks(plans, marks, pages, stats, only=changed)
                     stats.slurs = A.place_slurs(plans, marks, columns)
                 LOG.info(f"full score: {len(changed)} bar(s) take its notes, to check: {sorted(doubt) or 'none'}")

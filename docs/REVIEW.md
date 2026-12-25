@@ -30,8 +30,12 @@ In `combined_checked.mscz` the notes and rests of the bars to look at are colour
 
 How much that catches: in the two songs reviewed as a whole and not used for tuning (Anastasia 1 and 2) red and orange are
 19 % of the bars and hold 66 % of the errors that are left. With the hard parts used for tuning added (Anastasia 3-5, Ghost
-5) it is 16 % of the bars and 78 % of the errors; red alone 9 % and 59 %. So a black bar is not proven right. A slur or
-hairpin colours only the bar it starts in. The report lists the same bars per part ("Look at"). To get everything black again when you are done:
+5) it is 16 % of the bars and 78 % of the errors; red alone 9 % and 59 %. So a black bar is not proven right.
+Marks are caught less reliably: of the bars of Anastasia 1 and 2 where a mark still differed from the truth, 25 of 37 with
+hairpins, 13 of 20 with slurs, 19 of 25 with dynamics and 5 of 6 with articulations were coloured (count by Codex Astra on
+the saved answers, 2026-12-25; it does not apply the house conventions, so some of these differences are no errors). Look
+through hairpins, slurs and dynamics once over the whole song. A slur or hairpin colours only the bar it starts in;
+fermatas and tempo words set by rule (`review_lint.py`) are not coloured. The report lists the same bars per part ("Look at"). To get everything black again when you are done:
 
 ```bash
 python scripts/review_tool.py uncolour results/anastasia/8/combined_checked.mscz anastasia-8.mscz

@@ -49,10 +49,13 @@ def test_collect_checks_staff_bar_and_house_rules(tmp_path):
         line(3, 5, "dyn", [["p", 0]]), line(9, 5, "dyn", []), line(3, 41, "dyn", []), line(3, 5, "text", [["x", 0]]),
         line(4, 5, "dyn", []), line(4, 5, "tie", [1]), "{broken", "covered | 1-40 | unreadable: none"]))
     j.bars = list(range(1, 41))
-    ops, refused = R.collect([j])
+    ops, refused = R.collect([j], 40)
     assert [(o["s"], o["b"], o["k"]) for o in ops] == [(3, 5, "dyn"), (4, 5, "tie")]
     assert [why for _, why in refused] == ["not understood", "not a staff of this book", "not a bar of these images",
                                            "house rule: this part has none", "house rule: this part has none"]
+    j.bars = []             # no bar index: still no bar outside the song (41, and 0 or -1 would edit the last one)
+    assert [(o, w) for o, w in R.collect([j], 4)[1] if w == R.OFF_PAGE and o["b"] == 5]
+    assert "not a bar of these images" in [why for _, why in R.collect([j], 40)[1]]
 
 
 def args(**k):

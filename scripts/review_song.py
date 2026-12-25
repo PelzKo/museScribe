@@ -458,8 +458,9 @@ def read_pages(jobs, args):
     return failed
 
 
-def collect(jobs):
-    """(corrections, [(correction or line, why it was refused)]) of the answers, checked against what each job may change."""
+def collect(jobs, last):
+    """(corrections, [(correction or line, why it was refused)]) of the answers, checked against what each job may change
+    and the song's last bar."""
     ops, refused = {}, []
     for job in jobs:
         found, junk = A.read_answer(job.stem.with_suffix(".txt").read_text())
@@ -469,7 +470,7 @@ def collect(jobs):
         for o in found:
             if o["s"] not in job.book.ids:
                 refused.append((o, OFF_STAFF))
-            elif job.bars and o["b"] not in job.bars:
+            elif not 0 < o["b"] <= last or job.bars and o["b"] not in job.bars:
                 refused.append((o, OFF_PAGE))
             elif o["k"] in drop or o["s"] in plain and o["k"] in MARKS:
                 refused.append((o, HOUSE_RULE))
@@ -649,10 +650,10 @@ def review(proj, song, args, results):
             print(f"  {len(stale)} answers belong to an older score or prompt; read these again without --apply: "
                   + "; ".join(f"{j.book.part.name} {j.where}" for j in stale))
         failed = [j for j in jobs if j not in have]
-        ops, refused = collect(have)
+        last = min(len(s.findall("Measure")) for s in T._score(mscx).findall("Staff"))
+        ops, refused = collect(have, last)
         done, bad = A.apply_checked(base / "base", base / "work", ops)
         safe_fixes(base / "work" / "combined.mscx", plain)
-        last = min(len(s.findall("Measure")) for s in T._score(base / "work" / "combined.mscx").findall("Staff"))
         bars = to_check(books, done, refused + bad, last)
         findings = lint(base / "work" / "combined.mscx", plain)
         colour_bars(base / "work" / "combined.mscx", books, bars)

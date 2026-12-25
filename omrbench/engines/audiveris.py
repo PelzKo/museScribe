@@ -200,7 +200,7 @@ class Audiveris(Engine):
             res.stats.add(st)
             res.stats.exit_code = st.exit_code
             mxls = self._exports(out_dir)
-        if not mxls and res.pages > 1 and not res.stats.timed_out:
+        if not mxls and not res.stats.timed_out:
             # book-level passes can still crash on reloading a sheet; transcribing each
             # sheet as its own book avoids them, the pages are concatenated below
             LOG.warning(f"Audiveris book run exported nothing (exit {res.stats.exit_code}); "

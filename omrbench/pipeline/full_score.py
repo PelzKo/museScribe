@@ -26,6 +26,7 @@ from . import vector_place as VP
 TITLE = re.compile(r"^#? ?(\d+[aA-Z]?)\.? ")
 SLASHES, REPEATS = "’Û|", SL.REPEAT_GLYPHS["EngraverFontSet"]
 MUTED = "¿"             # x heads of a muted guitar chord: not read
+OTHER_HEADS = MUTED + "·"       # and diamonds
 
 
 class Chord(NamedTuple):
@@ -41,7 +42,7 @@ def _head(g) -> str | None:
     if g[4] <= 10:
         return None
     if g[5].startswith("MaestroPercussion"):
-        return {"X": "half", "Y": "whole", "w": "whole", "œ": "black", "x": "black"}.get(g[3])
+        return {"X": "half", "Y": "whole", "w": "whole", "˙": "half", "œ": "black", "x": "black"}.get(g[3])
     if g[3] in VN.HEADS and g[5].startswith("Engraver"):
         return "whole" if g[3] in VN.WHOLE else "half" if g[3] in VN.HALF else "black"
     return None
@@ -66,7 +67,7 @@ def titles(pdf: Path) -> dict[str, tuple[int, int]]:
 def _glyphs(p) -> tuple[list, list]:
     """Music glyphs (x, baseline, width, char, size, font) and words (x, baseline, text, font, size, right)."""
     glyphs, words = [], []
-    for s in (s for b in p.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for s in ln["spans"]):
+    for s in SL.text_spans(p):
         font = s["font"].split("+")[-1]
         if font.startswith(("EngraverFontSet", "Maestro")) and "Times" not in font:
             glyphs += [(c["bbox"][0], c["origin"][1], c["bbox"][2] - c["bbox"][0], c["c"], s["size"], font)
@@ -344,10 +345,10 @@ def _read_bar(sy: dict, l: float, r: float, length: F, key, small, tails: dict) 
         elif sign := next((REPEATS[c] for c in chars if c in REPEATS), 0):
             out[book, no] = sign
         elif not any(map(_head, here)):
-            out[book, no] = [] if chars & set(VN.RESTS) else None
+            out[book, no] = [] if chars & set(VN.RESTS) and not chars & set(OTHER_HEADS) else None
         else:
             out[book, no] = None
-            if MUTED in chars or (evs := _events(here, st, sy, length)) is None:
+            if chars & set(OTHER_HEADS) or (evs := _events(here, st, sy, length)) is None:
                 continue
             own = [w[0] for w in threes if st[0] - 30 < w[1] < st[4] + 35]
             evs, plain = _triplets(evs, own), evs
@@ -494,12 +495,20 @@ def _count(chords: list[Chord]) -> Counter:
     return Counter((c.onset, s, o, a, c.value) for c in chords for s, o, a, _ in c.notes)
 
 
-def place_notes(plans: list, score: dict, page: dict, D: int) -> tuple[set, set]:
+def place_notes(plans: list, score: dict, page: dict, D: int, drums: bool = False) -> tuple[set, set]:
     """Where the notes of a staff bar differ from the full score's (after align_bars: output bar j is bar j + 1), the
     book's own page decides (`read_pages`): it confirms one of the two, or its reading is taken if it fills the bar. The
     score's notes are taken where the page is not read, or says something else in most bars there (then the bars stand in
-    the wrong place). Both empty: our notes are another staff's. Drum bars are only compared, by onsets. Returns the changed bars as (plan index, group, bar) and the output
-    bars (from 1) to check by eye: nothing confirms them."""
+    the wrong place). Both empty: our notes are another staff's. Drum bars are only compared, by onsets; pitched notes
+    where the score's drummer rests are a cue of the singers (18 Drums 50-56) and go. Returns the changed bars as
+    (plan index, group, bar) and the output bars (from 1) to check by eye: nothing confirms them."""
+    def clear(bar, staff, length):
+        VN.rebuild(bar, staff, [(F(length, D), 1, [])], D)
+        for n in (n for n in bar.notes() if int(n.findtext("staff", "1") or 1) == staff):
+            n.find("rest").set("measure", "yes")
+            for el in n.findall("type") + n.findall("dot"):
+                n.remove(el)
+
     track: list[tuple] = []
     for k, plan in enumerate(plans):
         groups = [gi for gi in plan.chosen if plan.system.piano_group in (None, gi)]
@@ -521,6 +530,10 @@ def place_notes(plans: list, score: dict, page: dict, D: int) -> tuple[set, set]
             old = VP._staff_notes(bar, staff)
             if chords == "slash" or not length or any(n.findtext("notehead") == "slash" for _, n in old):
                 continue
+            if drums and old and chords == [] and all(n.find("pitch") is not None for _, n in old):
+                clear(bar, staff, length)
+                changed.add(where)
+                continue
             if any(n.find("pitch") is None for _, n in old) or any(None in x for c in chords or () for x in c.notes):
                 if chords is None or {F(on, D) for on, _ in old} != {c.onset for c in chords if c.notes}:
                     doubt.add(j + 1)
@@ -536,11 +549,7 @@ def place_notes(plans: list, score: dict, page: dict, D: int) -> tuple[set, set]
                         chords = own
                     doubt.add(j + 1)
                 elif chords == own == []:
-                    VN.rebuild(bar, staff, [(F(length, D), 1, [])], D)
-                    for n in (n for n in bar.notes() if int(n.findtext("staff", "1") or 1) == staff):
-                        n.find("rest").set("measure", "yes")
-                        for el in n.findall("type") + n.findall("dot"):
-                            n.remove(el)
+                    clear(bar, staff, length)
                     changed.add(where)
                     continue
             else:
