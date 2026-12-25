@@ -36,6 +36,10 @@ def test_cut_mark_joined_with_a_dynamic():
                   Text(1, 1, 215, 700, 66, 49, "mf", "syllable", "", 7)]
     pt = T.classify(page)
     assert [j for _, j in pt.jumps] == [(194, "")]
+    # a vocal score prints its numbers above the bar: "35A" and the cut arrow go with the nearer system below it
+    page.texts = [Text(1, 1, 105, 830, 40, 20, "35A", "word", "", 7)]
+    assert [(p.system.id, v) for p, v in T.classify(page).lettered] == [(1, (35, "A"))]
+    assert [(p.system.id, v) for p, v in T.classify(page, vocal=True).lettered] == [(2, (35, "A"))]
 
 
 def test_playing_word_only_tesseract_read_is_kept():

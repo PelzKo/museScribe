@@ -299,6 +299,38 @@ def test_gap_closed_by_a_mid_system_number_fills_at_the_system_break():
     assert plans[0].n == 15 and plans[1].n == 6
 
 
+def test_a_bar_too_many_is_found_by_the_printed_numbers():
+    from types import SimpleNamespace as NS
+    from lxml import etree
+    from omrbench.pipeline import bars as B
+
+    def plan(k, widths, printed, rests=(), lettered=()):
+        n, xs, x = len(widths), [], 0
+        for w in widths:
+            xs.append((x, x := x + w))
+        p = A.SysPlan(NS(page=1, stacks=[]), k, n=n, times=[("4", "4")] * n, xs=xs, printed=printed, lettered=dict(lettered))
+        note = "<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice></note>"
+        p.chosen = {0: [B.rest_bar(1, 4, 1) if i in rests else B.Bar([etree.fromstring(note)], "crop") for i in range(n)]}
+        return p
+
+    # Anastasia 19A Violin 1: the courtesy key at the line's end goes, not the rest bar before it
+    plans = [plan(0, [9, 9, 9, 2], {0: 1, 1: 2}, rests=[2]), plan(1, [9, 9], {0: 4, 1: 5})]
+    A.align_bars(plans, 1, A.Stats())
+    assert plans[0].n == 3 and plans[0].chosen[0][2].rest_only
+    # 19 Reed 1: the same before bar 1, after lettered bars
+    plans = [plan(0, [9, 9, 2], {}, lettered={0: (0, "A"), 1: (0, "B")}), plan(1, [9, 9], {0: 1, 1: 2})]
+    A.align_bars(plans, 1, A.Stats(), letters=[(0, "A"), (0, "B")], pickup=False)
+    assert plans[0].n == 2 and plans[1].n == 2
+    # 26 Drums: one bar more than two printed numbers leave room for
+    plans = [plan(0, [9] * 5, {0: 1, 1: 2, 3: 3, 4: 4})]
+    A.align_bars(plans, 1, A.Stats())
+    assert plans[0].n == 4 and plans[0].printed == {0: 1, 1: 2, 2: 3, 3: 4}
+    # 26 Keyboard 2: "20A" is a misread 29A when the song's lettered bars are known
+    plans = [plan(0, [9] * 5, {0: 28, 1: 29, 3: 30, 4: 31}, lettered={2: (20, "A")})]
+    A.align_bars(plans, 1, A.Stats(), letters=[(29, "A")])
+    assert plans[0].n == 32
+
+
 def test_duet_and_group_labels_go_to_the_known_singers():
     known = {"VLAD", "DMITRY", "ANYA"}
     assert A._singers_of("VLAD & DIMITRY", known) == ["VLAD", "DMITRY"]

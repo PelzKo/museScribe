@@ -415,7 +415,8 @@ def classify(page: Page, vocal: bool = False, running: set[str] | None = None) -
                 st_up = max(up, key=lambda s: s.bottom)
                 gap_up, gap_down = ln.top - st_up.bottom, staff.top - ln.bottom
                 if to_bar(t) is not None or LETTERED.match(t.replace(" ", "")):
-                    if gap_up <= 8 * st_up.interline:
+                    # a vocal score prints them above their bar like all its numbers (Anastasia 5B, 35A-C)
+                    if gap_up <= 8 * st_up.interline and (not vocal or gap_up <= gap_down):
                         staff, above = st_up, False
                 elif NUMBER.match(t) and ln.h < 1.4 * st_up.interline and gap_up <= gap_down:
                     # a plain bar number (small print) nearer the staff above; a multi-rest

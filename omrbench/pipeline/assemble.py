@@ -2331,6 +2331,12 @@ def recounts(plans: list[SysPlan], surplus: list[tuple[int, int, int]]) -> dict[
     return out
 
 
+def _courtesy(plan: SysPlan, i: int) -> bool:
+    """The narrow last "bar" of a system: the key or time of the next one, printed after the last barline."""
+    widths = [r - l for l, r in plan.xs]
+    return i == plan.n - 1 > 0 and 0 < widths[i] < 0.6 * sorted(widths[:-1])[(plan.n - 1) // 2]
+
+
 def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: list | None = None,
                song_end: int | None = None, pickup: bool | None = None) -> None:
     """Insert rest bars so that bar n of the output is printed bar n.
@@ -2373,7 +2379,8 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
     bogus: set[tuple[int, int]] = set()
     for k, p in enumerate(plans):
         for i, (n, letter) in list(p.lettered.items()) + list(p.jumps.items()):
-            if letter and not plausible(start[k] + i, n):
+            # the song's lettered bars are known: another one is a misreading ("20A" for 29A, Anastasia 26)
+            if letter and (not plausible(start[k] + i, n) or letters and (n, letter) not in letters):
                 bogus.add((k, i))
     first = {}      # bar -> first lettered bar that exists after it ("[to] 132C" -> "C")
     for k, p in enumerate(plans):
@@ -2408,6 +2415,9 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
     def at(j: int) -> str:
         k, i = flat[j]
         return f"{where(systems, k)} bar {i + 1}"
+
+    def restart(o: _Obs) -> bool:
+        return o.label == "1" and o.value == 1      # not after lettered bars A-D (Anastasia 19)
 
     # the step function: a chain of agreeing evidence; between links the offset may
     # change (each change costs ALIGN_PENALTY)
@@ -2499,7 +2509,7 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
         prev_off, prev_j = o.offset, o.j
     if stats.surplus is None:       # the first round, before rest bars are dropped
         stats.surplus = [(flat[max(pj, 0)][0], flat[max(o.j - (o.kind != "end"), 0)][0], before - o.offset)
-                         for o, before, pj in steps if o.offset < before and o.label != "1"]
+                         for o, before, pj in steps if o.offset < before and not restart(o)]
 
     def offset_at(j: int) -> int:
         off = base
@@ -2535,7 +2545,7 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
     if log and rejected > 25:
         log.warning(f"bar numbers: {rejected - 25} more ignored numbers (see pipeline.json notes)")
     for o, before, pj in steps:
-        if o.offset < before and o.label == "1":
+        if o.offset < before and restart(o):
             msg = (f"bar numbers: numbering restarts at 1 at {at(o.j)}: the next piece? "
                    "(check pages / skip_systems)")
             stats.notes.append(msg)
@@ -2562,11 +2572,16 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
         rests = [j for j in range(pj + 1, o.j) if rest_only[j]]
         # bars past their system's Audiveris stacks (a courtesy key read as a bar by homr)
         beyond = [j for j in range(pj + 1, o.j) if 0 < len(plans[flat[j][0]].system.stacks) <= flat[j][1]]
-        if d > 0 and o.label != "1" and len(rests) >= d:
+        if d > 0 and not restart(o) and len(notice := [j for j in range(pj + 1, o.j + (o.kind == "end"))
+                                                       if _courtesy(plans[flat[j][0]], flat[j][1])]) >= d:
+            drops += notice[-d:]
+        elif d > 0 and not restart(o) and len(rests) >= d:
             drops += rests[-d:]
-        elif d > 0 and o.label != "1" and len(set(rests) | set(beyond)) >= d:
+        elif d > 0 and not restart(o) and len(set(rests) | set(beyond)) >= d:
             drops += (beyond + [j for j in reversed(rests) if j not in beyond])[:d]
-        elif d > 0 and o.label != "1" and o.kind != "end":
+        elif d > 0 and not restart(o) and o.kind == "number" and o.j - pj - 1 == d and pj >= 0:
+            drops += range(pj + 1, o.j)     # nothing else stands between two printed numbers (Anastasia 26 Timpani)
+        elif d > 0 and not restart(o) and o.kind != "end":
             # nothing to drop after the anchor: the anchor's number may only agree by chance;
             # the last rest bars before it, back to the previous change of offset (not for the
             # song end: extra bars there are trimmed at the end)
