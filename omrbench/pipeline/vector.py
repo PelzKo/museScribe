@@ -84,12 +84,7 @@ def _barlines(vlines: list[tuple], top: float, bottom: float, left: float, right
     0.5-1 pt wide and skipped before); a double or final barline counts once."""
     sp = (bottom - top) / 4
     xs = sorted(x for x, y0, y1 in vlines if y0 <= top + 0.5 and y1 >= bottom - 0.5 and left + sp < x < right - sp)
-    out: list[float] = []
-    for x in xs:
-        if out and x - out[-1] < sp:
-            continue
-        out.append(x)
-    return out
+    return [x for before, x in zip([None, *xs], xs) if before is None or x - before >= sp]    # ":|:" is three lines
 
 
 def text_spans(pdf_page) -> list[dict]:
@@ -733,11 +728,11 @@ def read_systems(pdf_page, page) -> list[tuple[float, list[tuple[float, float]],
         right = max(x1 for _, x1, y in hlines if abs(y - st[0]) < 0.2)
         edges = [left] + _barlines(vlines, st[0], st[4], left, right) + [right]
         sp = (st[4] - st[0]) / 4
-        # no bars: the gap inside a repeat barline ":||:" (< 1.5 spaces), the clef / key / time before a start
-        # repeat and the courtesy signature after the last barline (< 6 spaces at a staff end, or nothing else in it)
+        # no bars: the gap inside a repeat barline ":||:" (< 1.5 spaces), the clef / key / time before a start repeat,
+        # between ":|" and "|:" and after the last barline (< 6 spaces at a staff end, or nothing else in it)
         ends = (0, len(edges) - 2) if len(edges) > 2 else ()
         bars = [(a, b) for k, (a, b) in enumerate(zip(edges, edges[1:]))
-                if b - a >= (6 if k in ends else 1.5) * sp and not (k in ends and _only_signature(music, st, a, b))]
+                if b - a >= (6 if k in ends else 1.5) * sp and not _only_signature(music, st, a, b)]
         if bars:            # what is printed over the clef belongs to the first bar
             bars[0] = (left, bars[0][1])
         out.append((st[0] * sx, [(a * sx, b * sx) for a, b in bars], [(x * sx, t) for x, t in _time_sigs(chars, st)]))
@@ -770,8 +765,9 @@ def _counts(chars: list[tuple[float, float, float, str]], st: list[float]) -> li
     return [((x0 + x1) / 2, int(t)) for x0, x1, t in out if int(t) > 1]
 
 
-def read_counts(pdf, pages: list) -> dict[int, list[tuple[float, float, int]]]:
-    """Page.number -> (staff top, x centre, bars) of the counts printed over multi-bar rests, vector pages only."""
+def read_counts(pdf, pages: list) -> dict[int, list[tuple[float, float, int, bool]]]:
+    """Page.number -> (staff top, x centre, bars, over the thick line of a multi-bar rest?) of the counts printed over
+    the staves, vector pages only."""
     import pymupdf as fitz
 
     from ..pdfkind import classify_page
@@ -783,7 +779,10 @@ def read_counts(pdf, pages: list) -> dict[int, list[tuple[float, float, int]]]:
                 continue
             sx = pages[i].width / p.rect.width if p.rect.width else 1.0
             chars = _digits(p)
-            out[pages[i].number] = [(st[0] * sx, x * sx, n) for st in _staves(_drawings(p)[0]) for x, n in _counts(chars, st)]
+            thick = [(it[1].x, it[2].x, it[1].y) for d in p.get_drawings() if d["type"] == "s" and (d.get("width") or 0) > 1.5
+                     for it in d["items"] if it[0] == "l" and abs(it[1].y - it[2].y) < .1]
+            out[pages[i].number] = [(st[0] * sx, x * sx, n, any(a < x < b and abs(y - st[2]) < 1 for a, b, y in thick))
+                                    for st in _staves(_drawings(p)[0]) for x, n in _counts(chars, st)]
     return out
 
 

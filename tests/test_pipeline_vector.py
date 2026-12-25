@@ -354,7 +354,7 @@ def test_drawn_rest_counts_replace_the_ocr_ones():
     assert counts == [(152, 16), (250, 2)]
     plan = A.SysPlan(NS(page=1, staves=[NS(top=100, interline=5)]), 0, n=3, xs=[(60, 100), (100, 250), (250, 400)],
                      mr={0: ("count", 7, 7), 1: ("count", 10, 10), 2: ("range", 5, 9)}, evidence=[(152, "count", 10, 10)])
-    A.exact_counts([plan], {1: [(100, x, n) for x, n in counts]}, 12)
+    A.exact_counts([plan], {1: [(100, x, n, True) for x, n in counts]}, 12)
     assert plan.mr == {1: ("count", 16, 16), 2: ("range", 5, 9)}        # the "2" over a barline: a two-bar repeat
     assert plan.evidence == [(152, "count", 16, 16)]
     A.exact_counts([plan], {1: []}, 12)                                     # nothing drawn: the OCR's stay
@@ -415,3 +415,23 @@ def test_chord_symbol_just_left_of_the_barline_belongs_to_the_next_bar():
     syms = [CH.Symbol(1, x, 80, 10, 10, "C", 0, "major", "") for x in (60, 90)]
     A.place_chords([plan], [page], syms, 4, A.Stats())
     assert [sum(e.tag == "harmony" for e in b.items) for b in plan.chosen[0]] == [1, 1]
+
+
+def test_no_phantom_bar_between_two_repeat_signs():
+    from omrbench.pipeline.vector import _barlines, _only_signature
+    lines = [(x, 100, 120) for x in (60, 116.8, 120.7, 124.6, 180)]         # ":|:" of a drum book: three lines, 7.8 wide
+    assert _barlines(lines, 100, 120, 0, 240) == [60, 116.8, 180]
+    st = [100, 105, 110, 115, 120]
+    assert _only_signature([(195, 105, "#")], st, 188, 208)                 # ":|" key change "|:" (Ghost 10 PianoReduction)
+    assert not _only_signature([(195, 105, "#"), (202, 105, "∑")], st, 188, 208)
+
+
+def test_a_thick_line_is_a_rest_whatever_was_read():
+    from types import SimpleNamespace as NS
+    st = NS(top=100, interline=5)
+    for thick, rest in ((True, True), (False, False)):          # a triplet's "3" has no line
+        plan = A.SysPlan(NS(page=1, staves=[st], groups=lambda: [[st]]), 0, n=1, xs=[(0, 100)], times=[("4", "4")])
+        plan.chosen = {0: [_bar()]}
+        plan.chosen[0][0].barlines = frozenset({"double"})
+        A.exact_counts([plan], {1: [(100, 50, 16, thick)]}, 12)
+        assert plan.chosen[0][0].rest_only == rest and plan.chosen[0][0].barlines == {"double"}

@@ -1533,6 +1533,7 @@ def apply_repeats(plans: list[SysPlan], repeats: list[SL.Repeat], stats: Stats) 
             bar = copy.deepcopy(src)
             bar.items = [e for e in bar.items if e.tag not in ("direction", "harmony")] + \
                 [e for e in old.items if e.tag in ("direction", "harmony")]
+            bar.barlines = old.barlines
             dp.chosen[gi][di] = bar
             stats.repeat_bars += 1
 
@@ -1843,7 +1844,7 @@ def exact_counts(plans: list[SysPlan], counts: dict[int, list], D: int) -> None:
     font: Anastasia's PianoReduction); beside drawn ones a "3" is a triplet's (Ghost 16 Violin 38)."""
     for plan in plans:
         sy = plan.system
-        drawn = [(x, n) for top, x, n in counts.get(sy.page, ()) if any(abs(top - st.top) < st.interline for st in sy.staves)]
+        drawn = [(x, n) for top, x, n, _ in counts.get(sy.page, ()) if any(abs(top - st.top) < st.interline for st in sy.staves)]
         if not counts.get(sy.page) or not plan.n:
             continue
         plan.evidence = [e for e in plan.evidence if e[1] != "count"]
@@ -1851,13 +1852,14 @@ def exact_counts(plans: list[SysPlan], counts: dict[int, list], D: int) -> None:
         for x, n in drawn:
             i = _bar_at(plan, x)
             l, r = plan.xs[i]
-            if n > 2 and len(sy.staves) > 1 and sum(abs(x - q) < sy.staves[0].interline and n == m for q, m in drawn) == len(sy.staves):
-                for g in plan.chosen.values():      # over every staff: a reader's notes there are none (Ghost 7 Utility)
-                    if not g[i].rest_only:
-                        rest = B.rest_bar(g[i].staves, B.bar_length(plan.times[i], D), D)
-                        rest.items[0:0] = [e for e in g[i].items if e.tag == "direction"]
-                        rest.clefs, rest.key, rest.barlines = g[i].clefs, g[i].key, g[i].barlines
-                        g[i] = rest
+            for gi, g in plan.chosen.items():
+                # the thick line on every staff of the group: what a reader saw there are no notes (7 Utility, 1 Trumpet)
+                if not g[i].rest_only and all(any(thick and abs(top - st.top) < st.interline and abs(x - q) < st.interline
+                                                  for top, q, _, thick in counts[sy.page]) for st in sy.groups()[gi]):
+                    rest = B.rest_bar(g[i].staves, B.bar_length(plan.times[i], D), D)
+                    rest.items[0:0] = [e for e in g[i].items if e.tag == "direction"]
+                    rest.clefs, rest.key, rest.barlines = g[i].clefs, g[i].key, g[i].barlines
+                    g[i] = rest
             if l + 0.2 * (r - l) <= x <= r - 0.2 * (r - l):     # "2" over a barline: a two-bar repeat
                 plan.evidence.append((x, "count", n, n))
                 plan.mr.setdefault(i, ("count", n, n))
