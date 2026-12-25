@@ -1712,20 +1712,21 @@ def _multirest_evidence(pt: T.PageText, by_sys: dict) -> None:
 
 def exact_counts(plans: list[SysPlan], counts: dict[int, list]) -> None:
     """Vector pages: the counts over multi-bar rests as drawn (vector.read_counts) replace the OCR's
-    ("16" read as "10" put Ghost 13 Trumpet 14 bars too early)."""
+    ("16" read as "10" put Ghost 13 Trumpet 14 bars too early). A system without a drawn count keeps the OCR's:
+    another music font (Anastasia's PianoReduction), a cue-size staff."""
     for plan in plans:
         sy = plan.system
-        if sy.page not in counts or not plan.n:
+        drawn = [(x, n) for top, x, n in counts.get(sy.page, ()) if any(abs(top - st.top) < st.interline for st in sy.staves)]
+        if not drawn or not plan.n:
             continue
         plan.evidence = [e for e in plan.evidence if e[1] != "count"]
         plan.mr = {i: v for i, v in plan.mr.items() if v[0] != "count"}
-        for top, x, n in counts[sy.page]:
-            if any(abs(top - st.top) < st.interline for st in sy.staves):
-                i = _bar_at(plan, x)
-                l, r = plan.xs[i]
-                if l + 0.2 * (r - l) <= x <= r - 0.2 * (r - l):     # "2" over a barline: a two-bar repeat
-                    plan.evidence.append((x, "count", n, n))
-                    plan.mr.setdefault(i, ("count", n, n))
+        for x, n in drawn:
+            i = _bar_at(plan, x)
+            l, r = plan.xs[i]
+            if l + 0.2 * (r - l) <= x <= r - 0.2 * (r - l):     # "2" over a barline: a two-bar repeat
+                plan.evidence.append((x, "count", n, n))
+                plan.mr.setdefault(i, ("count", n, n))
 
 
 def _multirest_counts(plans: list[SysPlan], crop: dict, stats: Stats) -> dict[tuple[int, int], int]:

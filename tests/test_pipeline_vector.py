@@ -242,7 +242,7 @@ def test_drawn_rest_counts_replace_the_ocr_ones():
     A.exact_counts([plan], {1: [(100, x, n) for x, n in counts]})
     assert plan.mr == {1: ("count", 16, 16), 2: ("range", 5, 9)}        # the "2" over a barline: a two-bar repeat
     assert plan.evidence == [(152, "count", 16, 16)]
-    A.exact_counts([plan], {})                                          # a scan: untouched
+    A.exact_counts([plan], {1: []})                                     # nothing drawn: the OCR's stay
     assert plan.mr[1] == ("count", 16, 16)
 
 
