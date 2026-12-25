@@ -36,6 +36,15 @@ def _bar(text=None, notes=("C4",)):
     return B.Bar(items, "crop")
 
 
+def test_the_full_scores_letters_replace_the_parts():
+    plan = A.SysPlan(None, 0, n=3)
+    plan.chosen = {0: [_bar(), _bar(), _bar()]}
+    A.set_letters([plan], {1: "A"})
+    A.set_letters([plan], None)             # the score lacks the song: the letters stay
+    A.set_letters([plan], {3: "B", 9: "C"})
+    assert [[r.text for d in b.items for r in d.iter("rehearsal")] for b in plan.chosen[0]] == [[], [], ["B"]]
+
+
 def test_patch_octaves_from_loco_8va_until_loco():
     plan = A.SysPlan(None, 0, n=4)
     plan.chosen = {0: [_bar(), _bar("STR. ENS. (loco &amp; 8va)"), _bar(), _bar("STR. ENS. (loco)")]}
@@ -182,20 +191,22 @@ def test_tie_curves_pair_a_head_with_the_same_height_in_the_next_column():
     curves = [(16, 39, 114, 117),                          # a -> c: a tie
               (16, 39, 98, 101),                           # b -> nothing at its height: no tie
               (76, 199, 106, 109)]                         # last column off the system end
-    found = list(_ties(curves, groups, st, lambda y: st, right=200))
+    found = list(_ties(curves, groups, st, right=200))
     assert [f[:2] for f in found] == [(0, a), (2, groups[2][0])]
     wide = [[(210, 133.2, 9, "w")], [(296, 133.2, 9, "w")]]     # Ghost 13 Reed 98: 8.7 high over a whole bar
     lines = [128.2, 133.2, 138.2, 143.2, 148.2]
-    assert [f[0] for f in _ties([(217, 298.8, 120.9, 129.6)], wide, lines, lambda y: lines, 500)] == [0]
+    assert [f[0] for f in _ties([(217, 298.8, 120.9, 129.6)], wide, lines, 500)] == [0]
     chords = [[(278, 122, 9, "w"), (278, 140, 9, "w")], [(416, 122, 7, "œ"), (416, 140, 7, "œ")]]
     tall = [(285, 417.7, 106.7, 118.6), (285, 417.7, 143.8, 154.7)]     # Ghost 13 Piano 190: over 2 spaces high
-    assert [f[1][1] for f in _ties(tall, chords, lines, lambda y: lines, 500)] == [122, 140]
+    assert [f[1][1] for f in _ties(tall, chords, lines, 500)] == [122, 140]
     slur = [(282.5, 419.5, 143.8, 154.7)]      # ends at the middle of the head
-    assert not list(_ties(slur, chords, lines, lambda y: lines, 500))
+    assert not list(_ties(slur, chords, lines, 500))
+    off = [[(448, 141, 7, "œ")]]                # a slur to the next system, 8 over its head: no tie (Ghost 13 Reed 167)
+    assert not list(_ties([(455, 499, 126, 133)], off, lines, 500))
 
 
 def test_a_label_of_who_plays_along_is_no_octave_patch():
-    for label in "+Vc. (8va)", "(+vln 8va)", "Vc. (loco), Util: (loco &amp; 8va)":
+    for label in "+Vc. (8va)", "Cl. (8va)", "(+vln 8va)", "Vc. (loco), Util: (loco &amp; 8va)":
         plan = A.SysPlan(None, 0, n=2)
         plan.chosen = {0: [_bar(), _bar(label)]}
         A.patch_octaves([plan], A.Stats())
@@ -211,16 +222,24 @@ def test_only_a_signature_between_two_barlines_is_no_bar():
     assert not _only_signature(key + [(34, 10, "œ")], st, 0, 40)        # a note
     assert not _only_signature(key, st, 0, 120)                         # room for a bar
     assert not _only_signature([], st, 0, 40)
+    assert not _only_signature([(3, 10, "4"), (3, 20, "4"), (20, -3, "2")], st, 0, 40)      # 4/4 and a two-bar rest
 
 
 def test_slurs_join_columns_and_run_over_the_system_break():
     from omrbench.pipeline.vector import _slurs
     st = [100, 105, 110, 115, 120]
     groups = [[(x, y, 5, "œ")] for x, y in ((30, 110), (60, 105), (90, 105), (120, 100))]
-    curves = [(5, 32, 90, 95), (33, 92, 85, 95), (63, 92, 85, 100), (123, 198, 85, 95), (33, 62, 300, 305)]
-    #          from before      a slur            a tall tie          off the end         another staff's
-    other = [300, 305, 310, 315, 320]
-    assert list(_slurs(curves, groups, st, [st, other], 0, 200)) == [(None, 0), (0, 2), (3, None)]
+    curves = [(5, 32, 90, 95), (33, 92, 85, 95), (63, 92, 85, 100), (123, 198, 85, 95)]
+    #          from before      a slur            a tall tie          off the end
+    assert list(_slurs(curves, groups, st, 0, 200)) == [(None, 0, True), (0, 2, True), (3, None, True)]
+
+
+def test_a_curve_between_two_staves_belongs_to_the_heads_it_touches():
+    from omrbench.pipeline.vector import _own_curves
+    up, low = [100, 105, 110, 115, 120], [160, 165, 170, 175, 180]
+    heads = {100: [[(30, 145, 5, "œ")], [(60, 145, 5, "œ")]], 160: [[(30, 190, 5, "œ")], [(60, 190, 5, "œ")]]}
+    under = (32, 62, 149, 154)          # below the upper staff's low notes, nearer to the lower staff
+    assert _own_curves([under], heads, [up, low]) == {100: [under], 160: []}
 
 
 def test_continue_patterns_repeats_a_short_groove_over_a_longer_slash_bar():
@@ -245,7 +264,7 @@ def test_read_systems_skips_repeat_gaps_and_staff_end_signatures():
                "items": [("l", pt(x, 100), pt(x, 108))]} for x in (10, 200, 202.5, 395)]
     page = NS(get_drawings=lambda: lines, rect=NS(width=400), get_text=lambda kind: {"blocks": []})
     [(top, bars, times)] = SL.read_systems(page, NS(width=400))
-    assert bars == [(10, 200), (202.5, 395)] and times == []
+    assert bars == [(0, 200), (202.5, 395)] and times == []         # the first bar has the staff start (letters over the clef)
 
 
 def test_scan_slash_bars_of_drum_books():

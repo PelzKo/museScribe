@@ -79,8 +79,8 @@ def test_drawn_curves_replace_the_read_slurs():
     line = O(top=10, interline=5)
     plans = [O(system=O(page=n, logical=[1], groups=lambda: [[line]]), chosen={0: []}) for n in (1, 2)]
     ev = lambda x, **k: Event(x, "head", 0, **k)  # noqa: E731
-    marks = [SlashBar(1, 0, 40, 10, 30, [ev(5.0), ev(30.0, slurs=[None])]),        # runs over the system end ...
-             SlashBar(2, 0, 40, 10, 30, [ev(5.0, slurs_in=1, slurs=[30.0]), ev(30.0)])]     # ... to the next first note
+    marks = [SlashBar(1, 0, 40, 10, 30, [ev(5.0), ev(30.0, slurs=[(None, True)])]),        # runs over the system end ...
+             SlashBar(2, 0, 40, 10, 30, [ev(5.0, slurs_in=[True], slurs=[(30.0, True)]), ev(30.0)])]     # ... to the next first note
     assert A.place_slurs(plans, marks, notes) == 2
     found = [[(s.get("type"), s.get("number")) for s in n[0].findall("notations/slur")] for n in notes.values()]
     assert found == [[], [("start", "1")], [("stop", "1"), ("start", "2")], [("stop", "2")]]

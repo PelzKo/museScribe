@@ -132,3 +132,25 @@ def test_a_wrong_octave_is_corrected():
     plan, bar = plan_of("".join(note(s, 1) for s in "CDEF"))
     FS.place_notes([plan], score, {}, D)
     assert [n.findtext("pitch/octave") for n in bar.notes()] == ["3"] * 4
+
+
+def two_bars(first):
+    """A plan of `first` and a bar where score and page agree, which shows that the bars stand in the right place."""
+    plan, bar = plan_of(first)
+    plan.chosen[0].append(plan_of(note("G", 4))[1])
+    plan.times, plan.n = plan.times * 2, 2
+    return plan, bar, [chord(0, 4, ("G", 4))]
+
+
+def test_notes_neither_print_has_go():
+    plan, bar, same = two_bars("".join(note(s, 1) for s in "CDEF"))
+    assert FS.place_notes([plan], {(1, 1): [], (2, 1): same}, {(0, 0, 0, 1): [], (0, 0, 1, 1): same}, D) == ({(0, 0, 0)}, set())
+    [rest] = bar.notes()
+    assert rest.find("rest").get("measure") == "yes" and rest.findtext("duration") == str(4 * D)
+
+
+def test_a_page_reading_that_does_not_fill_the_bar_loses():
+    plan, bar, same = two_bars("".join(note(s, 1) for s in "CDEF"))
+    full, short = [chord(n, 1, ("A", 4)) for n in range(4)], [chord(n, F(1, 2), ("A", 4)) for n in range(4)]
+    assert FS.place_notes([plan], {(1, 1): full, (2, 1): same}, {(0, 0, 0, 1): short, (0, 0, 1, 1): same}, D)[1] == {1}
+    assert read(bar) == [(n, "A", 1) for n in range(4)]

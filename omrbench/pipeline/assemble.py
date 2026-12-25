@@ -1292,14 +1292,16 @@ def place_slurs(plans: list[SysPlan], mark_bars: list[SL.SlashBar], columns: dic
                 page, waiting = plan.system.page, open_.pop((plan.system.logical[gi], si), [])
                 for ev in lines[page, top]:
                     at = (page, top, ev.x)
-                    for _ in range(ev.slurs_in):
+                    for over in ev.slurs_in:
                         if waiting:
-                            pairs.append((waiting.pop(0), at, si))
-                    for x in ev.slurs:
+                            pairs.append((*waiting.pop(0), at, over, si))
+                    for x, over in ev.slurs:
                         if x is None:
-                            open_.setdefault((plan.system.logical[gi], si), []).append(at)
+                            open_.setdefault((plan.system.logical[gi], si), []).append((at, over))
                         else:
-                            pairs.append((at, (page, top, x), si))
+                            pairs.append((at, over, (page, top, x), over, si))
+    pairs = [p for p in pairs if columns.get(p[0]) and columns.get(p[2])]
+    drawn = {("start", n) for a, *_ in pairs for n in columns[a]} | {("stop", n) for _, _, b, *_ in pairs for n in columns[b]}
     # a slur with an end outside the known columns (a grace note, a bar not read) stays the reader's
     known, keep = {n for notes in columns.values() for n in notes}, set()
     for gi in {gi for plan in plans for gi in plan.chosen}:
@@ -1308,20 +1310,22 @@ def place_slurs(plans: list[SysPlan], mark_bars: list[SL.SlashBar], columns: dic
             for sl in n.findall("notations/slur"):
                 if sl.get("type") == "start":
                     begun[sl.get("number", "1")] = n, sl
-                elif (first := begun.pop(sl.get("number", "1"), None)) and not (n in known and first[0] in known):
+                elif (first := begun.pop(sl.get("number", "1"), None)) and not (
+                        n in known and first[0] in known or ("stop", n) in drawn or ("start", first[0]) in drawn):
                     keep |= {sl, first[1]}
     for n in known:
         for sl in n.findall("notations/slur"):
             if sl not in keep:
                 sl.getparent().remove(sl)
-    done = 0
-    for a, b, si in pairs:
-        if columns.get(a) and columns.get(b):
-            number = str(done % 3 + (1 if si == 1 else 4))
-            VP._notations(columns[a][0]).append(etree.Element("slur", type="start", number=number))
-            VP._notations(columns[b][0]).append(etree.Element("slur", type="stop", number=number))
-            done += 1
-    return done
+
+    def end(notes: list, over: bool):       # with two voices: the one on the curve's side
+        n = (max if over else min)(notes, key=_staff_step)
+        return next(m for m in notes if m.findtext("voice", "1") == n.findtext("voice", "1"))
+    for i, (a, over, b, over_b, si) in enumerate(pairs):
+        number = str(i % 3 + (1 if si == 1 else 4))
+        VP._notations(end(columns[a], over)).append(etree.Element("slur", type="start", number=number))
+        VP._notations(end(columns[b], over_b)).append(etree.Element("slur", type="stop", number=number))
+    return len(pairs)
 
 
 def place_vector_dynamics(plans: list[SysPlan], pages: list[Page], dyns: dict[int, list], D: int,
@@ -1383,7 +1387,7 @@ def place_sim(plans: list[SysPlan], lines: list[tuple]) -> None:
 
 
 # "STR. ENS. (loco & 8va)": a patch an octave up; "+Vc. (8va)", "Vc. (loco), Util: (8va)": only who plays along
-OTTAVA_ON = re.compile(r"^[^+,:]*\([^+,:]*\b8va\)", re.I)
+OTTAVA_ON = re.compile(r"^[^+,:]*\((loco *& *|sounding )8va\.?\)", re.I)
 OTTAVA_OFF = re.compile(r"\(loco\)", re.I)
 
 
@@ -1391,6 +1395,20 @@ def _octave_shift(kind: str) -> etree._Element:
     d = etree.Element("direction", placement="above")
     etree.SubElement(etree.SubElement(d, "direction-type"), "octave-shift", type=kind, size="8")
     return d
+
+
+def set_letters(plans: list[SysPlan], letters: dict[int, str] | None) -> None:
+    """The rehearsal letters of the full score, {output bar from 1: letter}, instead of the ones read in the part."""
+    if not letters:
+        return
+    bars = [plan.chosen[min(plan.chosen)][i] for plan in plans if plan.chosen for i in range(plan.n)]
+    for bar in (b for plan in plans for g in plan.chosen.values() for b in g):
+        bar.items = [e for e in bar.items if e.tag != "direction" or e.find("direction-type/rehearsal") is None]
+    for n, letter in letters.items():
+        if n <= len(bars):
+            d = etree.Element("direction", placement="above")
+            etree.SubElement(etree.SubElement(d, "direction-type"), "rehearsal").text = letter
+            B.add_direction(bars[n - 1], d, 0, 1)
 
 
 def patch_octaves(plans: list[SysPlan], stats: Stats) -> None:

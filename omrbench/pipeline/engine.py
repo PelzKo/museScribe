@@ -517,9 +517,10 @@ class Pipeline(Engine):
             A.apply_repeats(plans, SL.read_all_repeats(sample.pdf, pages), stats)
             if (fs := sample.meta.get("full_score")) and song_time:
                 n = sum(p.n for p in plans)
-                changed, doubt = FS.place_notes(plans, FS.for_book(
-                    fs["cfg"], sample.dir, fs["song"], fs["book"], A.song_positions(song_time, stats.letters, stats.pickup, n),
-                    self.song_key(sample, stats, n), stats.pickup), FS.read_pages(plans, pages, sample.pdf, D), D)
+                score = FS.read_score(fs["cfg"], sample.dir, fs["song"], A.song_positions(
+                    song_time, stats.letters, stats.pickup, n), self.song_key(sample, stats, n), stats.pickup)
+                changed, doubt = FS.place_notes(plans, score.get(fs["book"], {}), FS.read_pages(plans, pages, sample.pdf, D), D)
+                A.set_letters(plans, score.get("letters"))
                 if changed:         # the printed marks and curves of these bars onto the new notes
                     columns |= A.place_marks(plans, marks, pages, stats, only=changed)
                     stats.slurs = A.place_slurs(plans, marks, columns)

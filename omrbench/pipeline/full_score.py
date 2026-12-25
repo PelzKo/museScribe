@@ -173,7 +173,8 @@ def _systems(p, labels) -> list[dict]:
             if any(a - 1 <= x < b for x in filled):
                 bars.append((begin, b))
                 begin = b
-        out.append({**page, "number": number, "bars": bars, "staves": found})
+        letters = [(w[0], w[2]) for w in words if re.fullmatch(r"[A-Z]{1,2}", w[2]) and "Bold" in w[3] and 6 < top - w[1] < 45]
+        out.append({**page, "number": number, "bars": bars, "staves": found, "letters": letters})
     return out
 
 
@@ -378,7 +379,7 @@ def _read_bar(sy: dict, l: float, r: float, length: F, key, small, tails: dict) 
 
 
 def read_song(cfg: dict, pdfs: Path, sid: str, times: list[str], keys: list[int], pickup: bool = False) -> dict:
-    """{book: {(bar, staff): chords}} of a song. bar: the output bar from 1 (a pickup bar is bar 1); times / keys: the
+    """{book: {(bar, staff): chords}} of a song, and {"letters": {bar: rehearsal letter}}. bar: the output bar from 1 (a pickup bar is bar 1); times / keys: the
     workbook's time ("4/4") and concert key per output bar; chords: [Chord], [] a bar without notes, "slash" slashes,
     None not read. {} when the score lacks the song."""
     import pymupdf
@@ -407,6 +408,9 @@ def read_song(cfg: dict, pdfs: Path, sid: str, times: list[str], keys: list[int]
             else:
                 sy["bars"][-1] = (sy["bars"][-1][0], b)
         first, at = at + pickup, at + len(sy["bars"])
+        if sy["bars"] and len(sy["bars"]) >= n:
+            for x, letter in sy["letters"]:         # over the start of its bar
+                out["letters"][first + min(range(len(sy["bars"])), key=lambda i: abs(sy["bars"][i][0] - x))] = letter
         for bar, (l, r) in enumerate(sy["bars"], first):
             if bar > len(times) or len(sy["bars"]) < n:         # a missed barline: nothing here is certain
                 continue
@@ -460,9 +464,9 @@ def _cached(cfg: str, pdfs: Path, sid: str, times: tuple, keys: tuple, pickup: b
     return read_song(json.loads(cfg), pdfs, sid, list(times), list(keys), pickup)
 
 
-def for_book(cfg: dict, pdfs: Path, sid: str, book: str, times: list, keys: list, pickup: bool) -> dict:
-    """{(bar, staff): chords} of one part book; a song is read once for all its books."""
-    return _cached(json.dumps(cfg), Path(pdfs), sid, tuple(times), tuple(int(k) for k in keys), pickup).get(book, {})
+def read_score(cfg: dict, pdfs: Path, sid: str, times: list, keys: list, pickup: bool) -> dict:
+    """read_song; a song is read once for all its books."""
+    return _cached(json.dumps(cfg), Path(pdfs), sid, tuple(times), tuple(int(k) for k in keys), pickup)
 
 
 def _sequence(chords: list[Chord], length: F) -> list[tuple] | None:
@@ -492,9 +496,9 @@ def _count(chords: list[Chord]) -> Counter:
 
 def place_notes(plans: list, score: dict, page: dict, D: int) -> tuple[set, set]:
     """Where the notes of a staff bar differ from the full score's (after align_bars: output bar j is bar j + 1), the
-    book's own page decides (`read_pages`): it confirms one of the two, or its reading is taken. The score's notes are
-    taken where the page is not read, or says something else in most bars there (then the bars stand in the wrong
-    place). Drum bars are only compared, by onsets. Returns the changed bars as (plan index, group, bar) and the output
+    book's own page decides (`read_pages`): it confirms one of the two, or its reading is taken if it fills the bar. The
+    score's notes are taken where the page is not read, or says something else in most bars there (then the bars stand in
+    the wrong place). Both empty: our notes are another staff's. Drum bars are only compared, by onsets. Returns the changed bars as (plan index, group, bar) and the output
     bars (from 1) to check by eye: nothing confirms them."""
     track: list[tuple] = []
     for k, plan in enumerate(plans):
@@ -528,8 +532,17 @@ def place_notes(plans: list, score: dict, page: dict, D: int) -> tuple[set, set]
                 if _count(own) == have:
                     continue
                 if chords is not None and _count(own) != _count(chords):
-                    chords = own
+                    if not chords or max((c.onset + c.value for c in own), default=0) == F(length, D):
+                        chords = own
                     doubt.add(j + 1)
+                elif chords == own == []:
+                    VN.rebuild(bar, staff, [(F(length, D), 1, [])], D)
+                    for n in (n for n in bar.notes() if int(n.findtext("staff", "1") or 1) == staff):
+                        n.find("rest").set("measure", "yes")
+                        for el in n.findall("type") + n.findall("dot"):
+                            n.remove(el)
+                    changed.add(where)
+                    continue
             else:
                 doubt.add(j + 1)
             evs = _sequence(chords, F(length, D)) if chords and _count(chords) else None

@@ -27,7 +27,7 @@ def _beam_shapes(page) -> list[tuple]:
     """(rect, straight edges) of the filled polygons."""
     out = []
     for d in page.get_drawings():
-        if d["type"] != "f" or d["rect"].width <= 3 or any(i[0] == "c" for i in d["items"]):
+        if d["type"] != "f" or d["rect"].width <= 3 or d["rect"].height > 300 or any(i[0] == "c" for i in d["items"]):
             continue
         edges = []
         for it in d["items"]:
