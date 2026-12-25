@@ -57,7 +57,7 @@ def test_patch_octaves_from_loco_8va_until_loco():
     A.patch_octaves([plan], A.Stats())
     assert [b.notes()[0].findtext("pitch/octave") for b in plan.chosen[0]] == ["3", "5", "5"]
     assert [[o.get("type") for d in b.items for o in d.findall("direction-type/octave-shift")] for b in plan.chosen[0]] == [
-        ["up"], ["stop", "down"], []]
+        ["up"], ["stop", "down"], ["stop"]]        # MuseScore drops a line without an end (Ghost 22 Utility)
     plan.chosen = {0: [_bar("STR. ENS. (loco &amp; 8vb)"), _bar("REVERSE CYM."), _bar("OBOE (legato)")]}
     A.patch_octaves([plan], A.Stats())      # ends at the next patch name, not at an effect
     assert [b.notes()[0].findtext("pitch/octave") for b in plan.chosen[0]] == ["3", "3", "4"]
@@ -513,7 +513,7 @@ def test_a_syllable_glued_to_note_glyphs_is_read_from_its_span():
 
 def test_a_stage_direction_is_no_patch_name():
     from omrbench.pipeline.assemble import PATCH
-    assert PATCH.fullmatch("STR. ENS. (loco)") and PATCH.fullmatch("VIBES") and not PATCH.fullmatch("CUT OFF AT ANY POINT")
+    assert PATCH.fullmatch("STR. ENS. (loco)") and PATCH.fullmatch("VIBES") and not PATCH.fullmatch("CUT OFF AT ANY POINT") and not PATCH.fullmatch("POINT")
 
 
 def test_a_mark_inside_a_rebuilt_bar_has_its_place_once():

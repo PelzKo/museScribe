@@ -481,7 +481,8 @@ def _broken_tuplets(evs: list[dict], D: int) -> list[dict]:
         if e is None or _ratio(e["main"]) == 1:
             continue
         run, acc, end = run + [e], acc + Fraction(e["dur"], D), e["on"] + e["dur"]
-        if len(run) > 1 and acc in VALUES:
+        # a triplet fills two of its notes, never a dotted value (Anastasia 16: a sixteenth and two quarters)
+        if len(run) > 1 and acc in VALUES and (_ratio(e["main"]) != Fraction(2, 3) or not acc.numerator & acc.numerator - 1):
             run, acc = [], Fraction(0)
     return out
 
@@ -563,6 +564,7 @@ def settle_voices(bar: Bar, length: int | None, D: int) -> bool:
         for e in _broken_tuplets(evs, D):
             base = VALUES.get(_written(e["main"]) / _ratio(e["main"])) if _written(e["main"]) else None
             if base:
+                e["plain"] = True           # cut to the next note, it must not become a lone triplet again (Ghost 9)
                 e["dur"] = max(1, int(_written(e["main"]) / _ratio(e["main"]) * D))
                 for n in [e["main"], *e["chord"]]:
                     for t in n.findall("time-modification") + n.findall("notations/tuplet"):
@@ -590,7 +592,7 @@ def settle_voices(bar: Bar, length: int | None, D: int) -> bool:
         for e in notes:
             if _written(e["main"]) != Fraction(e["dur"], D):
                 q = Fraction(e["dur"], D)
-                triplet = q not in VALUES and tuplet and q * Fraction(3, 2) in VALUES
+                triplet = q not in VALUES and tuplet and not e.get("plain") and q * Fraction(3, 2) in VALUES
                 if not triplet:
                     e["dur"] = max((int(v * D) for v in VALUES if v <= q and (v * D).denominator == 1), default=0)
                 for n in [e["main"], *e["chord"]] if e["dur"] else ():

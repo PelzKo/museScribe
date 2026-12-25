@@ -87,3 +87,18 @@ def test_triplet_interrupted_by_another_voice():
     t = [n(s, 1, 5, triplet=True) for s in "CDE"]
     changed, _, bar = settled([t[0], back(Fraction(2, 3)), n("G", 4), back(Fraction(10, 3)), t[1], t[2], n("F", 2, 5)])
     assert changed and [e.tag for e in bar.items] == ["note", "backup"] + ["note"] * 4
+
+
+def test_a_triplet_run_of_a_dotted_value_is_incomplete():      # Anastasia 16 bar 21: MuseScore called it corrupt
+    changed, out, bar = settled([n("D", .25, triplet=True), n("E", 1, triplet=True), n("D", 1, triplet=True), n("C", 1), n("D", 1),
+                                 n("C", .5)])
+    assert changed and all(e.find("time-modification") is None for e in bar.notes())
+
+
+def test_a_note_cut_to_a_triplets_length_is_no_lone_triplet():      # Ghost 9 bar 10
+    items = [n("G", .5, triplet=True), n("B", .5), n("D", .5), n("E", .5), back(Fraction(1, 6)), n("A", .5, triplet=True)] + [
+        n(x, .5, triplet=True) for x in "EACAE"]
+    bar = settled(items)[2]
+    B.settle_voices(bar, 4 * D, D)
+    triplets = [e for e in bar.notes() if e.find("time-modification") is not None]
+    assert len(triplets) % 3 == 0

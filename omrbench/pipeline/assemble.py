@@ -1473,7 +1473,7 @@ OTTAVA_ON = re.compile(r"^[^+,:]*(?:\((?:loco *& *|sounding )|ENS\.? *\()8v([ab]
 OTTAVA_OFF = re.compile(r"\(loco\)", re.I)
 # what to do at the end of a bar, dialogue: not for the bar that follows
 THIS_BAR = re.compile(r"\bto\b|segue|vamp|hold|[\"“”:+]", re.I)
-PATCH = re.compile(r"(?!SFX|GUN ?SHOT|REVERSE|TRIANGLE|TACET|VAMP|FILL|CUE|CUT OFF)[A-Z][A-Z.&/ ]{2,}(\(.*\))?")     # "VIBES", no effect
+PATCH = re.compile(r"(?!SFX|GUN ?SHOT|REVERSE|TRIANGLE|TACET|VAMP|FILL|CUE|CUT OFF|POINT)[A-Z][A-Z.&/ ]{2,}(\(.*\))?")     # "VIBES", no effect
 
 
 def _octave_shift(kind: str, below: bool = False) -> etree._Element:
@@ -1525,6 +1525,7 @@ def patch_octaves(plans: list[SysPlan], stats: Stats) -> None:
     8vb line (the truths' convention, user 2026-10-15), from its next note to the next patch name over that staff."""
     now: dict[tuple[int, int], int] = {}        # what the last label says
     drawn: dict[tuple[int, int], int] = {}      # the line that is open
+    last: dict[tuple[int, int], B.Bar] = {}     # its last bar with notes
     for plan in plans:
         for gi, bars in plan.chosen.items():
             for bar in bars:
@@ -1547,8 +1548,16 @@ def patch_octaves(plans: list[SysPlan], stats: Stats) -> None:
                     if not by:
                         continue
                     stats.octave_bars += 1
+                    if notes:
+                        last[key] = bar
                     for o in notes:
                         o.text = str(int(o.text) + by)
+    for (gi, si), was in drawn.items():         # no other patch follows: the line ends with the last note
+        if was:
+            bar = last[gi, si]
+            end = max(on + int(n.findtext("duration", "0")) for on, n in B.onsets(bar) if n.tag == "note"
+                      and int(n.findtext("staff") or 1) == si and n.find("pitch") is not None)
+            B.add_direction(bar, _octave_shift("stop", below=was < 0), end, si)
 
 
 def apply_repeats(plans: list[SysPlan], repeats: list[SL.Repeat], stats: Stats) -> None:
