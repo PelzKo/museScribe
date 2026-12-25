@@ -471,7 +471,7 @@ class Pipeline(Engine):
         # (after the chord symbols, which take their beat from the slashes)
         # drum books (R44): the groove written over the slash bars that follow it
         if not scan and sample.score_type != "piano_reduction" and (sample.score_type == "drums" or
-                SL.read_lines(sample.pdf, pages, re.compile(r".*(same style|fingerpicking)", re.I))):
+                SL.read_lines(sample.pdf, pages, re.compile(r".*(same style|(still|cont\.?) fingerpicking)", re.I))):
             A.continue_patterns(plans, D, stats)
         elif scan and sample.score_type == "drums":
             A.continue_patterns(plans, D, stats, scan=True)   # R29: the groove over the "etc." slash bars
@@ -491,7 +491,7 @@ class Pipeline(Engine):
             TR.place(plans, TR.read(workdir / "audiveris" / "out"), stats)
         A.reader_agreement(plans, pages)        # D9: R42 keeps a lone dynamic two readers agree on
         if repairs and not scan:
-            A.exact_counts(plans, SL.read_counts(sample.pdf, pages))
+            A.exact_counts(plans, SL.read_counts(sample.pdf, pages), D)
         if repairs:
             A.expand_multirests(plans, crop_bars, D, stats)
         if repairs and self.cfg.get("align_bar_numbers", True):

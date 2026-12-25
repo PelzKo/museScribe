@@ -1404,6 +1404,9 @@ def place_sim(plans: list[SysPlan], lines: list[tuple]) -> None:
 # only who plays along
 OTTAVA_ON = re.compile(r"^[^+,:]*(?:\((?:loco *& *|sounding )|ENS\.? *\()8v([ab])\.?\)", re.I)
 OTTAVA_OFF = re.compile(r"\(loco\)", re.I)
+# what to do at the end of a bar, dialogue: not for the bar that follows
+THIS_BAR = re.compile(r"\bto\b|segue|vamp|hold|[\"“”:+]", re.I)
+PATCH = re.compile(r"(?!SFX|GUN ?SHOT|REVERSE|TRIANGLE|TACET|VAMP|FILL|CUE)[A-Z][A-Z.&/ ]{2,}(\(.*\))?")     # "VIBES", no effect
 
 
 def _octave_shift(kind: str, below: bool = False) -> etree._Element:
@@ -1451,30 +1454,34 @@ def low_octaves(plans: list[SysPlan], mark_bars: list[SL.SlashBar], columns: dic
 
 
 def patch_octaves(plans: list[SysPlan], stats: Stats) -> None:
-    """Keyboard patch labels "(loco & 8va)" / "(loco & 8vb)" .. "(loco)": staff 1 an octave up / down with an 8va / 8vb
-    line (the truths' convention, user 2026-10-15)."""
-    on: dict[int, int] = {}
+    """Keyboard patch labels "(loco & 8va)" / "(loco & 8vb)": the staff they stand over an octave up / down with an 8va /
+    8vb line (the truths' convention, user 2026-10-15), from its next note to the next patch name over that staff."""
+    now: dict[tuple[int, int], int] = {}        # what the last label says
+    drawn: dict[tuple[int, int], int] = {}      # the line that is open
     for plan in plans:
         for gi, bars in plan.chosen.items():
             for bar in bars:
-                texts = [w.text or "" for d in bar.items if d.tag == "direction" for w in d.iter("words")]
-                was = on.setdefault(gi, 0)
-                if label := next(filter(None, map(OTTAVA_ON.search, texts)), None):
-                    on[gi] = 1 if label[1] in "aA" else -1
-                elif any(OTTAVA_OFF.search(t) for t in texts):
-                    on[gi] = 0
-                if on[gi] != was:
-                    if was:
-                        B.add_direction(bar, _octave_shift("stop", below=was < 0), 0, 1)
-                    if on[gi]:
-                        B.add_direction(bar, _octave_shift("down" if on[gi] > 0 else "up", below=on[gi] < 0), 0, 1)
-                if not on.get(gi):
-                    continue
-                stats.octave_bars += 1
-                for n in bar.notes():
-                    o = n.find("pitch/octave")
-                    if o is not None and (n.findtext("staff") or "1") == "1":
-                        o.text = str(int(o.text) + on[gi])
+                for si in range(1, bar.staves + 1):
+                    texts = [(w.text or "").strip() for d in bar.items if d.tag == "direction"
+                             and int(d.findtext("staff") or 1) == si for w in d.iter("words")]
+                    key = gi, si
+                    if label := next(filter(None, map(OTTAVA_ON.search, texts)), None):
+                        now[key] = 1 if label[1] in "aA" else -1
+                    elif any(OTTAVA_OFF.search(t) or PATCH.fullmatch(t) for t in texts):
+                        now[key] = 0
+                    notes = [o for n in bar.notes() if int(n.findtext("staff") or 1) == si and (o := n.find("pitch/octave")) is not None]
+                    by, was = now.get(key, 0), drawn.get(key, 0)
+                    if by != was and (notes or not by):
+                        if was:
+                            B.add_direction(bar, _octave_shift("stop", below=was < 0), 0, si)
+                        if by:
+                            B.add_direction(bar, _octave_shift("down" if by > 0 else "up", below=by < 0), 0, si)
+                        drawn[key] = by
+                    if not by:
+                        continue
+                    stats.octave_bars += 1
+                    for o in notes:
+                        o.text = str(int(o.text) + by)
 
 
 def apply_repeats(plans: list[SysPlan], repeats: list[SL.Repeat], stats: Stats) -> None:
@@ -1699,6 +1706,10 @@ def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
             if gi not in plan.chosen:
                 continue
             i = _bar_at(plan, pl.line.x + 1)
+            l, r = plan.xs[i]
+            if i + 1 < plan.n and (pl.line.x + pl.line.right) / 2 > r and pl.line.x > l + .6 * (r - l) \
+                    and not THIS_BAR.search(pl.line.text):
+                i += 1              # begins just before the barline
             bar = plan.chosen[gi][i]
             if DYNAMIC.fullmatch(pl.line.text.strip()):
                 # a dynamic read as text (OCR, or Audiveris' text): a real dynamic at its beat
@@ -1729,7 +1740,7 @@ def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
                 stats.words_dropped += 1
                 continue
             top = split or (pl.above and pl.staff is min(pl.system.staves, key=lambda s: s.top))
-            if top and not name and not vocal and _loose_text(text):
+            if top and not name and not vocal and _loose_text(text) and not (bar.staves == 2 and PATCH.fullmatch(text)):
                 stats.words_dropped += 1
                 continue            # "Regal, ghostly", "kbd (cel)": not in the truths
             on = _onset_at(plan, bar, i, pl.line.x, B.bar_length(plan.times[i], D)) \
@@ -1817,7 +1828,7 @@ def _multirest_evidence(pt: T.PageText, by_sys: dict) -> None:
                     plan.mr[i] = ("range", old[2] - n + 1, old[2])
 
 
-def exact_counts(plans: list[SysPlan], counts: dict[int, list]) -> None:
+def exact_counts(plans: list[SysPlan], counts: dict[int, list], D: int) -> None:
     """Vector pages: the counts over multi-bar rests as drawn (vector.read_counts) replace the OCR's
     ("16" read as "10" put Ghost 13 Trumpet 14 bars too early). A system without a drawn count keeps the OCR's:
     another music font (Anastasia's PianoReduction), a cue-size staff."""
@@ -1831,6 +1842,13 @@ def exact_counts(plans: list[SysPlan], counts: dict[int, list]) -> None:
         for x, n in drawn:
             i = _bar_at(plan, x)
             l, r = plan.xs[i]
+            if n > 2 and sum(abs(x - q) < sy.staves[0].interline and n == m for q, m in drawn) == len(sy.staves):
+                for g in plan.chosen.values():      # over every staff: a reader's notes there are none (Ghost 7 Utility)
+                    if not g[i].rest_only:
+                        rest = B.rest_bar(g[i].staves, B.bar_length(plan.times[i], D), D)
+                        rest.items[0:0] = [e for e in g[i].items if e.tag == "direction"]
+                        rest.clefs, rest.key = g[i].clefs, g[i].key
+                        g[i] = rest
             if l + 0.2 * (r - l) <= x <= r - 0.2 * (r - l):     # "2" over a barline: a two-bar repeat
                 plan.evidence.append((x, "count", n, n))
                 plan.mr.setdefault(i, ("count", n, n))
@@ -2360,10 +2378,10 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
             chain.append(t)
             t = back[t]
         chain.reverse()
-    if chain and obs[chain[0]].offset < 0 and obs[chain[0]].kind != "end":
+    if chain and obs[chain[0]].offset < -bool(pickup) and obs[chain[0]].kind != "end":
         # more bars before the first number than it allows: empty ones are no music (a
         # stack before a start repeat, a misread rest count); a pickup bar has notes
-        n_extra = -obs[chain[0]].offset
+        n_extra = -obs[chain[0]].offset - bool(pickup)
         lead = flat[:n_extra]
         if len(lead) == n_extra and all(all(g[i].rest_only for g in plans[k].chosen.values())
                                       for k, i in lead):
@@ -2546,7 +2564,7 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
 TEMPO_TERMS = re.compile(
     r"\b(rall|rit|ritard|riten|accel|tempo|poco|mosso|meno|pi[uù]|attacca|segue|maestoso|"
     r"lento|largo|adagio|andante|moderato|allegro|allegretto|presto|vivace|rubato|"
-    r"fermata|colla|freely|slowly|broadly|tacet|cresc|dim|decresc|morendo|dolce)\b", re.I)
+    r"fermata|colla|freely|slowly|broadly|driving|tacet|cresc|dim|decresc|morendo|dolce)\b", re.I)
 TO_LABEL = re.compile(r"^\W*to\s", re.I)     # "to Flute - fast", "[to Drum Set]"
 STAFF_TERMS = re.compile(r"\b(loco|8va|8vb|15ma|pizz|arco|div|unis|solo|tutti|rh|lh|mute|"
                          r"senza|con|sord|ped|pedal)\b", re.I)
@@ -2567,7 +2585,7 @@ def _loose_text(text: str) -> bool:
     t = text.strip()
     words = t.split()
     return not is_system_text(t) and not STAFF_TERMS.search(t) and not PLAY_WORDS.search(t) \
-        and not re.search(r"\b(mute|open|fill|sim)\b", t, re.I) and len(words) <= 3 \
+        and not re.search(r"\b(mute|open|fill|sim|subito|fade out|brushes|rods|strumming)\b", t, re.I) and len(words) <= 3 \
         and not (len(words) > 1 and t[-1] in ".?!;,")
 
 

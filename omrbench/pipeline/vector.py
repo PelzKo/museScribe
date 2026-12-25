@@ -97,7 +97,7 @@ def text_spans(pdf_page) -> list[dict]:
     ("Ï" for "œ", "·" for a whole rest that is a diamond head in the other books): put right here for every reader."""
     spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]]
     chars = [c for sp in spans if "EngraverFontSet" in sp["font"] for c in sp["chars"]]
-    if not any(c["c"] in "œ∑Œ‰Ó˙≈" for c in chars):
+    if any(c["c"] in "ÏÎîäúÅ" for c in chars):       # its "œŒÓ‰˙≈", in no other book
         for c in chars:
             if "\x7f" < c["c"] < "\u0100":
                 c["c"] = c["c"].encode("latin-1").decode("mac_roman")

@@ -58,6 +58,19 @@ def test_patch_octaves_from_loco_8va_until_loco():
     assert [b.notes()[0].findtext("pitch/octave") for b in plan.chosen[0]] == ["3", "5", "5"]
     assert [[o.get("type") for d in b.items for o in d.findall("direction-type/octave-shift")] for b in plan.chosen[0]] == [
         ["up"], ["stop", "down"], []]
+    plan.chosen = {0: [_bar("STR. ENS. (loco &amp; 8vb)"), _bar("REVERSE CYM."), _bar("OBOE (legato)")]}
+    A.patch_octaves([plan], A.Stats())      # ends at the next patch name, not at an effect
+    assert [b.notes()[0].findtext("pitch/octave") for b in plan.chosen[0]] == ["3", "3", "4"]
+
+
+def test_a_known_pickup_bar_is_not_dropped_before_the_first_number():
+    from types import SimpleNamespace as NS
+    rests = [B.rest_bar(1, 48, 12) for _ in range(2)] + [_bar(), _bar()]
+    plan = A.SysPlan(NS(page=1, stacks=[]), 0, n=4, xs=[(i, i + 1) for i in range(4)], times=[("4", "4")] * 4)
+    for pickup, n in ((True, 4), (False, 3)):
+        plan.chosen, plan.n, plan.xs, plan.times, plan.printed = {0: list(rests)}, 4, [(i, i + 1) for i in range(4)], [("4", "4")] * 4, {2: 2, 3: 3}
+        A.align_bars([plan], 12, A.Stats(), pickup=pickup)
+        assert plan.n == n
 
 
 def test_low_octaves_one_line_per_run():
@@ -128,6 +141,7 @@ def test_the_piano_reductions_music_font_is_read_as_the_other_books():
     assert text("ÏúÎ·À>Õ") == "œ˙Œ∑¿>’"
     assert text("œ·ß") == "œ·ß"                             # a diamond and sfz in the other books
     assert text("Ï", font="AAAA+TimesNewRoman") == "Ï"
+    assert text("Û’&") == "Û’&"                             # a page of the other books with slashes only
 
 
 def test_read_marks_from_glyphs():
@@ -327,10 +341,10 @@ def test_drawn_rest_counts_replace_the_ocr_ones():
     assert counts == [(152, 16), (250, 2)]
     plan = A.SysPlan(NS(page=1, staves=[NS(top=100, interline=5)]), 0, n=3, xs=[(60, 100), (100, 250), (250, 400)],
                      mr={0: ("count", 7, 7), 1: ("count", 10, 10), 2: ("range", 5, 9)}, evidence=[(152, "count", 10, 10)])
-    A.exact_counts([plan], {1: [(100, x, n) for x, n in counts]})
+    A.exact_counts([plan], {1: [(100, x, n) for x, n in counts]}, 12)
     assert plan.mr == {1: ("count", 16, 16), 2: ("range", 5, 9)}        # the "2" over a barline: a two-bar repeat
     assert plan.evidence == [(152, "count", 16, 16)]
-    A.exact_counts([plan], {1: []})                                     # nothing drawn: the OCR's stay
+    A.exact_counts([plan], {1: []}, 12)                                     # nothing drawn: the OCR's stay
     assert plan.mr[1] == ("count", 16, 16)
 
 
