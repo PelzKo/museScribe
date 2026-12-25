@@ -120,7 +120,8 @@ def test_read_marks_from_glyphs():
                   {"font": "EngraverFontSet", "size": 20, "chars": chars}]}]}]})
     bars = SL.read_marks(page, NS(number=1, width=1000))
     assert [b.x0 for b in bars] == [100, 500]
-    assert [[e.marks for e in b.events] for b in bars] == [[["accent", "staccato"], []], [[], ["accent", "staccato"]]]
+    assert [[(e.marks, e.under) for e in b.events] for b in bars] == [
+        [([], ["accent", "staccato"]), ([], [])], [([], []), (["accent", "staccato"], [])]]
 
 
 def test_cue_text_of_instrument_parts():

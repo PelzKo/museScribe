@@ -1232,6 +1232,12 @@ def place_slashes(plans: list[SysPlan], slash_bars: list[SL.SlashBar], D: int, s
             break
 
 
+def _side(notes: list, over: bool):
+    """The first note of the chord a mark over / under these notes of one onset belongs to: with two voices the outer one."""
+    n = (max if over else min)(notes, key=_staff_step)
+    return next(m for m in notes if m.findtext("voice", "1") == n.findtext("voice", "1"))
+
+
 def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], pages: list[Page], stats: Stats,
                 only: set | None = None) -> dict[tuple, list]:
     """Articulations read from the vector glyphs replace the readers' ones: onset k <-> head column k in a
@@ -1265,8 +1271,12 @@ def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], pages: list[
                 for n in cols[on]:
                     for art in n.findall("notations/articulations"):
                         art.getparent().remove(art)
-                if ev.marks:
-                    B.put_marks(cols[on][0], ev.marks)
+                high, low = _side(cols[on], True), _side(cols[on], False)
+                if high is low:
+                    B.put_marks(high, [*ev.marks, *(m for m in ev.under if m not in ev.marks)])
+                else:               # two voices: the marks over the notes are the upper one's
+                    B.put_marks(high, ev.marks)
+                    B.put_marks(low, ev.under)
                 if ev.ties and len(cols[on]) == ev.heads:   # tie curves: head k from the top = k-th highest note
                     high = sorted(cols[on], key=_staff_step, reverse=True)
                     for h in ev.ties:
@@ -1317,14 +1327,10 @@ def place_slurs(plans: list[SysPlan], mark_bars: list[SL.SlashBar], columns: dic
         for sl in n.findall("notations/slur"):
             if sl not in keep:
                 sl.getparent().remove(sl)
-
-    def end(notes: list, over: bool):       # with two voices: the one on the curve's side
-        n = (max if over else min)(notes, key=_staff_step)
-        return next(m for m in notes if m.findtext("voice", "1") == n.findtext("voice", "1"))
     for i, (a, over, b, over_b, si) in enumerate(pairs):
         number = str(i % 3 + (1 if si == 1 else 4))
-        VP._notations(end(columns[a], over)).append(etree.Element("slur", type="start", number=number))
-        VP._notations(end(columns[b], over_b)).append(etree.Element("slur", type="stop", number=number))
+        VP._notations(_side(columns[a], over)).append(etree.Element("slur", type="start", number=number))
+        VP._notations(_side(columns[b], over_b)).append(etree.Element("slur", type="stop", number=number))
     return len(pairs)
 
 

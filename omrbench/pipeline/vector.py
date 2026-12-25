@@ -46,6 +46,7 @@ class Event:
     slurs: list = field(default_factory=list)
     slurs_in: list = field(default_factory=list)    # read_marks: over the notes?, for each slur from the system before
     hollow: bool = False            # a hollow slash: held for 2 beats (stem) or 4
+    under: list = field(default_factory=list)   # read_marks: the marks drawn below the heads (`marks`: those above)
 
 
 @dataclass
@@ -343,12 +344,13 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
                 continue
             if c == "-" and (near[1] < y < top - 0.2 * sp or bottom + 0.2 * sp < y < near[1]):
                 continue        # a ledger line between the head and the staff
-            evs[k].marks.extend(m for m in MARKS[c] if m not in evs[k].marks)
+            side = evs[k].marks if y < near[1] else evs[k].under
+            side.extend(m for m in MARKS[c] if m not in side)
         for l, r in zip(edges, edges[1:]):
             bar = [e for e in evs if l <= e.x < r]
             if bar:
                 out.append(SlashBar(page.number, l * sx, r * sx, top * sx, bottom * sx,
-                                    [Event(e.x * sx, e.kind, e.dur, marks=e.marks, heads=e.heads, ties=e.ties,
+                                    [Event(e.x * sx, e.kind, e.dur, marks=e.marks, under=e.under, heads=e.heads, ties=e.ties,
                                            slurs=e.slurs, slurs_in=e.slurs_in)
                                      for e in bar]))
     return out
