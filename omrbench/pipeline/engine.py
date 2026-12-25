@@ -443,8 +443,10 @@ class Pipeline(Engine):
             A.place_sim(plans, SL.read_lines(sample.pdf, pages, B.SIM))
         if vocal and not scan:
             dyns, pins = SL.read_dynamics(sample.pdf, pages), SL.read_hairpins(sample.pdf, pages)
+            small = SL.read_dynamics(sample.pdf, pages, small=True)
             for page in pages:
                 if page.number in dyns:
+                    dyns[page.number] += A.piano_cue_dynamics(plans, page, small[page.number])
                     page.marks = [m for m in page.marks if m.kind not in ("dynamics", "wedge")] + [
                         layout.Mark("dynamics", "DYNAMICS_" + tok, x, y, 0, 0, 1.0) for x, y, tok in dyns[page.number]] + [
                         layout.Mark("wedge", kind, x0, y0, x1 - x0, y1 - y0, 1.0) for x0, x1, y0, y1, kind in pins.get(page.number, [])]

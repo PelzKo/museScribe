@@ -1426,6 +1426,20 @@ def place_vector_dynamics(plans: list[SysPlan], pages: list[Page], dyns: dict[in
     return n
 
 
+def piano_cue_dynamics(plans: list[SysPlan], page: Page, dyns: list[tuple]) -> list[tuple]:
+    """The cue-size dynamics of a piano reduction that stand at the piano itself, in a bar it plays (Ghost 1 bar 1: the harp)."""
+    from . import vocal as V
+    out = []
+    for x, y, tok in dyns:
+        plan = V._system_of(page, [p for p in plans if p.system.page == page.number and p.n and p.chosen], y)
+        if plan is None or plan.system.piano_group not in plan.chosen:
+            continue
+        st = min(plan.system.all_staves, key=lambda s: max(s.top - y, y - s.bottom, 0))
+        if st in plan.system.groups()[plan.system.piano_group] and V._bar_index(plan, x) is not None:
+            out.append((x, y, tok))
+    return out
+
+
 def _staff_step(n) -> int:
     return int(n.findtext("pitch/octave") or 4) * 7 + "CDEFGAB".index((n.findtext("pitch/step") or "C").strip())
 

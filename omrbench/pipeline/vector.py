@@ -412,15 +412,15 @@ DYN_GLYPHS = {"p": "p", "P": "mp", "F": "mf", "f": "f", "ƒ": "ff", "π": "pp", 
 DYN_TOKENS = {"p", "pp", "ppp", "mp", "mf", "f", "ff", "fff", "fp", "sf", "sfz", "fz", "sfp"}
 
 
-def read_dynamics_page(pdf_page, page) -> list[tuple[float, float, str]]:
-    """(x centre, y centre, token) in page pixels of the full-size dynamics of one vector page."""
+def read_dynamics_page(pdf_page, page, small: bool = False) -> list[tuple[float, float, str]]:
+    """(x centre, y centre, token) in page pixels of the full-size (small: cue-size) dynamics of one vector page."""
     sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
     spans = [sp for sp in text_spans(pdf_page)
              if sp["font"].split("+")[-1] in FONTS]
     full = max((sp["size"] for sp in spans), default=0)
     out = []
     for sp in spans:
-        if sp["size"] < 0.8 * full:
+        if (sp["size"] < 0.8 * full) != small:
             continue
         run: list = []
         for ch in [c for c in sp["chars"] if c["c"] != " "] + [None]:       # "s" " " "Í" = sfp
@@ -436,14 +436,14 @@ def read_dynamics_page(pdf_page, page) -> list[tuple[float, float, str]]:
     return out
 
 
-def read_dynamics(pdf, pages: list) -> dict[int, list[tuple[float, float, str]]]:
+def read_dynamics(pdf, pages: list, small: bool = False) -> dict[int, list[tuple[float, float, str]]]:
     """D1: {page number: dynamics} of the vector pages of `pdf` (pages[i] is PDF page i)."""
     import pymupdf as fitz
 
     from ..pdfkind import classify_page
     from ..rasterize import FITZ_LOCK
     with FITZ_LOCK, fitz.open(pdf) as doc:
-        return {pages[i].number: read_dynamics_page(p, pages[i]) for i, p in enumerate(doc)
+        return {pages[i].number: read_dynamics_page(p, pages[i], small) for i, p in enumerate(doc)
                 if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"
                 and any(f[3].split("+")[-1] in FONTS for f in p.get_fonts())}
 
@@ -863,12 +863,14 @@ def read_lyric_marks(pdf, pages: list) -> dict[int, tuple]:
 
 
 def _lyric_font(doc) -> list[tuple[str, float]]:
-    """The (font, size) of the lyrics: every size of a font named for them (Finale), else the book's most common one of
-    text spans with three letters or more. A music font is none ("œœœ" are letters)."""
+    """The (font, size) of the lyrics: every size of a font named for them (Finale), else those of the hyphens that stand
+    alone between syllables (Ghost 13A sets the cue's lyrics smaller), else the book's most common one of text spans with
+    three letters or more. A music font is none ("œœœ" are letters)."""
     from collections import Counter
 
     from .ocr import MUSIC_FONT
-    spans = [((sp["font"], round(sp["size"], 1)), sum(ch.isalpha() for ch in sp["text"])) for p in doc
-             for block in p.get_text("dict")["blocks"] for line in block.get("lines", []) for sp in line["spans"]]
-    return sorted({f for f, n in spans if n and "Lyrics" in f[0]}) or [f for f, _ in Counter(
-        f for f, n in spans if n >= 3 and not MUSIC_FONT.search(f[0])).most_common(1)]
+    spans = [((sp["font"], round(sp["size"], 1)), sum(ch.isalpha() for ch in sp["text"]), sp["text"].strip()) for p in doc
+             for block in p.get_text("dict")["blocks"] for line in block.get("lines", []) for sp in line["spans"]
+             if not MUSIC_FONT.search(sp["font"])]
+    return sorted({f for f, n, _ in spans if n and "Lyrics" in f[0]}) or sorted({f for f, _, t in spans if t == "-"}) or [
+        f for f, _ in Counter(f for f, n, _ in spans if n >= 3).most_common(1)]

@@ -493,3 +493,6 @@ def test_lyric_font_is_never_the_music_font():
                                 ("FinaleLyrics", 9.36, "ya"))]) == [("FinaleLyrics", 9.2), ("FinaleLyrics", 9.4)]
     assert SL._lyric_font([Page(*music, ("Times-Roman", 10, "Nacht"), ("Times-Roman", 10, "Tag"), ("Arial", 8, "Vamp"))]) == [
         ("Times-Roman", 10)]
+    # Ghost 13A: the cue's small lyrics are the most, the hyphens name both sizes
+    assert SL._lyric_font([Page(*music, ("Times-Roman", 7, "Lone"), ("Times-Roman", 7, "-"), ("Times-Roman", 7, "rivers"),
+                                ("Times-Roman", 9, "dar"), ("Times-Roman", 9, "-"))]) == [("Times-Roman", 7), ("Times-Roman", 9)]

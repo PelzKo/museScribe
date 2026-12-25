@@ -198,3 +198,16 @@ def test_a_mark_between_two_staves_belongs_to_the_nearer_voice_or_to_both_hands(
     assert vocal._owner(voices, 280) == (1, 1, "above")     # Anastasia: over its singer
     voices.groups = lambda: [staves]
     assert vocal._owner(voices, 280) == (0, 1, "below")     # a keyboard: between the hands
+
+
+def test_small_dynamics_count_at_the_piano_only():
+    """Ghost 1 bar 1: the harp's mf at the piano is the piano part's, the cue staff's ff is not."""
+    from types import SimpleNamespace as NS
+
+    from omrbench.pipeline import assemble as A
+    cue, right, left = (NS(top=t, bottom=t + 40, interline=10) for t in (100, 200, 300))
+    system = NS(page=1, piano_group=1, all_staves=[cue, right, left], staves=[cue, right, left], top=100, bottom=340,
+                groups=lambda: [[cue], [right, left]])
+    plan = NS(system=system, n=1, chosen={1: [None]}, xs=[(0, 500)])
+    page = NS(number=1, systems=[system])
+    assert A.piano_cue_dynamics([plan], page, [(50, 150, "ff"), (50, 255, "mf"), (900, 255, "p")]) == [(50, 255, "mf")]

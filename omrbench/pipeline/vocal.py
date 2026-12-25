@@ -118,15 +118,15 @@ def attach_lyrics(plans, pages: list[Page], D: int, stats, printed: dict | None 
 
 
 def _layer_syllables(page: Page, st: Staff, words: list, only: bool = False) -> None:
-    """R66 (vector pages): the staff's syllables are the text-layer words under it (closer to its bottom
-    than to the next staff's top; only: the font has nothing but lyrics, all down to the next staff), one verse per text line; Audiveris' OCR syllables of the staff go.
+    """R66 (vector pages): the staff's syllables are the text-layer words under it (in the upper two thirds of the gap to
+    the next staff, Ghost 16 Oda Mae has them just below its middle; only: the font has nothing but lyrics, all down to the next staff), one verse per text line; Audiveris' OCR syllables of the staff go.
     Nothing changes when the layer has no lyric-font word there."""
     il = st.interline
     below = [s.top for sy in page.systems for s in sy.staves
              if s.top > st.bottom and s.left < st.right and s.right > st.left]
     nxt = min(below, default=page.height)
     mine = sorted((w for w in words if st.left <= w[0] + w[2] / 2 <= st.right
-                   and st.bottom - il <= w[1] + w[3] / 2 < (nxt if only else (st.bottom + nxt) / 2)), key=lambda w: (w[1], w[0]))
+                   and st.bottom - il <= w[1] + w[3] / 2 < (nxt if only else 0.35 * st.bottom + 0.65 * nxt)), key=lambda w: (w[1], w[0]))
     if not mine:
         return
     verse, top, new = 0, None, []

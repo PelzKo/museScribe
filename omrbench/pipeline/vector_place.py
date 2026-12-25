@@ -287,11 +287,12 @@ def arpeggios(pdf_page) -> list[tuple]:
 
 
 def place_ornaments(plans: list, pages: list, pdf, D: int) -> None:
-    """The printed trills and arpeggios replace the readers' ones (singers with a trill: 14 of 19 in Ghost were false)."""
+    """The printed trills and arpeggios replace the readers' ones (singers with a trill: 14 of 19 in Ghost were false);
+    no vector book prints a mordent or turn."""
     for p, page, sx, glyphs, _ in _pages(pdf, pages):
         mine = _on_page(plans, page)
         for el in [e for q in mine for g in q.chosen.values() for b in g for n in b.notes()
-                   for e in (*n.iter("trill-mark"), *n.iter("wavy-line"), *n.iter("arpeggiate"))]:
+                   for e in n.iter("trill-mark", "wavy-line", "arpeggiate", "mordent", "inverted-mordent", "turn")]:
             up = el.getparent()
             up.remove(el)
             if up.tag == "ornaments" and not len(up):
