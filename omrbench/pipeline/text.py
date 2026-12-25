@@ -244,7 +244,7 @@ def _prose(text: str) -> bool:
     t = text.strip()
     if t.startswith("(") and t.endswith(")"):
         return False
-    return len(re.findall(r"[^\W\d_]{2,}", t)) >= 3
+    return len(re.findall(r"[^\W\d_]{2,}", t)) >= 3 or bool(re.match(r'["“”„]\s*\w', t))      # SAM: "Aha.."
 
 
 def _rows(page_lines: list[Line]) -> list[Line]:

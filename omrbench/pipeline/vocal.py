@@ -47,6 +47,9 @@ def _positions(plan, gi: int, i: int, staves: list[Staff], page: Page, D: int,
                 notes.setdefault(on, n)
     if not notes:
         return []
+    drawn = plan.chosen[gi][i].drawn_x.get(staff_no, {})
+    if notes.keys() <= drawn.keys():
+        return [(drawn[on], on, notes[on]) for on in sorted(notes)]
     ids = {st.id for k, st in enumerate(staves, start=1) if staff_no is None or k == staff_no}
     xs: list[float] = []
     for c in sorted((c for c in page.chords if c.staff in ids and not c.small

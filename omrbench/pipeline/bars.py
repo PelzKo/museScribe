@@ -41,6 +41,7 @@ class Bar:
     ranked_rest: bool = False              # vector two-staff bar: the higher-ranked reader saw only rests, so the
                                            # bar may still be the extra one of an over-counted multi-rest
     low: bool = False                      # the reader saw a treble-8vb clef; `clefs` and pitches are without the 8
+    drawn_x: dict = field(default_factory=dict)     # staff -> {onset: x centre of its heads}, page pixels (vector pages)
 
     def notes(self) -> list[etree._Element]:
         return [e for e in self.items if e.tag == "note"]

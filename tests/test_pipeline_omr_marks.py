@@ -86,6 +86,8 @@ def test_positions_from_imgpos():
     plan.chosen = {0: [B.Bar(notes, "crop")]}
     # homr's x plus the crop's left edge (staff left 100 - 3 interlines = 70), not spread over the bar
     assert [(x, on) for x, on, _ in _positions(plan, 0, 0, sy.staves, page, 1)] == [(170, 0), (302, 1)]
+    plan.chosen[0][0].drawn_x = {1: {0: 640.0, 1: 800.0}}      # written from the drawing: the heads' own places
+    assert [x for x, _, _ in _positions(plan, 0, 0, sy.staves, page, 1, 1)] == [640, 800]
 
 
 def test_song_end_with_two_thin_barlines():

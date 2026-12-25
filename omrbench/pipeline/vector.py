@@ -65,18 +65,21 @@ class SlashBar:
 
 
 def _staves(lines: list[tuple]) -> list[list[float]]:
-    """Five-line staves from long horizontal lines (x0, x1, y)."""
-    ys = sorted({round(y, 1) for _, _, y in lines})
-    out, cur = [], []
-    for y in ys:
-        if cur and y - cur[-1] > 1.5 * (cur[1] - cur[0] if len(cur) > 1 else 6):
-            if len(cur) == 5:
-                out.append(cur)
-            cur = []
-        cur.append(y)
-    if len(cur) == 5:
-        out.append(cur)
-    return out
+    """Five-line staves from long horizontal lines (x0, x1, y); of more lines close together the five longest neighbours
+    (a bracket over the staff, Ghost 3 Guitar 6-10)."""
+    long: dict[float, float] = {}
+    for x0, x1, y in lines:
+        long[round(y, 1)] = long.get(round(y, 1), 0) + x1 - x0
+    groups: list[list[float]] = []
+    for y in sorted(long):
+        if any(abs(y - o) < 1 and long[o] > long[y] for o in long):
+            continue                    # a lyric line right on a staff line
+        cur = groups[-1] if groups else []
+        if not cur or y - cur[-1] > 1.5 * (cur[1] - cur[0] if len(cur) > 1 else 6):
+            groups.append([])
+        groups[-1].append(y)
+    return [max((g[k:k + 5] for k in range(len(g) - 4)), key=lambda five: sum(long[y] for y in five))
+            for g in groups if len(g) >= 5]
 
 
 def _barlines(vlines: list[tuple], top: float, bottom: float, left: float, right: float) -> list[float]:
@@ -183,8 +186,9 @@ def read_page(pdf_page, page) -> list[SlashBar]:
                 for g in mine:
                     if g[3] in ("accent", "tenuto", "dot") and abs(g[0] - e.x) < sp and sp < abs(g[1] - mid) < 4 * sp:
                         e.marks.append("staccato" if g[3] == "dot" else g[3])
-        for e in evs:   # augmentation dot: right of the head / rest, in the space above the middle line
+        for e in evs:   # augmentation dot: right of the head / rest, in the space above the middle line; not the ":" of ":|"
             if any(g[3] == "dot" and e.x + 3 <= g[0] <= e.x + 0.9 * 4 * sp and abs(g[1] - (mid - sp / 2)) < sp / 2
+                   and not any(o[3] == "dot" and abs(o[0] - g[0]) < 0.5 and abs(o[1] - g[1] - sp) < 0.2 * sp for o in mine)
                    for g in mine):
                 e.dur *= Fraction(3, 2)
         slash_evs = [e for e in evs if e.kind == "slash"]
@@ -193,8 +197,10 @@ def read_page(pdf_page, page) -> list[SlashBar]:
                 continue
             a = next((e for e in slash_evs if abs(e.x - x0) < 2 * sp), None)
             b = next((e for e in slash_evs if e.x > (a.x if a else x0) and abs(e.x - x1) < 2 * sp), None)
-            if a and b:
-                a.tie_start, b.tie_stop = True, True
+            if a and (b or a is slash_evs[-1] and x1 > right - 2 * sp):      # or over the end of the line
+                a.tie_start = True
+            if b and (a or b is slash_evs[0]):
+                b.tie_stop = True
         normal = [g for g in mine if g[3] == "head"]
         for l, r in zip(edges, edges[1:]):
             bar_evs = [e for e in evs if l <= e.x < r]
@@ -270,6 +276,10 @@ def read_drum_page(pdf_page, page) -> list[SlashBar]:
             b = a and next((e for e in notes if e.voice == v and e.x > a.x), None)
             if b and abs(b.x - x1) < 2 * sp:
                 a.tie_start, b.tie_stop = True, True
+            elif a and not b and x1 > right - 2 * sp:       # over the end of the line, the second half before its first note
+                a.tie_start = True
+            elif not a and (first := next((e for e in notes if e.voice == v), None)) and x0 < first.x and abs(first.x - x1) < 2 * sp:
+                first.tie_stop = True
         for l, r in zip(edges, edges[1:]):
             bar = sorted((e for e in evs if l <= e.x < r), key=lambda e: (e.voice, e.x))
             if not any(e.kind == "drum" for e in bar) or any(e.dur is None for e in bar):
@@ -290,7 +300,8 @@ HEADS = set("œw˙¿")               # EngraverFontSet note heads
 HEAD_SHAPES = {"¿": "x", "·": "diamond", "|": "diamond", "O": "diamond"}
 # "˘" / "ﬂ": accent + staccato above / below in one glyph
 MARKS = {">": ["accent"], "^": ["strong-accent"], "˘": ["accent", "staccato"], "ﬂ": ["accent", "staccato"],
-         ".": ["staccato"], "-": ["tenuto"], "≤": ["up-bow"], "≥": ["down-bow"]}
+         ".": ["staccato"], "-": ["tenuto"], "≤": ["up-bow"], "≥": ["down-bow"], "¨": ["strong-accent", "staccato"],
+         "Æ": ["staccatissimo"], "'": ["staccatissimo"]}       # wedges above / below
 
 
 def read_marks(pdf_page, page) -> list[SlashBar]:
@@ -388,7 +399,7 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
 
 # D1: dynamics glyphs of the exact font EngraverFontSet (fonts starting with "Maestro" also hold an "s" of
 # text); neighbouring glyphs of one word form one token ("f" + "p" = fp)
-DYN_GLYPHS = {"p": "p", "P": "mp", "F": "mf", "f": "f", "ƒ": "ff", "π": "pp", "z": "z", "s": "s"}
+DYN_GLYPHS = {"p": "p", "P": "mp", "F": "mf", "f": "f", "ƒ": "ff", "π": "pp", "z": "z", "s": "s", "∏": "ppp", "ß": "sfz", "Í": "fp"}
 DYN_TOKENS = {"p", "pp", "ppp", "mp", "mf", "f", "ff", "fff", "fp", "sf", "sfz", "fz", "sfp"}
 
 
@@ -403,7 +414,7 @@ def read_dynamics_page(pdf_page, page) -> list[tuple[float, float, str]]:
         if sp["size"] < 0.8 * full:
             continue
         run: list = []
-        for ch in sp["chars"] + [None]:
+        for ch in [c for c in sp["chars"] if c["c"] != " "] + [None]:       # "s" " " "Í" = sfp
             if ch is not None and ch["c"] in DYN_GLYPHS and (not run or ch["bbox"][0] - run[-1]["bbox"][2] < 0.3 * sp["size"]):
                 run.append(ch)
                 continue

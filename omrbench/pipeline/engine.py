@@ -536,6 +536,7 @@ class Pipeline(Engine):
             stats.tremolos = VP.place_rolls(plans, pages, sample.pdf, D, sample.score_type == "drums")
             if sample.score_type != "drums" and (n := VP.place_heads(plans, pages, sample.pdf)):
                 LOG.info(f"{n} note(s) with a cross or a diamond as head")
+            A.place_slash_marks(plans, SL.read(sample.pdf, pages))
         if repairs and not scan and sample.score_type != "drums":
             A.low_octaves(plans, marks, columns)
         A.patch_octaves(plans, stats)       # after everything that compares notes with the page

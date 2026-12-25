@@ -14,8 +14,8 @@ from . import vector as SL
 from . import vector_place as VP
 
 # EngraverFontSet glyphs; None = a whole-bar rest
-RESTS = {"∑": None, "Ó": F(2), "Œ": F(1), "‰": F(1, 2), "≈": F(1, 4)}
-FLAGS = {"j": 1, "J": 1, "r": 2, "R": 2}
+RESTS = {"∑": None, "Ó": F(2), "Œ": F(1), "‰": F(1, 2), "≈": F(1, 4), "®": F(1, 8)}
+FLAGS = {"j": 1, "J": 1, "r": 2, "R": 2, "K": 3}
 DIAMOND = {c for c, shape in SL.HEAD_SHAPES.items() if shape == "diamond"}         # half with a stem, else whole
 HALF, WHOLE = set("˙") | DIAMOND, set("w")
 HEADS = set("œ¿") | HALF | WHOLE
@@ -414,7 +414,10 @@ def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, threes, stems, shape
         last.update((v, spelled) for _, v, spelled in read if spelled)
         prev = {o * 7 + STEPS.index(s): a for spelled in last.values() for s, o, a, _ in spelled} | {"key": key}
         want, at = Counter(), Counter()
-        for dur, v, spelled in read:
+        for (_, _, _, hs), (dur, v, spelled) in zip(evs, read):
+            if hs:
+                xs, on, x = bar.drawn_x.setdefault(staff, {}), int(at[v] * D), (hs[0][0] + hs[0][2] / 2) * sx
+                xs[on] = min(x, xs.get(on, x))
             want.update((int(at[v] * D), s, o, a, int(dur * D)) for s, o, a, _ in spelled)
             at[v] += dur
         have = Counter((on, *VP._pitch(x), int(x.findtext("duration", "0"))) for on, x in VP._staff_notes(bar, staff)

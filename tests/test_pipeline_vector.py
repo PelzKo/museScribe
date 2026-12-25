@@ -371,11 +371,12 @@ def test_dynamics_glyphs_merge_into_one_token():
         return {"c": c, "bbox": (x, 100, x + 8, 110), "origin": (x, 110)}
     spans = [{"font": "EngraverFontSet", "size": 20, "chars": [ch("f", 10), ch("p", 18), ch("œ", 60)]},
              {"font": "EngraverFontSet", "size": 20, "chars": [ch("P", 200)]},
+             {"font": "EngraverFontSet", "size": 20, "chars": [ch("s", 500), ch(" ", 508), ch("Í", 509)]},
              {"font": "EngraverFontSet", "size": 14, "chars": [ch("F", 300)]},           # cue size
              {"font": "MaestroTimes", "size": 20, "chars": [ch("s", 400)]}]           # text font
     page = NS(get_text=lambda kind: {"blocks": [{"lines": [{"spans": spans}]}]}, rect=NS(width=100))
     got = vector.read_dynamics_page(page, NS(width=200))
-    assert [t for *_, t in got] == ["fp", "mp"] and got[0][0] == (10 + 26) / 2 * 2
+    assert [t for *_, t in got] == ["fp", "mp", "sfp"] and got[0][0] == (10 + 26) / 2 * 2
 
 
 def test_hairpin_lines_tip_gives_the_kind():
@@ -417,6 +418,33 @@ def test_chord_symbol_just_left_of_the_barline_belongs_to_the_next_bar():
     syms = [CH.Symbol(1, x, 80, 10, 10, "C", 0, "major", "") for x in (60, 90)]
     A.place_chords([plan], [page], syms, 4, A.Stats())
     assert [sum(e.tag == "harmony" for e in b.items) for b in plan.chosen[0]] == [1, 1]
+
+
+def test_ties_and_marks_of_slashes_on_a_two_staff_part():
+    from types import SimpleNamespace as NS
+    from lxml import etree
+
+    def slash(more=""):
+        return etree.fromstring("<note><pitch><step>B</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice>"
+                                f"<type>half</type><staff>1</staff><notehead>slash</notehead>{more}</note>")
+
+    notes = [slash("<notations><articulations><accent/></articulations></notations>"),
+             slash("<notations><slur type='start' number='1'/></notations>")]
+    staves = [NS(id=1, top=100, interline=10), NS(id=2, top=200, interline=10)]
+    plan = A.SysPlan(NS(page=1, staves=staves, groups=lambda: [staves]), 0, n=1)
+    plan.xs, plan.chosen = [(0, 300)], {0: [B.Bar(notes, "vector", staves=2)]}
+    bar = SL.SlashBar(1, 0, 300, 100, 140, [SL.Event(20, "slash", F(2)), SL.Event(150, "slash", F(2), tie_start=True, marks=["staccato"])])
+    assert A.place_slash_marks([plan], [bar]) == 1
+    assert notes[0].find("notations/articulations") is None                     # an accent only the reader saw
+    assert notes[1].find("tie").get("type") == "start" and notes[1].find("notations/slur") is None
+    assert notes[1].find("notations/articulations/staccato") is not None
+
+
+def test_a_staff_with_a_bracket_line_over_it_is_a_staff():
+    staff = [(40, 560, y) for y in (243.2, 248.2, 253.2, 258.2, 263.1)]
+    assert SL._staves([(80, 240, 238.2), *staff]) == [[243.2, 248.2, 253.2, 258.2, 263.1]]
+    assert SL._staves([(300, 380, 242.8), *staff]) == SL._staves(staff)
+    assert SL._staves(staff[:4]) == []
 
 
 def test_no_phantom_bar_between_two_repeat_signs():

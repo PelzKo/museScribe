@@ -1255,6 +1255,38 @@ def place_slashes(plans: list[SysPlan], slash_bars: list[SL.SlashBar], D: int, s
             break
 
 
+def place_slash_marks(plans: list[SysPlan], slash_bars: list[SL.SlashBar]) -> int:
+    """Ties and articulations of the slashes on two-staff parts, whose bars `place_notes` writes; the readers' articulations
+    go (Ghost 22 PianoReduction 23: accents nobody printed). Returns the number of bars."""
+    done = 0
+    for sb in slash_bars:
+        for plan in plans:
+            st = next((st for st in plan.system.staves if plan.system.page == sb.page and abs(st.top - sb.top) < st.interline), None)
+            if st is None or not plan.n:
+                continue
+            gi, si = _group_of(plan.system, st.id)
+            if gi in plan.chosen and len(plan.system.groups()[gi]) == 2:
+                cols: dict[int, list] = {}
+                for on, n in B.onsets(plan.chosen[gi][_bar_at(plan, (sb.x0 + sb.x1) / 2)]):
+                    if n.tag == "note" and n.findtext("staff", "1") == str(si) and n.findtext("notehead") in ("slash", "diamond"):
+                        cols.setdefault(on, []).append(n)
+                evs = [e for e in sb.events if e.kind == "slash"]
+                if len(evs) == len(cols):
+                    done += 1
+                    for ev, on in zip(evs, sorted(cols)):
+                        for n in cols[on]:
+                            for art in n.findall("notations/articulations"):
+                                art.getparent().remove(art)
+                        B.put_marks(cols[on][0], list(dict.fromkeys(ev.marks)))
+                        for kind, there in (("stop", ev.tie_stop), ("start", ev.tie_start)):
+                            if there and cols[on][0].find(f"tie[@type='{kind}']") is None:
+                                _add_tie(cols[on][0], kind)
+                            for slur in cols[on][0].findall(f"notations/slur[@type='{kind}']") if there else ():
+                                slur.getparent().remove(slur)       # the same curve, read as a slur
+            break
+    return done
+
+
 def _side(notes: list, over: bool):
     """The first note of the chord a mark over / under these notes of one onset belongs to: with two voices the outer one."""
     n = (max if over else min)(notes, key=_staff_step)
@@ -2983,7 +3015,7 @@ def _octave_treble(part: OutPart, all_bars: bool = True) -> None:
 def _match_staves(plans: list[SysPlan]) -> None:
     """A system that leaves out empty singers' staves: its staves are those of the system before with the same clefs
     (treble, treble-8), else those of the last full system (Ghost 6 bars 38-47), of several choices the one that sang
-    last (Ghost 14 bar 56) unless a name is printed; the readers number them from the top."""
+    last (Ghost 14 bar 56), the uppermost if a name is printed; the readers number them from the top."""
     full: list[tuple[int, bool]] = []
     last: tuple[list[bool], list[int]] = ([], [])
     sang: set[int] = set()
@@ -2998,9 +3030,8 @@ def _match_staves(plans: list[SysPlan]) -> None:
             lines = last[1]
         else:
             fits = [[line for line, _ in c] for c in combinations(full, len(gis)) if [low for _, low in c] == clefs]
-            known = [len(sang & set(c)) for c in fits]
-            if len(fits) == 1 or fits and known.count(max(known)) == 1 and not any(p.singers.get((gi, 0)) for gi in gis):
-                lines = fits[known.index(max(known))]
+            named = any(p.singers.get((gi, 0)) for gi in gis)
+            lines = max(fits, key=lambda c: 0 if named else len(sang & set(c)), default=lines)
         for gi, line in zip(gis, lines):
             p.system.logical[gi] = line
         last = clefs, lines
@@ -3008,15 +3039,43 @@ def _match_staves(plans: list[SysPlan]) -> None:
 
 
 def _sung(bar: B.Bar) -> list[tuple]:
-    return [(on, _staff_step(n), n.findtext("duration")) for on, n in B.onsets(bar) if n.tag == "note" and n.find("rest") is None]
+    """(onset, staff step, duration, treble-8?) of the notes: the men an octave below the women are a line of their own."""
+    return [(on, _staff_step(n), int(n.findtext("duration") or 0), bar.low) for on, n in B.onsets(bar)
+            if n.tag == "note" and n.find("rest") is None]
+
+
+def _joined(a: B.Bar, b: B.Bar, D: int) -> B.Bar | None:
+    """One bar of two that sing one after the other (a phrase that starts on another staff: Anastasia 25 bar 7), None if
+    they overlap or have several voices."""
+    if _sung(b) < _sung(a):
+        a, b = b, a
+    end, start = max(on + d for on, _, d, _ in _sung(a)), _sung(b)[0][0]
+    if end > start or any(el.tag in ("backup", "forward") for el in a.items + b.items):
+        return None
+    gap = _rests(Fraction(start - end, D))
+    if sum(gap) != Fraction(start - end, D):
+        return None
+    rests = []
+    for q in gap:
+        rests.append(etree.Element("note"))
+        etree.SubElement(rests[-1], "rest")
+        etree.SubElement(rests[-1], "duration").text = str(int(q * D))
+        etree.SubElement(rests[-1], "voice").text = "1"
+        etree.SubElement(rests[-1], "type").text = TYPES[q][0]
+        for _ in range(TYPES[q][1]):
+            etree.SubElement(rests[-1], "dot")
+    out = copy.deepcopy(a)
+    out.items = [el for on, el in B.onsets(out) if on < end] + rests + copy.deepcopy([el for on, el in B.onsets(b) if on >= start])
+    return out
 
 
 def _lines_per_singer(plans: list[SysPlan], canon: dict) -> dict[tuple, int]:
     """(plan, singer, group) -> 1, 2 ... for the staves of a system on which one label ("ENS.") sings different notes at the
-    same time: the lower ones become parts of their own ("Ens 2"; Ghost 6 lost 82 bars of them)."""
+    same time: all but the first (with the name printed on it) become parts of their own ("Ens 2"; Ghost 6 lost 82 bars)."""
     out, cur = {}, {}
     for p in plans:
         staves: dict[str, set] = {}
+        printed = {(gi, canon.get(name, name)) for (gi, _), labels in p.singers.items() for _, name in labels}
         for i in range(p.n):
             sung: dict[str, list] = {}
             for gi in p.chosen:
@@ -3032,7 +3091,8 @@ def _lines_per_singer(plans: list[SysPlan], canon: dict) -> dict[tuple, int]:
             for name, lines in sung.items():
                 if any(notes != lines[0][1] for _, notes in lines):
                     staves.setdefault(name, set()).update(gi for gi, _ in lines)
-        out.update({(id(p), name, gi): k for name, gis in staves.items() for k, gi in enumerate(sorted(gis), 1)})
+        out.update({(id(p), name, gi): k for name, gis in staves.items()
+                    for k, gi in enumerate(sorted(gis, key=lambda gi: ((gi, name) not in printed, gi)), 1)})
     return out
 
 
@@ -3123,6 +3183,9 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
                             if old is None or old.rest_only:
                                 part.bars[pos + i] = piece if k == 0 else copy.deepcopy(piece)
                             elif not piece.rest_only and _sung(piece) != _sung(old):
+                                if whole := _joined(old, piece, D):
+                                    part.bars[pos + i] = whole
+                                    break
                                 clashes += 1    # another line of the same singer: it goes to the next free part
                                 continue
                             break
@@ -3228,7 +3291,9 @@ def written_key(concert: int, chromatic: int) -> int:
     """Key signature of a part whose written pitch is `chromatic` semitones above sounding."""
     shift = (-chromatic * 7) % 12
     f = concert + (shift - 12 if shift > 6 else shift)
-    return f - 12 if f > 7 else f + 12 if f < -7 else f
+    # a transposed part is never printed with 7 accidentals: 5 of the other kind (B major: clarinet in D flat)
+    most = 6 if shift else 7
+    return f - 12 if f > most else f + 12 if f < -most else f
 
 
 def write_score(parts: list[OutPart], times: list, credits: list[T.Line], D: int,

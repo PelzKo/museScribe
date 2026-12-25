@@ -230,7 +230,8 @@ def _step(note) -> int:
 
 
 def place_fermatas(plans: list, pages: list, pdf, D: int) -> None:
-    """G9: the full-size fermata glyphs replace the readers' ones, on the nearest note or rest of their staff."""
+    """G9: the full-size fermata glyphs replace the readers' ones, on the nearest note or rest of their staff; a caesura
+    ("//") goes on the one before it."""
     for _, page, sx, glyphs, full in _pages(pdf, pages):
         mine = _on_page(plans, page)
         for bar in (b for p in mine for g in p.chosen.values() for b in g):
@@ -238,7 +239,7 @@ def place_fermatas(plans: list, pages: list, pdf, D: int) -> None:
                 for f in n.findall("notations/fermata"):
                     f.getparent().remove(f)
         for x, y, w, c, size in glyphs:
-            if c not in "Uu" or size < 0.8 * full:
+            if c not in "Uu\"" or size < 0.8 * full:
                 continue
             x, y = (x + w / 2) * sx, y * sx
             plan = V._system_of(page, mine, y)
@@ -260,6 +261,10 @@ def place_fermatas(plans: list, pages: list, pdf, D: int) -> None:
             at = {on: px for px, on, _ in V._positions(plan, gi, i, g, page, D, staff)}
             for on in els:      # rests: a lone one is centred, else by its time
                 at.setdefault(on, (l + r) / 2 if len(els) == 1 else l + (r - l) * (0.08 + 0.9 * on / length))
+            if c == '"':
+                last = els[max((o for o in els if at[o] < x), default=min(els))]
+                etree.SubElement(etree.SubElement(_notations(last), "articulations"), "caesura")
+                continue
             on = min(els, key=lambda o: abs(at[o] - x))
             etree.SubElement(_notations(els[on]), "fermata", type="upright" if c == "U" else "inverted")
 

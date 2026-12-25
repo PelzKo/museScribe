@@ -19,6 +19,7 @@ def test_written_key():
     assert A.written_key(0, 0) == 0 and A.written_key(-3, -2) == -1      # Eb concert: F for a Bb clarinet
     assert A.written_key(0, -9) == 3 and A.written_key(-5, -2) == -3     # A for an Eb alto sax; Db -> Eb
     assert A.written_key(0, -12) == 0 and A.written_key(6, -2) == -4     # octave only; F# + 2 -> Ab (not G#)
+    assert A.written_key(5, -2) == -5 and A.written_key(-7, 0) == -7     # B for a Bb clarinet: Db (not C#)
 
 
 def test_apply_song_time_fixes_rest_bars_of_a_misread_time():
@@ -401,7 +402,22 @@ def test_singers_keep_their_staff_when_empty_staves_are_hidden():
     assert lines(full, [(True, 1)], singers={(0, 0): [(0, "SAM")]}) == [1]      # a new singer: from the top as before
     assert lines(full, [(False, 1), (False, 1)]) == [1, 2]                      # other clefs: nothing fits
     two = [(False, 1), (True, 1)]
-    assert lines([(False, 0), *full], two, two) == [1, 2]                       # not unique: the same as the system before
+    assert lines([(False, 0), *full], two, two) == [1, 4]                       # not unique: with the one that sang last
+
+
+def test_two_pieces_of_one_singer_become_one_bar():
+    from lxml import etree
+    from omrbench.pipeline import bars as B
+
+    def bar(*notes, low=False):
+        """notes: (step or None for a rest, quarters)."""
+        return B.Bar([etree.fromstring(f"<note>{f'<pitch><step>{s}</step><octave>4</octave></pitch>' if s else '<rest/>'}"
+                                       f"<duration>{d}</duration><voice>1</voice></note>") for s, d in notes], "crop", low=low)
+
+    whole = A._joined(bar((None, 3), ("C", 1)), bar(("A", 1), (None, 3)), 1)        # the pickup on another staff
+    assert [(n.findtext("pitch/step"), n.findtext("duration")) for n in whole.items] == [("A", "1"), (None, "2"), ("C", "1")]
+    assert A._joined(bar(("A", 2), (None, 2)), bar((None, 1), ("C", 3)), 1) is None         # both sing at once
+    assert A._sung(bar(("A", 4))) != A._sung(bar(("A", 4), low=True))                       # men and women in octaves
 
 
 def test_labels_with_a_count_a_bar_number_or_a_missing_row():
