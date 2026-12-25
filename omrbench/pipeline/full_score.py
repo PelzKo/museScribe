@@ -23,9 +23,9 @@ from . import vector as SL
 from . import vector_notes as VN
 from . import vector_place as VP
 
-SEMITONE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 TITLE = re.compile(r"^#? ?(\d+[aA-Z]?)\.? ")
 SLASHES, REPEATS = "’Û|", SL.REPEAT_GLYPHS["EngraverFontSet"]
+MUTED = "¿"             # x heads of a muted guitar chord: not read
 
 
 class Chord(NamedTuple):
@@ -34,7 +34,6 @@ class Chord(NamedTuple):
     voice: int              # 1, 2, ...: no two chords of a voice overlap
     notes: tuple            # written pitch: (step, octave, alter, accidental printed); drums: (step, octave, None, None);
                             # () a printed rest
-    midi: tuple             # sounding pitch; drums: "u:<step><octave>", the place in a treble clef
 
 
 def _head(g) -> str | None:
@@ -97,37 +96,59 @@ def _owner(g, staves, ids, ledgers) -> int:
     return near[0]
 
 
-def _systems(p, labels) -> list[dict]:
-    """The systems of a page: printed number, bars [(left, right)], staves [(book, staff in book, lines, semitones,
-    glyphs, clefs)] and the drawing."""
+def _page(p) -> dict:
+    """The drawing of a page: staves, glyphs, words, stems, beams, curves."""
     hl, vl, stems, _, curves = SL._drawings(p)
-    staves = SL._staves(hl)
-    if not staves:
-        return []
     glyphs, words = _glyphs(p)
-    stems = stems + [v for v in vl if v[2] - v[1] < 60]     # the piano staff is printed smaller, its stems thinner
-    shapes = VN._beam_shapes(p)
     ledgers = [(min(it[1].x, it[2].x), max(it[1].x, it[2].x), it[1].y) for d in p.get_drawings() for it in d["items"]
                if it[0] == "l" and abs(it[1].y - it[2].y) < .2 and 3 < abs(it[1].x - it[2].x) < 40]
+    return {"hl": hl, "vl": vl, "staves": SL._staves(hl), "glyphs": glyphs, "words": words, "ledgers": ledgers,
+            "stems": stems + [v for v in vl if v[2] - v[1] < 60],     # a piano staff printed smaller has thinner stems
+            "shapes": VN._beam_shapes(p), "curves": curves}
+
+
+def _near(page: dict, ids) -> dict[int, list]:
+    """The glyphs of each of these staves."""
+    near = defaultdict(list)
+    for g in page["glyphs"]:
+        if _off(page["staves"][i := _owner(g, page["staves"], ids, page["ledgers"])], g[1]) < 75:
+            near[i].append(g)
+    return near
+
+
+def _edges(page: dict, ids) -> list[float]:
+    """x of the barlines most staves of a system share, with its left and right end."""
+    hl, vl, staves = page["hl"], page["vl"], [page["staves"][i] for i in ids]
     left = [min(a for a, _, y in hl if abs(y - s[0]) < .2) for s in staves]
     right = max(b for _, b, _ in hl)
+    xs: list[list] = []         # [x, staves with a barline there]
+    for x in sorted(x for s, a in zip(staves, left) for x in SL._barlines(vl, s[0], s[4], a, right)):
+        if xs and x - xs[-1][0] <= 6:
+            xs[-1][1] += 1
+        else:
+            xs.append([x, 1])
+    return [left[0]] + [x for x, n in xs if n >= .5 * len(staves)] + [right]
+
+
+def _clefs(glyphs, st) -> list:
+    return sorted(g for g in glyphs if g[3] in VP.TOP_LINE and st[0] - 2 < g[1] < st[4] + 2 and g[4] > 10)
+
+
+def _systems(p, labels) -> list[dict]:
+    """The systems of a page of the score: printed number, bars [(left, right)], staves [(book, staff in book, lines,
+    semitones, glyphs, clefs)] and the drawing."""
+    page = _page(p)
+    hl, vl, staves, words = (page[k] for k in ("hl", "vl", "staves", "words"))
+    if not staves:
+        return []
+    left = [min(a for a, _, y in hl if abs(y - s[0]) < .2) for s in staves]
     joins = sorted((a, b) for x, a, b in vl if abs(x - min(left)) < 1.5 and b - a > 60)    # the line at the left end
     out = []
     for ids in [[i for i, s in enumerate(staves) if a - 2 <= s[0] and s[4] <= b + 2] for a, b in joins] or [range(len(staves))]:
         if not ids:
             continue
-        xs: list[list] = []         # [x, staves with a barline there]
-        for x in sorted(x for i in ids for x in SL._barlines(vl, staves[i][0], staves[i][4], left[i], right)):
-            if xs and x - xs[-1][0] <= 6:
-                xs[-1][1] += 1
-            else:
-                xs.append([x, 1])
-        start, top = left[ids[0]], staves[ids[0]][0]
-        edges = [start] + [x for x, n in xs if n >= .5 * len(ids)] + [right]
-        near = defaultdict(list)
-        for g in glyphs:
-            if _off(staves[i := _owner(g, staves, ids, ledgers)], g[1]) < 75:
-                near[i].append(g)
+        start, top, edges = left[ids[0]], staves[ids[0]][0], _edges(page, ids)
+        near = _near(page, ids)
         number = next((int(w[2]) for w in words if "Italic" in w[3] and w[2].isdigit() and w[0] < start + 25
                        and 0 < top - w[1] < 30), None)
         mid = {i: (staves[i][0] + staves[i][4]) / 2 for i in ids}
@@ -143,8 +164,7 @@ def _systems(p, labels) -> list[dict]:
             if i in books:
                 st, (book, semitones) = staves[i], books[i]
                 count[book] += 1
-                clefs = sorted(g for g in near[i] if g[3] in VP.TOP_LINE and st[0] - 2 < g[1] < st[4] + 2 and g[4] > 10)
-                found.append((book, count[book], st, semitones, near[i], clefs))
+                found.append((book, count[book], st, semitones, near[i], _clefs(near[i], st)))
         # a bar has a note, rest, slash or repeat sign on some staff: else it is the key or time before a start repeat
         # or the reminder at the end of the system
         filled = [g[0] for i in ids for g in near[i] if g[3] in VN.RESTS or g[3] in SLASHES or g[3] in REPEATS or _head(g)]
@@ -153,8 +173,7 @@ def _systems(p, labels) -> list[dict]:
             if any(a - 1 <= x < b for x in filled):
                 bars.append((begin, b))
                 begin = b
-        out.append({"number": number, "bars": bars, "staves": found,
-                    "stems": stems, "shapes": shapes, "curves": curves, "words": words})
+        out.append({**page, "number": number, "bars": bars, "staves": found})
     return out
 
 
@@ -275,48 +294,93 @@ def _by_columns(evs, columns: dict, length) -> list[tuple] | None:
     return list(zip(on, evs))
 
 
-def _chords(placed, staff, here, key: int, curves, tail: dict) -> list[Chord] | None:
-    """The chords and rests of a staff bar; `tail`: the accidentals the staff ended its last bar with, for a tied note."""
-    _, _, st, semitones, _, clefs = staff
+def _chords(placed, staff, here, key: int, curves, tail: dict | None) -> tuple[list[Chord] | None, dict | None]:
+    """The chords and rests of a staff bar, and the alterations of its last chord. `tail`: those of the bar before, for a
+    tied note; None: not read, then a bar that starts with a tied note is not read either."""
+    _, _, st, _, _, clefs = staff
     sp, carried, alters, out, last = (st[4] - st[0]) / 4, {}, VP._key_alters(key), [], {}
-    semitones -= 12 * bool(clefs and clefs[0][3] == "V")         # treble-8vb
     sung = sorted((t for t in placed if t[1][3]), key=lambda t: t[1][0])
-    for h in sung[0][1][3] if sung and tail and clefs else ():
+    for h in sung[0][1][3] if sung and tail != {} and clefs else ():
         clef = [c for c in clefs if c[0] < h[0]]
         d = VP.TOP_LINE[clef[-1][3]] - round((h[1] - st[0]) / (sp / 2)) if clef else None
-        if d in tail and any(abs(c[1] - h[0]) < 1.5 * sp and abs((c[2] + c[3]) / 2 - h[1]) < 1.8 * sp for c in curves):
-            carried[d] = tail[d]
+        if any(abs(c[1] - h[0]) < 1.5 * sp and abs((c[2] + c[3]) / 2 - h[1]) < 1.8 * sp for c in curves):
+            if tail is None:
+                return None, None
+            if d in tail:
+                carried[d] = tail[d]
     two = any(a[0] + a[1][1] > b[0] for a, b in zip(sung, sung[1:]))
     ends: dict[int, list] = defaultdict(list)
     for on, e in sorted(placed, key=lambda t: (not t[1][3], t[0], t[1][0])):        # the notes first, then the rests
-        voice = (e[2] or 1) if two else 1
-        while any(on < b and a < on + e[1] for a, b in ends[voice]):
-            voice = voice + 1 if voice > 1 or not two or ends[2] else 2
+        voice = next(v for v in ((e[2] or 1) if two else 1, *range(1, 99))
+                     if not any(on < b and a < on + e[1] for a, b in ends[v]))
         ends[voice].append((on, on + e[1]))
-        notes, midi = [], []
+        notes = []
         for h in e[3]:
             if h[5].startswith("MaestroPercussion"):
                 d = VP.TOP_LINE["&"] - round((h[1] - st[0]) / (sp / 2))
                 notes.append((VN.STEPS[d % 7], d // 7, None, None))
-                midi.append(f"u:{VN.STEPS[d % 7]}{d // 7}")
                 continue
             s = VP._spell(h, clefs, here, st[0], sp, carried, alters)
             if s is None:
-                return None
+                return None, None
             last[7 * s[1] + VN.STEPS.index(s[0])] = s[2]
             notes.append(s)
-            midi.append(SEMITONE[s[0]] + s[2] + 12 * (s[1] + 1) + semitones)
-        order = sorted(range(len(notes)), key=lambda i: (notes[i][1], VN.STEPS.index(notes[i][0])))
-        out.append(Chord(on, e[1], (e[2] or 1) if two else 1, tuple(notes[i] for i in order), tuple(midi[i] for i in order)))
-    tail.clear()
-    tail.update(last)
-    return sorted(out, key=lambda c: (c.onset, c.voice))
+        out.append(Chord(on, e[1], voice, tuple(sorted(notes, key=lambda n: (n[1], VN.STEPS.index(n[0]))))))
+    return sorted(out, key=lambda c: (c.onset, c.voice)), last
+
+
+def _read_bar(sy: dict, l: float, r: float, length: F, key, small, tails: dict) -> dict:
+    """{(book, staff): chords | [] | "slash" | None} of one bar of a system, and an int for a repeat sign over so many
+    bars. key(staff, x): its key signature there; small(staff): the size a note needs to be no cue."""
+    out, got, left, last, columns = {}, {}, {}, {}, defaultdict(list)
+    threes = [w for w in sy["words"] if w[2] == "3" and l <= w[0] < r]
+    for staff in sy["staves"]:
+        book, no, st, _, glyphs, _ = staff
+        here = [g for g in glyphs if l - 1 <= g[0] < r and not (_head(g) and g[4] < small(staff))]
+        chars = {g[3] for g in here}
+        if chars & set(SLASHES):
+            out[book, no] = "slash"
+        elif sign := next((REPEATS[c] for c in chars if c in REPEATS), 0):
+            out[book, no] = sign
+        elif not any(map(_head, here)):
+            out[book, no] = [] if chars & set(VN.RESTS) else None
+        else:
+            out[book, no] = None
+            if MUTED in chars or (evs := _events(here, st, sy, length)) is None:
+                continue
+            own = [w[0] for w in threes if st[0] - 30 < w[1] < st[4] + 35]
+            evs, plain = _triplets(evs, own), evs
+            placed = _by_values(evs, length)
+            if not placed and len(threes) > len(own):       # the 3 is printed on another staff only
+                placed = _by_values(_triplets(plain, sorted({round(w[0] / 9) * 9 for w in threes})), length)
+            if placed:
+                got[book, no] = staff, here, placed
+            else:
+                left[book, no] = staff, here, evs
+    for book, no in [q for q in left if q[1] == 1 and (q[0], 2) in left]:       # beams across the two staves of a piano
+        both = sorted([(*e, k) for k in (1, 2) for e in left[book, k][2]], key=lambda e: e[0])
+        if placed := _by_values(both, length):
+            for k in (1, 2):
+                staff, here, _ = left.pop((book, k))
+                got[book, k] = staff, here, [(on, e[:5]) for on, e in placed if e[5] == k]
+    for _, _, placed in got.values():
+        for on, e in placed:
+            if e[3] or e[1] < length:       # a whole-bar rest stands in the middle
+                columns[on].append(e[0])
+    middle = {on: sorted(v)[len(v) // 2] for on, v in columns.items()}
+    for q, (staff, here, evs) in left.items():
+        if middle and (placed := _by_columns(evs, middle, length)):
+            got[q] = staff, here, placed
+    for q, (staff, here, placed) in got.items():
+        out[q], last[q] = _chords(placed, staff, here, key(staff, (l + r) / 2), sy["curves"], tails.get(q))
+    tails.update({q: last.get(q, {} if chords == [] else None) for q, chords in out.items()})
+    return out
 
 
 def read_song(cfg: dict, pdfs: Path, sid: str, times: list[str], keys: list[int], pickup: bool = False) -> dict:
     """{book: {(bar, staff): chords}} of a song. bar: the output bar from 1 (a pickup bar is bar 1); times / keys: the
-    workbook's time ("4/4") and concert key per output bar; chords: [Chord], [] a bar without notes, "slash" slashes, None
-    not read. {} when the score lacks the song."""
+    workbook's time ("4/4") and concert key per output bar; chords: [Chord], [] a bar without notes, "slash" slashes,
+    None not read. {} when the score lacks the song."""
     import pymupdf
 
     from .assemble import written_key
@@ -326,7 +390,10 @@ def read_song(cfg: dict, pdfs: Path, sid: str, times: list[str], keys: list[int]
         return {}
     with pymupdf.open(pdf) as doc:
         systems = [sy for i in range(pages[0], pages[1] + 1) for sy in _systems(doc[i], cfg["staves"])]
-    out, tails = defaultdict(dict), defaultdict(dict)
+    out, tails = defaultdict(dict), {}
+
+    def small(staff) -> float:
+        return 0 if staff[0] in cfg.get("small_notes", ()) else .9 * (staff[2][4] - staff[2][0])
     at = 1 - pickup
     for k, sy in enumerate(systems):
         sy["number"] = at = sy["number"] if k and sy["number"] else at
@@ -340,54 +407,52 @@ def read_song(cfg: dict, pdfs: Path, sid: str, times: list[str], keys: list[int]
             else:
                 sy["bars"][-1] = (sy["bars"][-1][0], b)
         first, at = at + pickup, at + len(sy["bars"])
-        for i, (l, r) in enumerate(sy["bars"]):
-            bar = first + i
+        for bar, (l, r) in enumerate(sy["bars"], first):
             if bar > len(times) or len(sy["bars"]) < n:         # a missed barline: nothing here is certain
                 continue
-            length = F(times[bar - 1]) * 4
-            got, left, columns = {}, {}, defaultdict(list)
-            for staff in sy["staves"]:
-                book, no, st, semitones, glyphs, _ = staff
-                here = [g for g in glyphs if l - 1 <= g[0] < r]
-                if book not in cfg.get("small_notes", ()):      # cue notes: a rest, as in the parts
-                    full = 3.6 * (st[4] - st[0]) / 4
-                    here = [g for g in here if not _head(g) or g[4] >= full]
-                chars = {g[3] for g in here}
-                bars = out[book]
-                if chars & set(SLASHES):
-                    bars[bar, no] = "slash"
-                elif sign := next((REPEATS[c] for c in chars if c in REPEATS), 0):
-                    bars[bar, no] = bars.get((bar - sign, no))
-                    if sign == 2:           # the sign stands on the barline between its two bars
-                        bars[bar - 1, no], bars[bar, no] = bars.get((bar - 3, no)), bars.get((bar - 2, no))
-                elif not any(map(_head, here)):
-                    bars[bar, no] = []
-                else:
-                    bars[bar, no] = None
-                    evs = _events(here, st, sy, length)
-                    if evs is None:
-                        continue
-                    threes = [w for w in sy["words"] if w[2] == "3" and l <= w[0] < r]
-                    own = [w[0] for w in threes if st[0] - 30 < w[1] < st[4] + 35]
-                    evs, plain = _triplets(evs, own), evs
-                    placed = _by_values(evs, length)
-                    if not placed and len(threes) > len(own):       # the 3 is printed on another staff only
-                        placed = _by_values(_triplets(plain, sorted({round(w[0] / 9) * 9 for w in threes})), length)
-                    if placed:
-                        got[book, no] = staff, here, placed
-                        for on, e in placed:
-                            if e[3] or e[1] < length:       # a whole-bar rest stands in the middle
-                                columns[on].append(e[0])
-                    else:
-                        left[book, no] = staff, here, evs
-            middle = {on: sorted(v)[len(v) // 2] for on, v in columns.items()}
-            for q, (staff, here, evs) in left.items():
-                if middle and (placed := _by_columns(evs, middle, length)):
-                    got[q] = staff, here, placed
-            for (book, no), (staff, here, placed) in got.items():
-                key = written_key(keys[bar - 1], staff[3])
-                out[book][bar, no] = _chords(placed, staff, here, key, sy["curves"], tails[book, no])
+            read = _read_bar(sy, l, r, F(times[bar - 1]) * 4, lambda staff, _: written_key(keys[bar - 1], staff[3]), small, tails)
+            # a tied note after an unread bar: as the key has it (the book's page checks it)
+            tails.update({q: {} for q, last in tails.items() if last is None})
+            for (book, no), chords in read.items():
+                out[book][bar, no] = (out[book].get((bar - 1, no)) if chords == 1 else None) if isinstance(chords, int) else chords
     return dict(out)
+
+
+def read_pages(plans: list, pages: list, pdf, D: int) -> dict:
+    """{(plan index, group, bar, staff): chords} as `read_song`, from the pages of the part book itself."""
+    import pymupdf
+
+    from ..rasterize import FITZ_LOCK
+    out, tails = {}, {}
+    with FITZ_LOCK, pymupdf.open(pdf) as doc:
+        for p, page in zip(doc, pages):
+            mine = [(k, plan) for k, plan in enumerate(plans) if plan.system.page == page.number and plan.n]
+            drawn = _page(p) if mine else {"staves": []}
+            if not drawn["staves"]:
+                continue
+            sx, near = page.width / p.rect.width, _near(drawn, range(len(drawn["staves"])))
+            sizes = {i: max((g[4] for g in near[i] if _head(g)), default=0) for i in near}
+            for k, plan in mine:
+                staves, ids = [], []
+                for gi in plan.chosen:
+                    for no, line in enumerate(plan.system.groups()[gi], 1):
+                        i = next((i for i, st in enumerate(drawn["staves"]) if abs(st[0] * sx - line.top) < line.interline), None)
+                        if i is not None:
+                            st = drawn["staves"][i]
+                            ids.append(i)
+                            staves.append((gi, no, st, .8 * sizes.get(i, 0), near[i], _clefs(near[i], st)))
+
+                def key(staff, x):
+                    signs = VN.key_signatures(staff[4], staff[5], (staff[2][4] - staff[2][0]) / 4, staff[2][0])
+                    return next((f for at, f in reversed(signs) if at < x), 0)
+                edges = _edges(drawn, ids) if ids else []
+                for i, xs in enumerate(plan.xs):
+                    a, b = xs[0] / sx, xs[1] / sx       # the drawn bar that is mostly the same
+                    l, r = max(zip(edges, edges[1:]), key=lambda e: min(e[1], b) - max(e[0], a), default=(0, 0))
+                    if min(r, b) - max(l, a) > .6 * max(r - l, b - a, 1) and (length := B.bar_length(plan.times[i], D)):
+                        read = _read_bar({**drawn, "staves": staves}, l, r, F(length, D), key, lambda staff: staff[3], tails)
+                        out.update({(k, gi, i, no): None if isinstance(c, int) else c for (gi, no), c in read.items()})
+    return out
 
 
 @lru_cache(maxsize=2)
@@ -405,7 +470,7 @@ def _sequence(chords: list[Chord], length: F) -> list[tuple] | None:
     out = []
     for v in sorted({c.voice for c in chords if c.notes}):
         at = F(0)
-        for c in [c for c in chords if c.voice == v] + [Chord(length, F(0), v, (), ())]:
+        for c in [c for c in chords if c.voice == v] + [Chord(length, F(0), v, ())]:
             gap = c.onset - at
             while gap > 0:          # rests the score leaves out
                 rest = max((q for q in VN.TYPES if q <= gap), default=None)
@@ -421,10 +486,25 @@ def _sequence(chords: list[Chord], length: F) -> list[tuple] | None:
     return out
 
 
-def place_notes(plans: list, score: dict, D: int) -> tuple[set, set]:
-    """The staff bars of a part book whose notes differ from the full score's get the score's (after align_bars:
-    output bar j is bar j + 1). Where only the score rests, the book's notes stay. Drum bars are only compared, by onsets. Returns the changed bars as (plan index, group, bar)
-    and the output bars (from 1) to check by eye: the score differs and was not taken, or could not be read."""
+def _same(a: Counter, b: Counter) -> bool:
+    """Equal notes, whole octaves apart allowed (8va lines, treble-8vb clefs)."""
+    return any(_shift(a, k) == b for k in (0, 1, -1, 2, -2))
+
+
+def _shift(notes: Counter, k: int) -> Counter:
+    return Counter({(on, s, o + k, *rest): n for (on, s, o, *rest), n in notes.items()})
+
+
+def _count(chords: list[Chord]) -> Counter:
+    return Counter((c.onset, s, o, a, c.value) for c in chords for s, o, a, _ in c.notes)
+
+
+def place_notes(plans: list, score: dict, page: dict, D: int) -> tuple[set, set]:
+    """Where the notes of a staff bar differ from the full score's (after align_bars: output bar j is bar j + 1), the
+    book's own page decides (`read_pages`): it confirms one of the two, or its reading is taken. The score's notes are
+    taken where the page is not read, or says something else in most bars there (then the bars stand in the wrong
+    place). Drum bars are only compared, by onsets. Returns the changed bars as (plan index, group, bar) and the output
+    bars (from 1) to check by eye: nothing confirms them."""
     track: list[tuple] = []
     for k, plan in enumerate(plans):
         groups = [gi for gi in plan.chosen if plan.system.piano_group in (None, gi)]
@@ -432,29 +512,41 @@ def place_notes(plans: list, score: dict, D: int) -> tuple[set, set]:
             return set(), set()     # several staves beside each other: which one is the score's is open
         track += [(bar, len(plan.system.groups()[groups[0]]), t, (k, groups[0], i))
                   for i, (bar, t) in enumerate(zip(plan.chosen[groups[0]], plan.times))]
+    agree: Counter = Counter()      # plan index -> bars the page and the score read alike, less the others
+    for j, (_, staves, _, where) in enumerate(track):
+        for staff in range(1, staves + 1):
+            a, b = score.get((j + 1, staff)), page.get((*where, staff))
+            if a and b and "slash" not in (a, b) and a[0].notes[:1] and len(a[0].notes[0]) == 4:
+                agree[where[0]] += 1 if _same(_count(a), _count(b)) else -1
     changed, doubt = set(), set()
     for j, (bar, staves, time, where) in enumerate(track):
         length = B.bar_length(time, D)
         for staff in range(1, staves + 1):
-            chords = score.get((j + 1, staff), "slash")
+            chords, own = score.get((j + 1, staff), "slash"), page.get((*where, staff))
             old = VP._staff_notes(bar, staff)
             if chords == "slash" or not length or any(n.findtext("notehead") == "slash" for _, n in old):
                 continue
-            if chords is None:
-                doubt.add(j + 1)
-                continue
-            if any(n.find("pitch") is None for _, n in old):
-                if {F(on, D) for on, _ in old} != {c.onset for c in chords if c.notes}:
+            if any(n.find("pitch") is None for _, n in old) or any(None in x for c in chords or () for x in c.notes):
+                if chords is None or {F(on, D) for on, _ in old} != {c.onset for c in chords if c.notes}:
                     doubt.add(j + 1)
                 continue
             have = Counter((F(on, D), *VP._pitch(n), F(int(n.findtext("duration", "0")), D)) for on, n in old)
-            want = Counter((c.onset, s, o, a, c.value) for c in chords for s, o, a, _ in c.notes)
-            if any(Counter((on, s, o + k, a, d) for on, s, o, a, d in want.elements()) == have for k in (0, 1, -1, 2, -2)):
+            if chords is not None and _same(_count(chords), have):
                 continue
-            evs = _sequence(chords, F(length, D)) if want else None
+            if isinstance(own, list) and sum(agree[where[0] + d] for d in (-1, 0, 1)) > 0:
+                if _same(_count(own), have):
+                    continue
+                if chords is not None and not _same(_count(own), _count(chords)):
+                    chords = own
+                    doubt.add(j + 1)
+            else:
+                doubt.add(j + 1)
+            evs = _sequence(chords, F(length, D)) if chords and _count(chords) else None
             if evs is None or any((dur * D).denominator != 1 for dur, *_ in evs):
                 doubt.add(j + 1)
                 continue
-            VN.rebuild(bar, staff, evs, D)
+            want = _count(chords)       # under an 8va line the book has the sounding octave
+            shift = next((k for k in (1, -1, 2, -2) if 2 * (_shift(want, k) & have).total() >= want.total()), 0)
+            VN.rebuild(bar, staff, [(dur, v, [(s, o + shift, *x) for s, o, *x in ns]) for dur, v, ns in evs], D)
             changed.add(where)
     return changed, doubt

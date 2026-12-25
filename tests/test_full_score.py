@@ -37,7 +37,7 @@ def test_a_triplet_is_the_run_around_its_3():
 
 
 def chord(on, value, *notes, voice=1):
-    return FS.Chord(F(on), F(value), voice, tuple((s, o, 0, False) for s, o in notes), ())
+    return FS.Chord(F(on), F(value), voice, tuple((s, o, 0, False) for s, o in notes))
 
 
 def plan_of(xml: str, staves=1):
@@ -63,7 +63,7 @@ def test_the_scores_notes_replace_a_bar_that_differs_and_keep_its_marks():
     plan, bar = plan_of(note("C", 1, tail=slur) + note("D", 1) + mark + grace + note("E", 2))
     score = {(1, 1): [chord(0, 1, ("C", 4)), chord(1, 1, ("D", 4)), chord(2, F(1, 3), ("F", 4)),
                       chord(2 + F(1, 3), F(1, 3), ("F", 4)), chord(2 + F(2, 3), F(1, 3), ("F", 4))]}
-    assert FS.place_notes([plan], score, D) == ({(0, 0, 0)}, set())
+    assert FS.place_notes([plan], score, {}, D) == ({(0, 0, 0)}, {1})
     assert read(bar) == [(0, "C", 1), (1, "D", 1), (2, "F", F(1, 3)), (2 + F(1, 3), "F", F(1, 3)),
                          (2 + F(2, 3), "F", F(1, 3))]
     assert sum(B.voice_lengths(bar).values()) == 4 * D                  # a rest fills beat 4
@@ -76,11 +76,59 @@ def test_the_scores_notes_replace_a_bar_that_differs_and_keep_its_marks():
 def test_the_book_wins_where_the_score_rests_or_is_an_octave_off():
     for chords, doubt in ([], {1}), ([chord(0, 4, ("C", 5))], set()), ("slash", set()), (None, {1}):
         plan, bar = plan_of(note("C", 4))
-        assert FS.place_notes([plan], {(1, 1): chords}, D) == (set(), doubt)
+        assert FS.place_notes([plan], {(1, 1): chords}, {}, D) == (set(), doubt)
         assert read(bar) == [(0, "C", 4)]
+
+
+def test_a_held_note_gets_a_voice_of_its_own():
+    head = (0, 10, 5, "œ", 20, "MaestroPercussion")
+    staff = ("P", 1, [0, 5, 10, 15, 20], 0, [], [])
+    up, held = [(F(n), (10 * n, F(1), 1, [head], 5)) for n in range(4)], (F(0), (0, F(4), 0, [head], 5))
+    chords, _ = FS._chords([held, *up], staff, [], 0, [], {})
+    assert sorted((c.voice, c.value) for c in chords) == [(1, 1)] * 4 + [(2, 4)] or \
+        sorted((c.voice, c.value) for c in chords) == [(1, 4)] + [(2, 1)] * 4
 
 
 def test_two_voices_go_into_two_streams():
     plan, bar = plan_of(note("C", 4))
-    FS.place_notes([plan], {(1, 1): [chord(0, 4, ("C", 4), voice=2), chord(0, 2, ("G", 4)), chord(2, 2, ("A", 4))]}, D)
+    FS.place_notes([plan], {(1, 1): [chord(0, 4, ("C", 4), voice=2), chord(0, 2, ("G", 4)), chord(2, 2, ("A", 4))]}, {}, D)
     assert B.voice_lengths(bar) == {("1", "1"): 4 * D, ("1", "2"): 4 * D}
+
+
+def test_the_page_decides_between_book_and_score():
+    c, d, e = ([chord(0, 4, (x, 4))] for x in "CDE")
+    same = {(n, 1): c for n in (2, 3, 4)}
+    for own, notes, doubt in (c, "C", set()), (d, "D", set()), (e, "E", {1}):
+        plan, bar = plan_of(note("C", 4))
+        plan.chosen[0] += [plan_of(note("C", 4))[1] for _ in range(3)]
+        plan.times *= 4
+        page = {(0, 0, 0, 1): own, **{(0, 0, n - 1, 1): c for n, _ in same}}
+        FSout = FS.place_notes([plan], {(1, 1): d, **same}, page, D)
+        assert (read(bar), FSout[1]) == ([(0, notes, 4)], doubt)
+    # a page that contradicts the score in most bars stands for bars in the wrong place: the score's notes
+    plan, bar = plan_of(note("C", 4))
+    assert FS.place_notes([plan], {(1, 1): d}, {(0, 0, 0, 1): c}, D) == ({(0, 0, 0)}, {1})
+    assert read(bar) == [(0, "D", 4)]
+
+
+def test_beams_across_two_staves_count_together():
+    st = [0, 5, 10, 15, 20]
+    calls = {"a": [ev(x, F(1, 2)) for x in (0, 40, 80, 120)], "b": [ev(x, F(1, 2), 2) for x in (20, 60, 100, 140)]}
+    glyph = lambda c: (1, 1, 5, c, 20, "EngraverFontSet")  # noqa: E731
+    sy = {"words": [], "curves": [], "staves": [("P", 1, st, 0, [glyph("œ")], ["a"]), ("P", 2, st, 0, [glyph("œ")], ["b"])]}
+    order, seen = iter("ab"), {}
+    keep = FS._events, FS._chords
+    FS._events = lambda *_: calls[next(order)]
+    FS._chords = lambda placed, staff, *_: (seen.setdefault(staff[1], [on for on, _ in placed]), {})
+    try:
+        FS._read_bar(sy, 0, 200, F(4), lambda *_: 0, lambda _: 0, {})
+    finally:
+        FS._events, FS._chords = keep
+    assert seen == {1: [0, 1, 2, 3], 2: [F(1, 2), F(3, 2), F(5, 2), F(7, 2)]}
+
+
+def test_a_bar_under_an_8va_line_keeps_its_octave():
+    score = {(1, 1): [chord(0, 1, ("C", 5)), chord(1, 1, ("D", 5)), chord(2, 1, ("E", 5)), chord(3, 1, ("F", 5))]}
+    plan, bar = plan_of(note("C", 1) + note("D", 1) + note("E", 1) + note("G", 1))
+    FS.place_notes([plan], score, {}, D)
+    assert [n.findtext("pitch/octave") for n in bar.notes()] == ["4"] * 4 and read(bar)[3][1] == "F"

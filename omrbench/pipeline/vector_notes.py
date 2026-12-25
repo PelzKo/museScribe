@@ -99,8 +99,8 @@ def read_bar(heads, rests, glyphs, stems, shapes, top: float, sp: float, length:
     return None
 
 
-def key_signatures(glyphs, clefs, sp: float) -> list[tuple[float, int]]:
-    """(x, fifths) of the key signatures printed on one staff line, the one at its start first."""
+def key_signatures(glyphs, clefs, sp: float, top: float | None = None) -> list[tuple[float, int]]:
+    """(x, fifths) of the key signatures printed on one staff line (top line at y = top), the one at its start first."""
     heads = [g for g in glyphs if g[3] in HEADS]
     big = 0.8 * max((g[4] for g in glyphs), default=0)
     runs: list[list] = []
@@ -113,8 +113,17 @@ def key_signatures(glyphs, clefs, sp: float) -> list[tuple[float, int]]:
             runs.append([g])
     start = clefs[0][0] if clefs else 0
     first = min((h[0] for h in heads), default=1e9)
+
+    def alone(g) -> bool:
+        """One sharp / flat inside the line is a key only on the F / B line, without a note behind it."""
+        clef = [c for c in clefs if c[0] < g[0]]
+        if top is None or not clef or not top - sp / 4 < g[1] < top + 4.25 * sp:
+            return False
+        d = VP.TOP_LINE[clef[-1][3]] - round((g[1] - top) / (sp / 2))
+        return STEPS[d % 7] == ("F" if g[3] == "#" else "B") and not any(
+            0 < h[0] - g[0] < 3.3 * sp and abs(h[1] - g[1]) < 0.3 * sp for h in heads)
     return [(start, 0)] + [(r[0][0], len(r) * (1 if r[0][3] == "#" else -1)) for r in runs
-                           if len(r) > 1 or 0 < r[0][0] - start < 6 * sp and r[0][0] < first]
+                           if len(r) > 1 or 0 < r[0][0] - start < 6 * sp and r[0][0] < first or alone(r[0])]
 
 
 def _note(spelled: tuple | None, dur: F, D: int, voice: str, staff: int, chord: bool, old) -> etree._Element:
@@ -172,8 +181,10 @@ def rebuild(bar: B.Bar, staff: int, evs: list[tuple], D: int) -> None:
             streams.setdefault((staff, voice), []).append((on, g))
         for k, s in enumerate(spelled or [None]):
             old = pool.pop((on, s[:2]), None) if s else None
-            if old is None and s and k == 0:        # another pitch was read here: its marks stay
+            if old is None and s and k == 0:        # another pitch was read here: its marks stay, its ties do not
                 old = next((pool.pop(key) for key in list(pool) if key[0] == on), None)
+                for t in [*old.findall("tie"), *old.findall("notations/tied")] if old is not None else ():
+                    t.getparent().remove(t)
             streams.setdefault((staff, voice), []).append((on, _note(s, dur, D, voice, staff, k > 0, old)))
 
     items = [e for e in bar.items if e.tag not in ("note", "backup", "forward") and not any(e is d for _, d in inside)]
@@ -226,8 +237,9 @@ def place_notes(plans: list, pages: list, pdf, D: int) -> int:
 
 def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curves, prev: dict, D: int) -> tuple[int, dict]:
     top, sp = lines[0], (lines[4] - lines[0]) / 4
+    full = max((g[4] for g in glyphs if g[3] in HEADS), default=full)       # a piano staff can be small as a whole
     clefs = [g for g in glyphs if g[3] in VP.TOP_LINE and g[4] > 0.5 * full and top - 2 < g[1] < top + 4 * sp + 2]
-    keys = key_signatures(glyphs, clefs, sp)
+    keys = key_signatures(glyphs, clefs, sp, top)
     n = 0
     for i, bar in enumerate(bars):
         l, r = plan.xs[i]

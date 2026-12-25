@@ -183,7 +183,17 @@ def test_tie_curves_pair_a_head_with_the_same_height_in_the_next_column():
               (16, 39, 98, 101),                           # b -> nothing at its height: no tie
               (76, 199, 106, 109)]                         # last column off the system end
     found = list(_ties(curves, groups, st, lambda y: st, right=200))
-    assert found == [(0, a), (2, groups[2][0])]
+    assert [f[:2] for f in found] == [(0, a), (2, groups[2][0])]
+
+
+def test_slurs_join_columns_and_run_over_the_system_break():
+    from omrbench.pipeline.vector import _slurs
+    st = [100, 105, 110, 115, 120]
+    groups = [[(x, y, 5, "œ")] for x, y in ((30, 110), (60, 105), (90, 105), (120, 100))]
+    curves = [(5, 32, 90, 95), (33, 92, 85, 95), (63, 92, 85, 100), (123, 198, 85, 95), (33, 62, 300, 305)]
+    #          from before      a slur            a tall tie          off the end         another staff's
+    other = [300, 305, 310, 315, 320]
+    assert list(_slurs(curves, groups, st, [st, other], 0, 200)) == [(None, 0), (0, 2), (3, None)]
 
 
 def test_continue_patterns_repeats_a_short_groove_over_a_longer_slash_bar():

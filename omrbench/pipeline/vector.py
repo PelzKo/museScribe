@@ -42,8 +42,9 @@ class Event:
     pos: tuple = ()                 # drums: staff positions of the chord ("C5", "F4")
     heads: int = 0                  # read_marks: heads in the column
     ties: list = field(default_factory=list)    # read_marks: tied heads, index from the top
-    curved: bool = False            # read_marks: a tie / slur curve starts at the column
-    ends: tuple = ()                # read_marks: x of the columns the curves starting here end at
+    slurs: list = field(default_factory=list)   # read_marks: x of the end column of each slur starting here (None: it
+                                                # runs off the system end)
+    slurs_in: int = 0               # read_marks: slurs from the system before that end here
     hollow: bool = False            # a hollow slash: held for 2 beats (stem) or 4
 
 
@@ -289,13 +290,12 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
     sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
     spans = [sp for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) for sp in ln["spans"]
              if sp["font"].startswith("EngraverFontSet")]
-    full = max((sp["size"] for sp in spans), default=0)
     heads, marks = [], []
     for sp in spans:
         for ch in sp["chars"]:
             g = (ch["bbox"][0], ch["origin"][1], ch["bbox"][2] - ch["bbox"][0], ch["c"])
-            if ch["c"] in HEADS and sp["size"] >= 0.8 * full:
-                heads.append(g)
+            if ch["c"] in HEADS:
+                heads.append((*g, sp["size"]))
             elif ch["c"] in MARKS:
                 marks.append(g)
     if not heads:
@@ -306,6 +306,9 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
         return []
     def staff_of(y):
         return min(staves, key=lambda s: max(s[0] - y, y - s[4], 0))
+    # cue heads are smaller than the others of their staff; a piano staff can be printed small as a whole
+    full = {st[0]: max((h[4] for h in heads if staff_of(h[1]) is st), default=0) for st in staves}
+    heads = [h[:4] for h in heads if h[4] >= 0.8 * full[staff_of(h[1])[0]]]
     out = []
     for st in staves:
         top, bottom = st[0], st[4]
@@ -320,15 +323,14 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
             else:
                 groups.append([h])
         evs = [Event(g[0][0], "head", Fraction(0), heads=len(g)) for g in groups]
-        for x0, x1, y0, y1 in curves:
-            k = next((k for k, g in enumerate(groups) if g[0][0] - sp <= x0 <= g[0][0] + g[0][2] + 1.5 * sp), None)
-            if k is not None and x1 - x0 > 2 * sp and staff_of((y0 + y1) / 2) is st:     # not a brace
-                evs[k].curved = True
-                end = next((g[0] for g in groups[k + 1:] if g[0][0] - sp <= x1 <= g[0][0] + g[0][2] + sp), None)
-                if end:
-                    evs[k].ends += (end[0] * sx,)
-        for k, h in _ties(curves, groups, st, staff_of, right):
+        tied = list(_ties(curves, groups, st, staff_of, right))
+        for k, h, _ in tied:
             evs[k].ties.append(sorted(groups[k], key=lambda g: g[1]).index(h))
+        for k, m in _slurs([c for c in curves if not any(c is t for *_, t in tied)], groups, st, staves, left, right):
+            if k is None:
+                evs[m].slurs_in += 1
+            else:
+                evs[k].slurs.append(None if m is None else groups[m][0][0] * sx)
         for x, y, w, c in marks:
             # the head right below / above: centred on it, or starting with it ("ß" also comes 2 heads wide)
             near = min((h for h in heads if min(abs(h[0] + h[2] / 2 - x - w / 2), abs(h[0] - x)) <= 0.4 * h[2]),
@@ -345,7 +347,7 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
             if bar:
                 out.append(SlashBar(page.number, l * sx, r * sx, top * sx, bottom * sx,
                                     [Event(e.x * sx, e.kind, e.dur, marks=e.marks, heads=e.heads, ties=e.ties,
-                                           curved=e.curved, ends=e.ends)
+                                           slurs=e.slurs, slurs_in=e.slurs_in)
                                      for e in bar]))
     return out
 
@@ -426,11 +428,40 @@ def read_hairpins(pdf, pages: list) -> dict[int, list]:
                 if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"}
 
 
+def _slurs(curves, groups: list[list], st, staves, left: float, right: float):
+    """(start column, end column) of the slurs of one staff; None: the slur comes from the system before / goes on in
+    the next one. A curve between two staves belongs to the staff whose heads it touches."""
+    sp = (st[4] - st[0]) / 4
+
+    def reach(c, s) -> float:
+        return max(s[0] - c[3], c[2] - s[4], 0)
+    for c in curves:
+        x0, x1, y0, y1 = c
+        if x1 - x0 <= 1.5 * sp or min(staves, key=lambda s: reach(c, s)) is not st or reach(c, st) > 8 * sp:
+            continue
+
+        def column(x):
+            near = [(max(g[0][0] - x, x - g[-1][0] - g[-1][2], 0), k) for k, g in enumerate(groups)]
+            d, k = min(near, default=(9 * sp, None))
+            return k if d <= 1.2 * sp else None
+        k, m = column(x0), column(x1)
+        if m is None and x1 >= right - 2.5 * sp and k is not None:
+            yield k, None
+        elif k is None and m is not None and x0 < groups[0][0][0] and x0 > left:
+            yield None, m
+        elif k is not None and m is not None and k < m:
+            above = y0 + y1 < 2 * sum(g[1] for g in groups[k]) / len(groups[k])
+            a, b = ((min if above else max)(g[1] for g in groups[q]) for q in (k, m))
+            if m > k + 1 or abs(a - b) > .3:        # else a tall tie
+                yield k, m
+
+
 def _ties(curves, groups: list[list], st, staff_of, right: float):
-    """(column, head) of the tie curves of one staff: a flat curve from a head to the head at the
+    """(column, head, curve) of the tie curves of one staff: a flat curve from a head to the head at the
     same height in the next column, or off the system end from the last column (#39)."""
     sp = (st[4] - st[0]) / 4
-    for x0, x1, y0, y1 in curves:
+    for curve in curves:
+        x0, x1, y0, y1 = curve
         yc = (y0 + y1) / 2
         if y1 - y0 > 2 * sp or staff_of(yc) is not st:
             continue
@@ -443,7 +474,7 @@ def _ties(curves, groups: list[list], st, staff_of, right: float):
         elif not (k == len(groups) - 1 and x1 >= right - 2 * sp):
             continue
         if near:
-            yield k, min(near, key=lambda h: abs(h[1] - yc))
+            yield k, min(near, key=lambda h: abs(h[1] - yc)), curve
 
 
 def read(pdf, pages: list, drums: bool = False, marks: bool = False) -> list[SlashBar]:

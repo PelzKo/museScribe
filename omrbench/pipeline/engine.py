@@ -426,7 +426,8 @@ class Pipeline(Engine):
         if not scan and sample.score_type != "drums":
             stats.vector_pitches = VP.place_pitches(plans, pages, sample.pdf)
             stats.vector_bars = VN.place_notes(plans, pages, sample.pdf, D)     # G11
-            A.place_marks(plans, SL.read(sample.pdf, pages, marks=True), pages, stats)
+            marks = SL.read(sample.pdf, pages, marks=True)
+            columns = A.place_marks(plans, marks, pages, stats)
         if not scan and not vocal:
             A.place_vector_dynamics(plans, pages, SL.read_dynamics(sample.pdf, pages), D, stats)   # D1
             # D1: the hairpins of the vector drawing replace the .omr ones and the readers'
@@ -511,15 +512,18 @@ class Pipeline(Engine):
         if song_time:
             A.apply_song_time(plans, song_time, D, stats)
         doubt: set = set()
+        if repairs and not scan and sample.score_type != "drums":
+            stats.slurs = A.place_slurs(plans, marks, columns)
         if repairs and not scan:
             A.apply_repeats(plans, SL.read_all_repeats(sample.pdf, pages), stats)
             if (fs := sample.meta.get("full_score")) and song_time:
                 n = sum(p.n for p in plans)
                 changed, doubt = FS.place_notes(plans, FS.for_book(
                     fs["cfg"], sample.dir, fs["song"], fs["book"], A.song_positions(song_time, stats.letters, stats.pickup, n),
-                    self.song_key(sample, stats, n), stats.pickup), D)
+                    self.song_key(sample, stats, n), stats.pickup), FS.read_pages(plans, pages, sample.pdf, D), D)
                 if changed:         # the printed marks and curves of these bars onto the new notes
-                    A.place_marks(plans, SL.read(sample.pdf, pages, marks=True), pages, stats, only=changed)
+                    columns |= A.place_marks(plans, marks, pages, stats, only=changed)
+                    stats.slurs = A.place_slurs(plans, marks, columns)
                 LOG.info(f"full score: {len(changed)} bar(s) take its notes, to check: {sorted(doubt) or 'none'}")
         beam = bool(self.cfg.get("auto_beam", True))
         max_wedge = int(self.cfg.get("max_wedge_bars", 2))

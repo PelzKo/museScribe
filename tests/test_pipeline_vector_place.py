@@ -70,12 +70,20 @@ def test_spell_by_clef_key_and_accidental():
     assert VP._spell(head(80, 20), clef, [], 10, 5, carried, key) == ("B", 4, 0, False)       # carried on
 
 
-def test_close_slurs_only_open_ones():
-    a = _note(extra='<notations><slur type="start" number="1"/></notations>')
-    b, c = _note(), _note(extra='<notations><slur type="stop" number="1"/></notations>')
-    assert VP.close_slurs([("a", "c")], {"a": [a], "c": [c]}) == 0
-    assert VP.close_slurs([("a", "b")], {"a": [a], "b": [b]}) == 1
-    assert b.find("notations/slur").get("type") == "stop"
+def test_drawn_curves_replace_the_read_slurs():
+    from types import SimpleNamespace as O
+    from omrbench.pipeline import assemble as A
+    from omrbench.pipeline.vector import Event, SlashBar
+    read = _note(extra='<notations><slur type="start" number="1"/></notations>')      # read there, not drawn
+    notes = {(1, 10, 5.0): [read], (1, 10, 30.0): [_note()], (2, 10, 5.0): [_note()], (2, 10, 30.0): [_note()]}
+    line = O(top=10, interline=5)
+    plans = [O(system=O(page=n, logical=[1], groups=lambda: [[line]]), chosen={0: []}) for n in (1, 2)]
+    ev = lambda x, **k: Event(x, "head", 0, **k)  # noqa: E731
+    marks = [SlashBar(1, 0, 40, 10, 30, [ev(5.0), ev(30.0, slurs=[None])]),        # runs over the system end ...
+             SlashBar(2, 0, 40, 10, 30, [ev(5.0, slurs_in=1, slurs=[30.0]), ev(30.0)])]     # ... to the next first note
+    assert A.place_slurs(plans, marks, notes) == 2
+    found = [[(s.get("type"), s.get("number")) for s in n[0].findall("notations/slur")] for n in notes.values()]
+    assert found == [[], [("start", "1")], [("stop", "1"), ("start", "2")], [("stop", "2")]]
 
 
 def test_chord_added_degree_and_bass_only():

@@ -96,7 +96,7 @@ class Stats:
     tremolos: int = 0              # three strokes found across a stem of a scanned page
     vector_pitches: int = 0        # pitches corrected from the head glyphs (vector pages)
     vector_bars: int = 0           # staff bars rebuilt from the drawing (vector pages, two staves)
-    slur_ends: int = 0             # slur stops set where the printed curve ends (vector pages)
+    slurs: int = 0                 # slurs from the drawn curves (vector pages)
     slurs_to_ties: int = 0         # slurs between two equal pitches written as ties
     chord_ties: int = 0            # ties added to the other notes of a tied, held chord
     graces_retyped: int = 0        # flagless graces given the piece's grace type
@@ -116,7 +116,7 @@ class Stats:
                 "spoken": self.spoken, "beamed": self.beamed, "dynamics": self.dynamics,
                 "wedges": self.wedges, "marks_unplaced": self.marks_unplaced,
                 "chord_marks_deduped": self.chord_marks_deduped,
-                "slurs_to_ties": self.slurs_to_ties, "slur_ends": self.slur_ends, "vector_pitches": self.vector_pitches, "vector_bars": self.vector_bars, "tremolos": self.tremolos, "ties_curves": self.ties_curves, "chord_ties": self.chord_ties, "dynamics_text": self.dynamics_text,
+                "slurs_to_ties": self.slurs_to_ties, "slurs": self.slurs, "vector_pitches": self.vector_pitches, "vector_bars": self.vector_bars, "tremolos": self.tremolos, "ties_curves": self.ties_curves, "chord_ties": self.chord_ties, "dynamics_text": self.dynamics_text,
                 "graces_retyped": self.graces_retyped, "graces_dropped": self.graces_dropped,
                 "wedges_dropped": self.wedges_dropped,
                 "notes": self.notes}
@@ -1233,12 +1233,11 @@ def place_slashes(plans: list[SysPlan], slash_bars: list[SL.SlashBar], D: int, s
 
 
 def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], pages: list[Page], stats: Stats,
-                only: set | None = None) -> None:
+                only: set | None = None) -> dict[tuple, list]:
     """Articulations read from the vector glyphs replace the readers' ones: onset k <-> head column k in a
     bar whose staff has as many note onsets as the page has head columns there, else by x.
-    `only`: just these bars, (plan index, group, bar)."""
+    `only`: just these bars, (plan index, group, bar). Returns (page, staff top, column x) -> its notes."""
     columns: dict[tuple, list] = {}         # (page, staff top, column x) -> its notes
-    curves: list[tuple] = []
     for mb in mark_bars:
         for k, plan in enumerate(plans):
             if plan.system.page != mb.page or not plan.n:
@@ -1263,23 +1262,56 @@ def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], pages: list[
                 pairs = VP.match_columns(plan, gi, i, si, mb.events, cols, next(p for p in pages if p.number == mb.page))
             for ev, on in pairs:
                 columns[(mb.page, mb.top, ev.x)] = cols[on]
-                curves += [((mb.page, mb.top, ev.x), (mb.page, mb.top, x)) for x in ev.ends]
                 for n in cols[on]:
                     for art in n.findall("notations/articulations"):
                         art.getparent().remove(art)
                 if ev.marks:
                     B.put_marks(cols[on][0], ev.marks)
-                if not ev.curved:       # no curve starts at the column: a slur start there is made up
-                    for n in cols[on]:
-                        for sl in n.findall("notations/slur[@type='start']"):
-                            sl.getparent().remove(sl)
                 if ev.ties and len(cols[on]) == ev.heads:   # tie curves: head k from the top = k-th highest note
                     high = sorted(cols[on], key=_staff_step, reverse=True)
                     for h in ev.ties:
                         stats.ties_curves += high[h].find("notations/tied[@type='start']") is None
                         _add_tie(high[h], "start")
             break
-    stats.slur_ends += VP.close_slurs(curves, columns)
+    return columns
+
+
+def place_slurs(plans: list[SysPlan], mark_bars: list[SL.SlashBar], columns: dict[tuple, list]) -> int:
+    """S6: on vector pages the drawn curves are the slurs: in every bar whose columns are known they replace the
+    readers' ones. A slur over a system break goes from the last system's open end to the next one's. Returns the count."""
+    lines: dict[tuple, list] = {}
+    for mb in mark_bars:
+        lines.setdefault((mb.page, mb.top), []).extend(mb.events)
+    pairs, open_ = [], {}
+    for plan in plans:
+        for gi, group in enumerate(plan.system.groups()):
+            for si, st in enumerate(group, 1):
+                top = next((t for p, t in lines if p == plan.system.page and abs(t - st.top) < st.interline), None)
+                if top is None or gi not in plan.chosen:
+                    continue
+                page, waiting = plan.system.page, open_.pop((plan.system.logical[gi], si), [])
+                for ev in lines[page, top]:
+                    at = (page, top, ev.x)
+                    for _ in range(ev.slurs_in):
+                        if waiting:
+                            pairs.append((waiting.pop(0), at, si))
+                    for x in ev.slurs:
+                        if x is None:
+                            open_.setdefault((plan.system.logical[gi], si), []).append(at)
+                        else:
+                            pairs.append((at, (page, top, x), si))
+    for notes in columns.values():
+        for n in notes:
+            for sl in n.findall("notations/slur"):
+                sl.getparent().remove(sl)
+    done = 0
+    for a, b, si in pairs:
+        if columns.get(a) and columns.get(b):
+            number = str(done % 3 + (1 if si == 1 else 4))
+            VP._notations(columns[a][0]).append(etree.Element("slur", type="start", number=number))
+            VP._notations(columns[b][0]).append(etree.Element("slur", type="stop", number=number))
+            done += 1
+    return done
 
 
 def place_vector_dynamics(plans: list[SysPlan], pages: list[Page], dyns: dict[int, list], D: int,

@@ -1,5 +1,5 @@
 """What a vector page prints exactly, placed on the bars the readers gave (Ghost; IMPROVEMENTS G1-G10):
-double barlines, fermatas, pitches of two-staff parts, slur ends, the beat under a chord symbol.
+double barlines, fermatas, pitches of two-staff parts, the beat under a chord symbol.
 Only for pages set in EngraverFontSet: other music fonts have other glyph codes and line widths."""
 from __future__ import annotations
 
@@ -158,6 +158,7 @@ def place_pitches(plans: list, pages: list, pdf) -> int:
 
 
 def _staff_pitches(plan, bars, staff, glyphs, top, sp, sx, full, fifths) -> int:
+    full = max((g[4] for g in glyphs if g[3] in SL.HEADS), default=full)    # a piano staff can be small as a whole
     clefs = [g for g in glyphs if g[3] in TOP_LINE and g[4] > 0.5 * full and top - 2 < g[1] < top + 4 * sp + 2]
     cols: list[list] = []
     for h in (g for g in glyphs if g[3] in SL.HEADS and g[4] >= 0.8 * full):
@@ -214,19 +215,6 @@ def match_columns(plan, gi: int, i: int, staff: int, events: list, onsets, page)
             out.append((ev, on))
             del left[on]
     return out
-
-
-def close_slurs(curves: list[tuple], notes: dict) -> int:
-    """G7: a slur start without a stop gets it where its printed curve ends. curves: (key of the start column,
-    key of the end column); notes: column key -> its notes. A note that already ends a slur is left alone."""
-    n = 0
-    for a, b in curves:
-        starts = [s for x in notes.get(a, ()) for s in x.findall("notations/slur[@type='start']")]
-        if not starts or b not in notes or any(x.find("notations/slur[@type='stop']") is not None for x in notes[b]):
-            continue
-        _notations(notes[b][0]).append(etree.Element("slur", type="stop", number=starts[0].get("number") or "1"))
-        n += 1
-    return n
 
 
 def chord_onset(plan, gi: int, i: int, staff: int, x: float, page, D: int) -> int | None:
