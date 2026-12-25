@@ -381,12 +381,14 @@ def transcribe(cfg: dict, *, project: str | None = None, songs=None, parts=None,
     for p in problems:
         LOG.error(p)
     with keep_awake(awake):
-        failed = _transcribe(cfg, root, run_dir, groups, todo, engine, force, jobs, latest)
+        failed = _transcribe(cfg, root, run_dir, groups, todo, engine, force, jobs, latest,
+                             project_jobs(cfg, project, songs)[2] if project and parts else None)
     return failed + len(problems)
 
 
 def _transcribe(cfg: dict, root: Path, run_dir: Path, groups: list[str], jobs_in: list[Job],
-                engine: str, force: bool, jobs, latest: bool = True) -> int:
+                engine: str, force: bool, jobs, latest: bool = True, all_jobs: list[Job] | None = None) -> int:
+    """`all_jobs`: every PDF of the groups, when `jobs_in` is a choice (--parts): combined.mscz keeps the others' latest."""
     engines = config_mod.engines(cfg, [engine])
     if not engines:
         raise SystemExit(f"unknown engine '{engine}' (configured: {', '.join(cfg.get('engines') or {})})")
@@ -507,6 +509,8 @@ def _transcribe(cfg: dict, root: Path, run_dir: Path, groups: list[str], jobs_in
         for g in {job.group for job, *_ in todo}:
             for dest in (run_dir / g, root / g)[:2 if latest else 1]:
                 share_marks(dest, order[g])
+    if all_jobs:
+        order = {g: [j for j in all_jobs if j.group == g] for g in groups}
     for g in groups if latest else ():
         files = [(Path(o).stem, root / g / o) for job in order[g]
                  for o in output_names(job.name, job.meta) if (root / g / o).exists()]

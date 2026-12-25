@@ -635,7 +635,7 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
     """Double barlines and repeat signs by a vote of the song's books (each part read them per bar
     from Audiveris, which misses and invents some). One vote per book (a drum book or the singers of
     a piano reduction are many parts but one page): the marks of its parts with the song's bar count
-    `bars` (else the most common count). A mark at least half of the voting books have goes into
+    `bars` (else the most common count). A mark 40 % of the voting books have goes into
     every part with that count, the others are removed; parts with another bar count lose theirs
     (their bars are shifted). Fewer than two voting books: no vote, the voters keep their marks as
     read (user 2026-11-10). Returns the marks written."""
@@ -663,7 +663,7 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
             votes[at, "double"] += votes.pop((i, "double"))
             i = at
         at = i
-    keep = {k for k, n in votes.items() if n >= 0.45 * nbooks}     # R27: 6 of 13 books (song 4) count
+    keep = {k for k, n in votes.items() if n >= 0.4 * nbooks}     # R27: 6 of 14 books (song 4) count; invented ones have 1 or 2
     # R27: a kept repeat start without an end before the next start gets the end most books have there
     starts = sorted(i for i, mark in keep if mark == "repeat-start")
     for a, b in zip(starts, starts[1:] + [common]):
