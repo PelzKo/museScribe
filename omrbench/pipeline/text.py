@@ -85,6 +85,12 @@ class Line:
 
 def lines(page: Page) -> list[Line]:
     """Group text atoms into lines: vertical overlap and small horizontal gaps."""
+    def apart(a) -> bool:
+        """A rest count under the end of a tempo mark, touching it: "(= 8130)" (Ghost 13 Violin)."""
+        return a.font == "ocr" and a.kind == "number" and any(
+            b is not a and b.font != "ocr" and min(a.x + a.w, b.x + b.w) - max(a.x, b.x) > .5 * a.w
+            and min(a.y + a.h, b.y + b.h) > max(a.y, b.y) for b in page.texts)
+
     out: list[Line] = []
     for a in sorted(page.texts, key=lambda a: a.x):
         if not a.value.strip():
@@ -93,6 +99,8 @@ def lines(page: Page) -> list[Line]:
         for ln in out:
             ov = min(ln.bottom, a.y + a.h) - max(ln.top, a.y)
             gap = a.x - ln.right
+            if apart(a) or apart(ln.atoms[-1]):
+                continue
             if ov >= 0.5 * min(a.h, ln.h) and -a.h <= gap <= 1.6 * max(a.h, ln.h):
                 best = ln
                 break

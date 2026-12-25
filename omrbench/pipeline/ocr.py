@@ -287,14 +287,6 @@ def exact_words(page: Page, pdf_page) -> int:
         if not any(_overlaps(a, w[0], w[2] - w[3] / 2, w[1] - w[0], w[3]) for a in old for w in line):
             page.texts += [Text(page.number, 0, x, y - h / 2, r - x, h, t, "word", "Direction", 0, font) for x, r, y, h, t in line]
             changed += len(line)
-    read = [a for _, atoms in sets for a in atoms]
-    for x, r, y, h, t in words:         # the note of "(♩ = 130)" read as a digit: "( = 8130)"
-        near = [a for a in old if abs(a.y + a.h / 2 - y) < h and -2.5 * h < a.x + a.w / 2 - x < r - x + h
-                and not any(a is b for b in read)] if t == "=" else []
-        for a in near:
-            page.texts.remove(a)
-        if near and not any(a.value == "=" and abs(a.x - x) < h for a in page.texts):
-            page.texts.append(Text(page.number, 0, x, y - h / 2, r - x, h, t, "word", near[0].role, near[0].line, near[0].font))
     for on, atoms in sets:
         on.sort(key=lambda w: w[0])
         if len(on) != len(atoms):

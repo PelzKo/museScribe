@@ -478,7 +478,7 @@ class Pipeline(Engine):
         credits, instruments = A.place_text(
             plans, pages, D, stats, sample.meta, split, estimate, symbols,
             SL.read_lines(sample.pdf, pages, re.compile(r"\(?[\dA-Z].*[:;]"), left=True)   # "(GLEB:)", "2 SOPRANOS:" too
-            if vocal and not scan else ())
+            if vocal and not scan else (), exact=not scan)
         if scan and sample.score_type in ("part", "drums"):
             A.place_text_dynamics(plans, pages, stats)   # D12: dynamics Audiveris filed as (lyric) text
         if scan and sample.score_type in ("part", "drums") and workdir:

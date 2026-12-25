@@ -362,6 +362,16 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
             if not pl.above:
                 labels.setdefault(id(pl.system), []).append(pl)
     starts = [(firsts[id(sy)][1], id(sy) in cuts) if id(sy) in firsts and not sy.skip else None for sy in systems]
+
+    def drawn_bars(sy) -> list:         # the barlines of each staff as drawn, [] unless every staff has as many
+        found = [next((xs for t, xs, _ in (vector_bars or {}).get(sy.page, ()) if abs(t - st.top) < st.interline), [])
+                 for st in sy.staves]
+        return found if len({len(xs) for xs in found}) == 1 and found[0] else []
+    # a book whose barlines are drawn in another way (Anastasia's PianoReduction: one bar per line found) shows it by
+    # never agreeing with a reader; in Ghost 98 % of the systems do
+    agree = [any(len(d[0]) == len(v) for gi in range(len(sy.groups())) for v in (aud.get((k, gi)), crop.get((k, gi))) if v)
+             for k, sy in enumerate(systems) if not sy.skip and len(sy.staves) > 1 and (d := drawn_bars(sy))]
+    trust_drawn = not raw and sum(agree) > len(agree) / 2
     for k, sy in enumerate(systems):
         plan = SysPlan(sy, k)
         if sy.skip:
@@ -440,9 +450,8 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                 v_times = any(ts for *_, ts in vector_bars.get(sy.page, ()))
             else:
                 vx = None
-        drawn = [next((xs for t, xs, _ in vector_bars.get(sy.page, ()) if abs(t - st.top) < il), []) for st in sy.staves] \
-            if vector_bars and not raw else []
-        if vx is None and drawn and len({len(xs) for xs in drawn}) == 1 and drawn[0]:
+        drawn = drawn_bars(sy) if trust_drawn else []
+        if vx is None and drawn:
             n, how = len(drawn[0]), "vector"
         stats.systems[how] += 1
         if recount and k in recount:
@@ -1676,7 +1685,7 @@ def _cue_text(text: str, pl: T.Placed) -> bool:
 
 def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
                meta: dict, split: bool, estimate_onset: bool = False,
-               symbols: list[CH.Symbol] = (), vector_lines=()) -> tuple[list[T.Line], list[dict]]:
+               symbols: list[CH.Symbol] = (), vector_lines=(), exact: bool = False) -> tuple[list[T.Line], list[dict]]:
     by_sys = {id(p.system): p for p in plans}
     vocal = any(p.system.piano_group is not None for p in plans)
     running = T.running_headers(pages)
@@ -1708,8 +1717,8 @@ def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
             i = _bar_at(plan, pl.line.x + 1)
             l, r = plan.xs[i]
             if i + 1 < plan.n and (pl.line.x + pl.line.right) / 2 > r and pl.line.x > l + .6 * (r - l) \
-                    and not THIS_BAR.search(pl.line.text):
-                i += 1              # begins just before the barline
+                    and exact and not THIS_BAR.search(pl.line.text):
+                i += 1              # begins just before the barline (a scan's words stay: Anastasia's truths)
             bar = plan.chosen[gi][i]
             if DYNAMIC.fullmatch(pl.line.text.strip()):
                 # a dynamic read as text (OCR, or Audiveris' text): a real dynamic at its beat
@@ -1830,19 +1839,19 @@ def _multirest_evidence(pt: T.PageText, by_sys: dict) -> None:
 
 def exact_counts(plans: list[SysPlan], counts: dict[int, list], D: int) -> None:
     """Vector pages: the counts over multi-bar rests as drawn (vector.read_counts) replace the OCR's
-    ("16" read as "10" put Ghost 13 Trumpet 14 bars too early). A system without a drawn count keeps the OCR's:
-    another music font (Anastasia's PianoReduction), a cue-size staff."""
+    ("16" read as "10" put Ghost 13 Trumpet 14 bars too early). A page without a drawn count keeps the OCR's (another music
+    font: Anastasia's PianoReduction); beside drawn ones a "3" is a triplet's (Ghost 16 Violin 38)."""
     for plan in plans:
         sy = plan.system
         drawn = [(x, n) for top, x, n in counts.get(sy.page, ()) if any(abs(top - st.top) < st.interline for st in sy.staves)]
-        if not drawn or not plan.n:
+        if not counts.get(sy.page) or not plan.n:
             continue
         plan.evidence = [e for e in plan.evidence if e[1] != "count"]
         plan.mr = {i: v for i, v in plan.mr.items() if v[0] != "count"}
         for x, n in drawn:
             i = _bar_at(plan, x)
             l, r = plan.xs[i]
-            if n > 2 and sum(abs(x - q) < sy.staves[0].interline and n == m for q, m in drawn) == len(sy.staves):
+            if n > 2 and len(sy.staves) > 1 and sum(abs(x - q) < sy.staves[0].interline and n == m for q, m in drawn) == len(sy.staves):
                 for g in plan.chosen.values():      # over every staff: a reader's notes there are none (Ghost 7 Utility)
                     if not g[i].rest_only:
                         rest = B.rest_bar(g[i].staves, B.bar_length(plan.times[i], D), D)
@@ -2378,6 +2387,17 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
             chain.append(t)
             t = back[t]
         chain.reverse()
+    numbers = [obs[t].offset for t in chain if obs[t].kind == "number"]
+    if pickup is False and len(numbers) > 2 and set(numbers) == {-1} and obs[chain[-1]].kind == "end" and not obs[chain[-1]].offset:
+        # a book that leaves the pickup bar out of its count, in a song whose other books count it (Ghost 16
+        # PianoReduction): every number is one behind and the song's last bar is right
+        msg = "bar numbers: the pickup bar is not counted here; every printed number is taken one higher"
+        stats.notes.append(msg)
+        if log:
+            log.info(msg)
+        for p in plans:
+            p.printed = {i: v + 1 for i, v in p.printed.items()}
+        return align_bars(plans, D, stats, log, letters, song_end, pickup)
     if chain and obs[chain[0]].offset < -bool(pickup) and obs[chain[0]].kind != "end":
         # more bars before the first number than it allows: empty ones are no music (a
         # stack before a start repeat, a misread rest count); a pickup bar has notes

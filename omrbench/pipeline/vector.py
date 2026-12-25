@@ -538,6 +538,15 @@ def _ties(curves, groups: list[list], st, right: float):
         tall = y1 - y0 > 2 * sp
         if y1 - y0 > 4 * sp:
             continue
+        if x1 >= right - 2 * sp and y1 - y0 <= 2.5 * sp:
+            # over the break: it starts behind the middle of a head, close to it; the notes of another voice may
+            # follow (13 PianoReduction 136), a slur starts at the middle or farther off
+            own = [(abs(h[1] - (y1 if yc < h[1] else y0)), k, h) for k, g in enumerate(groups) for h in g
+                   if .6 < (x0 - h[0]) / h[2] < 1.6 and abs(h[1] - (y1 if yc < h[1] else y0)) < sp]
+            if own:
+                _, k, h = min(own)
+                yield k, h, curve
+                continue
         k = max((k for k, g in enumerate(groups) if g[0][0] + g[0][2] <= x0 + sp), default=None)
         if k is None or abs(groups[k][0][0] + groups[k][0][2] - x0) > 2 * sp:
             continue

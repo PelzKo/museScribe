@@ -73,6 +73,15 @@ def test_a_known_pickup_bar_is_not_dropped_before_the_first_number():
         assert plan.n == n
 
 
+def test_a_book_that_does_not_count_the_pickup_bar_stays_whole():
+    from types import SimpleNamespace as NS
+    plan = A.SysPlan(NS(page=1, stacks=[]), 0, n=8, xs=[(i, i + 1) for i in range(8)], times=[("4", "4")] * 8,
+                     printed={2: 2, 4: 4, 6: 6}, chosen={0: [_bar() for _ in range(8)]})
+    stats = A.Stats()
+    A.align_bars([plan], 12, stats, song_end=8, pickup=False)
+    assert plan.n == 8 and plan.printed == {2: 3, 4: 5, 6: 7} and not stats.surplus
+
+
 def test_low_octaves_one_line_per_run():
     from types import SimpleNamespace as NS
     plan = A.SysPlan(None, 0, n=3)
@@ -247,6 +256,10 @@ def test_tie_curves_pair_a_head_with_the_same_height_in_the_next_column():
     assert not list(_ties(slur, chords, lines, 500))
     off = [[(448, 141, 7, "œ")]]                # a slur to the next system, 8 over its head: no tie (Ghost 13 Reed 167)
     assert not list(_ties([(455, 499, 126, 133)], off, lines, 500))
+    held = [[(400, 122, 9, "w"), (400, 140, 9, "w")], [(450, 150, 7, "œ")]]     # another voice goes on (13 Piano 136)
+    assert [f[:2] for f in _ties([(406, 499, 107, 118.5), (412, 499, 126, 137)], held, lines, 500)] == \
+        [(0, held[0][0]), (0, held[0][1])]
+    assert not list(_ties([(403.5, 499, 107, 118.5)], held, lines, 500))        # from the middle: a slur
 
 
 def test_a_label_of_who_plays_along_is_no_octave_patch():

@@ -69,3 +69,12 @@ def test_words_of_a_vector_page_are_the_pdfs(tmp_path):
     page.texts[2].x = next(b[0] for b in box if b[4] == "to")       # the first "to"
     ocr.exact_words(page, p)
     assert sorted(t.value for t in page.texts) == sorted(["Then", "ON", "to", "m.127", "STR.", "ENS.", "to", "FLUTE"])
+
+
+def test_a_rest_count_under_a_tempo_mark_stays_out_of_it():
+    from omrbench.pipeline import text as T
+    from omrbench.pipeline.layout import Text
+    page = Page(number=1, width=1200, height=1600, systems=[])
+    page.texts = [Text(1, 1, 947, 611, 11, 35, "(", "word"), Text(1, 1, 1000, 620, 21, 20, "=", "word"),
+                  Text(1, 1, 1036, 614, 71, 31, "130)", "word"), Text(1, 1, 1035, 630, 32, 40, "8", "number", "", 0, "ocr")]
+    assert sorted(ln.text for ln in T.lines(page)) == ["( = 130)", "8"]
