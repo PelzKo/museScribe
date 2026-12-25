@@ -10,17 +10,17 @@ python scripts/review_song.py anastasia 8 9 10       # several
 python scripts/review_song.py anastasia --open --wait   # every song without a truth, overnight
 ```
 
-You need `results/<show>/<song>/combined.mscz` (from `omrbench transcribe`), MuseScore 4 on Windows, and `codex` and
-`claude` logged in.
+The review reads `results/<show>/all_musescore/<number>_<title>.mscz` (written by `omrbench transcribe`; the title comes
+from `songs.xlsx`) and writes its result next to it. You need MuseScore 4 on Windows, and `codex` and `claude` logged in.
 
 | Result | What it is |
 |---|---|
-| `results/<show>/<song>/combined_checked.mscz` | the corrected score: work in this one |
+| `results/<show>/all_musescore/<number>_<title>_aireview.mscz` | the corrected score: work in this one (`28_Bows.mscz` -> `28_Bows_aireview.mscz`) |
 | `results/<show>/<song>/review/oneshot/report.md` | per part: what changed, what could not be put in, unreadable bars, bars that still look odd, instruments without a staff |
 | `.../review/oneshot/*.txt`, `*.prompt`, `*.log`, `img/` | the reader's answers, what it was asked, the page images |
 | `.../review/oneshot/usage.jsonl` | tokens and plan percentages of each run |
 
-In `combined_checked.mscz` the notes and rests of the bars to look at are coloured, part by part:
+In `..._aireview.mscz` the notes and rests of the bars to look at are coloured, part by part:
 
 | Colour | Bars |
 |---|---|
@@ -38,25 +38,26 @@ through hairpins, slurs and dynamics once over the whole song. A slur or hairpin
 fermatas and tempo words set by rule (`review_lint.py`) are not coloured. The report lists the same bars per part ("Look at"). To get everything black again when you are done:
 
 ```bash
-python scripts/review_tool.py uncolour results/anastasia/8/combined_checked.mscz anastasia-8.mscz
+python scripts/review_tool.py uncolour results/anastasia/all_musescore/08_..._aireview.mscz anastasia-8.mscz
 ```
 
-`combined.mscz` is never changed. If you edited `combined_checked.mscz` and run the review again, your file is kept
-as `combined_checked.<date>-<time>.mscz`.
+The score that is read is never changed. If you edited `..._aireview.mscz` and run the review again, your file is kept
+as `..._aireview.<date>-<time>.mscz`. A new `omrbench transcribe` overwrites `<number>_<title>.mscz`, never the reviewed
+copy. Reviews from before 2026-12-25 are still in `results/<show>/<song>/combined_checked.mscz`.
 
 ## Options
 
 | Option | Use |
 |---|---|
 | `--plan` | show books, pages, bars and staves; no calls, no tokens. Use it first on a new song |
-| `--books "Keyboard 1,Reed 2"` | only these books. The new `combined_checked.mscz` then has only their corrections |
+| `--books "Keyboard 1,Reed 2"` | only these books. The new `..._aireview.mscz` then has only their corrections |
 | `--reader claude` | Claude reads instead of Codex |
 | `--fallback none` | do not use Claude for pages Codex failed on |
 | `--wait` | when the ChatGPT 5-hour window is full, sleep until it resets, then go on |
 | `--apply` | no calls: build the score again from the saved answers, for example after deleting a wrong line in a `.txt`; without a saved answer nothing is written |
 | `--fresh` | ask again although there is an answer |
 | `--effort medium` | less thinking per call (default for Codex `high`, for Claude `medium`) |
-| `--tag NAME` | keep everything in `review/oneshot-NAME/` (experiments) |
+| `--tag NAME` | keep everything, the corrected score too, in `results/<show>/<song>/review/oneshot-NAME/` (experiments) |
 
 `python scripts/plan_usage.py` prints how much of both plans is used. It costs no tokens.
 
@@ -85,7 +86,9 @@ reader, because their notes stand an octave lower than the printed line reads.
    parts have).
 3. `review_image.py` cuts the book's own systems out of the pages at 225 dpi (no margins, no other songs, no other
    players' staves, in the vocal score no piano) and writes our bar numbers above them in red. One call holds as many
-   systems as two full pages have pixels.
+   systems as two full pages have pixels. The cut runs along a blank row, also where a beam stands far above the staff
+   (until 2026-12-25 it could cut through the stems, and the reader then saw quarters instead of eighths: Anastasia 2
+   Keyboard 1 went from 54 to 97 edits; with whole images it goes to 9).
 4. The message holds our staves of these bars as text and the bars `review_lint.py` finds odd ("look at them twice").
    The rules and the answer format are the same in every call and go in as the system prompt, so both plans count
    them as cached. The reader has no tools and an empty folder. It never sees the repository or a truth file.
@@ -100,8 +103,24 @@ notes, tempo words once per score, a fermata most parts have goes into all of th
 
 ## Gain and cost
 
-`python scripts/review_score.py anastasia 2` prints the hand edits before and after, for songs with a truth. Measured
-2026-12-25 with Codex (`gpt-6.1-terra`, high effort), one run each, so differences of a few percent are chance:
+`python scripts/review_score.py anastasia 2` prints the hand edits before and after, for songs with a truth.
+
+**Newest measurement** (2026-12-25, state 6 809, Codex, one run each, only books that were never used for tuning). Every
+edit that is left was also judged blind against the page (`scripts/error_classes.py`, `docs/ERRORS.md` section 3):
+
+| Books | Edits before | after | our own errors before | after |
+|---|---|---|---|---|
+| Anastasia 1, all | 246 | 134 | 186 | 54 |
+| Anastasia 2, all | 246 | 127 | 184 | 58 |
+| Anastasia 3: Keyboard 1, Violin 1, Trombone | 420 | 305 | 209 | 84 |
+| Anastasia 4: Violin 1, Cello, Reed 1, Reed 3, Keyboard 1 | 905 | 524 | 640 | 204 |
+| together | 1 817 | 1 090 (-40 %) | 1 219 | **400 (-67 %)** |
+
+The difference between the two gains is the truth: where it lacks a printed mark, a right correction costs an edit. The 61
+calls cost 19 points of the ChatGPT 5-hour window and 3 of the week.
+
+**Earlier measurement** (same day, older state, `gpt-6.1-terra`, high effort), one run each, so differences of a few
+percent are chance:
 
 | Songs | Before | After | Calls |
 |---|---|---|---|
@@ -132,7 +151,9 @@ Models (2026-12-25): `gpt-6.1-terra` and `claude-sonnet-5-6` are the newest of t
 twice the cost, the smaller `luna` worse.
 
 Tried and rejected: applying only what both readers agree on, or everything either of them says
-(`docs/IMPROVEMENTS.md` section 7).
+(`docs/IMPROVEMENTS.md` section 7); a third blind call that decides every correction on which the two readers differ (edits
+left with Codex alone / Claude alone / the referee: Anastasia 5 510 / 495 / 499, Ghost 5 181 / 182 / 179, Anastasia 3
+1 640 / 1 642 / 1 640; three times the cost for nothing).
 
 ## The scripts
 
@@ -144,6 +165,7 @@ Tried and rejected: applying only what both readers agree on, or everything eith
 | `review_edit.py`, `review_tool.py` | edit and print MuseScore files (used by it) |
 | `review_lint.py` | rules that find odd bars without a page (used by it) |
 | `review_score.py` | edits before and after, for songs with a truth |
+| `error_classes.py` | asks blind which version of every edit is printed: truth wrong, not decidable, or our error (`docs/ERRORS.md`) |
 | `plan_usage.py` | how much of both plans is used |
 
 The scripts of the old agent review (`review_probe`, `review_systems`, `review_eval`, `review_replay`, `review_batch`,

@@ -333,6 +333,12 @@ def test_one_double_barline_at_a_cut_is_one_vote():
     musicxml.share_barlines(books, 5)
     # it belongs to the bar before the cut (user 2026-12-25), also when most books read it after the empty bars
     assert all([i for i, m in enumerate(b[0]) if m.findtext("barline/bar-style") == "light-light"] == [0] for b in books)
+    # a silent bar between two printed double barlines (Ghost 8 bars 125, 126): both stay
+    both = part(0)
+    etree.SubElement(both[2], "barline", location="right").append(etree.fromstring("<bar-style>light-light</bar-style>"))
+    books = [[both], [part(0)], [part(2)]]
+    musicxml.share_barlines(books, 5)
+    assert all([i for i, m in enumerate(b[0]) if m.findtext("barline/bar-style") == "light-light"] == [0, 2] for b in books)
 
 
 def test_tie_over_three_bars_and_slur_over_seven_are_dropped():

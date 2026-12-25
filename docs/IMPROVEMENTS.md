@@ -296,6 +296,7 @@ Totals are comparable only inside one block; the blocks differ in songs, truths 
 | 2026-12-24, clean MuseScore export (P9, P10) | `r94` 8 358 -> `r95` **8 354** | all 50 `combined.mscz` open without "corrupted" (17 did not before) |
 | 2026-12-25, 14 truth bars of Ghost 4 / 20 corrected; the full score as second witness | 8 126 -> 7 800 -> 7 713 -> 7 694 -> 7 660 -> 7 711 -> 7 696 -> 7 684 -> 7 669 -> 7 677 -> 7 676 -> 7 628 -> 7 572 -> 7 531 -> 7 523 -> 7 318 -> 7 289 -> 7 224 -> 7 204 -> **7 194** | section 5, "Second witness"; the rises are marks the print has and the truth lacks (TRUTH_DEVIATIONS). From `ee9121e` to `60dab4f` the real total was about 1 770 higher: Anastasia was broken and not measured |
 | 2026-12-25, problem list P1-P29 | `r95` rescored 8 373 -> 8 335 -> 8 246 -> 8 235 -> `r97` 8 187 -> `r100` **8 160** | section 5, "Problem list"; wrong bar totals 31 -> 7 books |
+| 2026-12-25 evening, house rules, truth fixes the user allowed, Keyboard 2 of songs 3 / 4 from the new scan | `r101` 7 194 -> 6 893 -> `v5` = `v7` **6 809** | Anastasia 5 927, Ghost 882. Of these 3 999 are our errors, 2 212 the truth's, 598 not decidable (`docs/ERRORS.md`) |
 
 ## 5. What worked (accepted)
 
@@ -495,6 +496,17 @@ Second witness of 2026-12-25 (Ghost, `data/ghost/pdfs/Partitur_*.pdf`, `show.yam
 - Checks that find a shifted book without a truth: compare each system with the full score, and each book's own drawn
   barlines with the vote of the song. Both are clean for all 31 songs.
 
+**House rules and review, 2026-12-25 evening** (7 194 -> 6 809)
+
+- Shared syllables only in the uppermost voice, men's marks only where they differ, double barline before the cut, lettered
+  bars not counted: together with the truth fixes -301. All 2 415 removed syllables stand in another voice (checked by script).
+- "ALL:" over two staves gives each singer of the group one staff (Anastasia 4: 20 singer staves -> 7). Not for a label that
+  names its singers ("CLARA & LOUISE:", Ghost 9): the staff below is somebody else's.
+- Keyboard 2 of songs 3 and 4 read from the new scan: -105 / +21 (4 waits for the truth of bars 196-206).
+- Double barlines: 40 % of the books decide (was 45 %); two lines that one book prints both are never merged (Ghost 8).
+- Review: page cuts no longer run through stems (song 2 Keyboard 1 54 -> 97 became 54 -> 9).
+- `transcribe --parts` keeps the other books in `combined.mscz`.
+
 ## 6. What did not work (do not retry without a new idea)
 
 | tried | result | why |
@@ -567,6 +579,11 @@ Second witness of 2026-12-25 (Ghost, `data/ghost/pdfs/Partitur_*.pdf`, `show.yam
 | Small notes of the piano reductions kept as a voice (2026-12-25) | not taken | the truths leave notes of other instruments out (TRUTH_DEVIATIONS section 2; Anastasia 5) |
 | Double barline before a cut left where it is printed (R27 off, 2026-12-25) | 5A -28, song 1 +41 | the two truths place it differently |
 | Range check on single-staff parts (R15) | nothing to gain | no note is more than a whole tone outside its range; the far-off notes are on keyboards |
+
+- 2026-12-25, **lower fermata vote** (a third / a quarter of the parts instead of half): +15 / +28. Invented fermatas always
+  come from one book alone, but the truths set the real ones only in some parts.
+- 2026-12-25, **referee for the review** (two readers, a third blind call decides where they differ): Anastasia 5 499 edits left
+  against 495 of one reader, Ghost 5 179 / 181, Anastasia 3 1 640 / 1 640. Three times the cost for nothing.
 
 ## 7. Learnings
 

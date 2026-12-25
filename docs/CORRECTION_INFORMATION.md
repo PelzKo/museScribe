@@ -65,6 +65,14 @@ Bench after the fixes (`g13-m3`): Bass 88, Cello 208, system 37 = 333 actions (2
 
 What "correct" means in the truths (user decisions; deviations to check are in `docs/TRUTH_DEVIATIONS.md`).
 
+General rules (user 2026-12-25):
+- Lyrics that several voices sing at the same time stand only in the uppermost of them (per syllable; all songs).
+- Bars the print skips ("[to] 17") are inserted as empty bars, so the bar numbers stay right.
+- Bars that share a number (15, 15a, 15b) all exist; the lettered ones get "exclude from bar count" ("Takt nicht
+  mitzählen").
+- A double barline at a cut belongs to the last bar before the cut, never behind the empty bars.
+- The men (Anastasia 3, 4) get text and dynamics only where they differ from the women's.
+
 Notes and pitch:
 - Sounding pitch under 8va (the pipeline can't read 8va lines yet); Glock / Crotales sound 15ma.
 - Full-size notes over a whole-bar rest voice are cues: deleted. Grace notes as 16ths.

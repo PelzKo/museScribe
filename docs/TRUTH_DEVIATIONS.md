@@ -55,6 +55,10 @@ only the symbols printed between the piano staves (bars 29–134); those at 9–
 one there before the clarinet's key change), 13 doubled slurs of the Guitar removed. **"sim." goes on after a "Fill"**
 (user 2026-12-23).
 
+**List to approve 2026-12-25** (`results/truth_marks_to_approve_2026-12-25.xlsx`, 2 212 rows in 438 blocks): every action of
+all truth songs where a blind check of the page said "the output is printed, the truth is not". Nothing of it is changed in
+the truths until the user has approved it. How the check works and how sure it is: `docs/ERRORS.md` section 6.
+
 **Not changed, decided by the user:** Ghost 11a Electric Piano bars 1–3 and Piano bars 1–6 are only cues, so they get no
 fermata in bar 3. The rows "entscheiden" and "prüfen" are untouched and still open below; the PDF is outdated for the
 rest. Ghost 13 Cello 38 / 44 removed: the drawing has no double barline there (it is at 39, as in the truth).
@@ -89,18 +93,18 @@ not decided.
 | Anastasia | 3 / 4 | Violoncello / Horn | 30 / 5 marks | dynamics | none | fixed 2026-12-24 with the user's permission (T9; same backups). The cue-only `mf` of Violoncello 138 is left out |
 | Ghost | 5 | all but Violin | 12 | one-bar repeat ("On to m. 13") | no repeat | fixed 2026-12-24 with the user's permission (backup `.bak-20261224`) |
 | Ghost | 20 | Electric Piano | 5, 7, 11, 13, 15, 19 | two voices, staccato dots over the upper and under the lower one (Utility p. 96 and full score) | one voice with whole chords and one set of dots (bars 50-64, printed alike, have two voices) | output follows the print since 2026-12-25; costs 30 |
-| Ghost | 20 | Piano | 5, 7, 11, 13, 15, 19, 50, 52, 56, 58, 60, 64 | two voices, staccato dots (an accent on the last chord in 11, 19, 56, 64) over the upper and under the lower one (PianoReduction p. 257 ff.) | no dots in either voice | open: the dots are missing in the truth; the output has them since 2026-12-25; costs about 100 |
-| Ghost | 4 | Klavier | 23 | "8vb" under the chord (PianoReduction p. 48) | no 8vb | output follows the print since 2026-12-25 |
+| Ghost | 20 | Piano | 5, 7, 11, 13, 15, 19, 50, 52, 56, 58, 60, 64 | two voices, staccato dots (an accent on the last chord in 11, 19, 56, 64) over the upper and under the lower one (PianoReduction p. 257 ff.) | no dots in either voice | fixed 2026-12-25 with the user's permission (backup `.bak-20261225b`) |
+| Ghost | 4 | Klavier | 23 | "8vb" under the chord (PianoReduction p. 48) | no 8vb | fixed 2026-12-25 with the user's permission (backup `.bak-20261225b`) |
 | Ghost | 20 | Violin (23, 40), Cello (40) | see parts | slur | no slur | open: the output follows the print since 2026-12-25 |
 | Ghost | 20 | Cello | 21 | no slur | slur | open: the output follows the print since 2026-12-25 |
-| Ghost | 4 | Electric Piano | 68–69 | ties C, D and G | no ties | open: the output has them |
-| Ghost | 20 | Clarinet in B♭ | whole part | the page is headed "Tenor Sax" | staff named "Clarinet in B♭" | question |
-| Ghost | 20 | Piano | 12 bars, e.g. 5, 7, 50 | staccato dots | none | open: about 100 actions; question |
+| Ghost | 4 | Electric Piano | 68–69 | ties C, D and G | no ties | fixed 2026-12-25 with the user's permission (backup `.bak-20261225b`) |
+| Ghost | 20 | Clarinet in B♭ | whole part | the page is headed "Tenor Sax" | staff named "Clarinet in B♭" | fixed 2026-12-25: the staff is Tenor Sax (backup `.bak-20261225b`) |
+| Ghost | 20 | Piano | 12 bars, e.g. 5, 7, 50 | staccato dots | none | fixed 2026-12-25 with the user's permission (backup `.bak-20261225b`) |
 | Ghost | 11a | Bass | 5 | caesura | none | open: the output has it |
-| Anastasia | 3 | all | 139, 145 | double barline (vector PianoReduction) | none | open: the output has them |
-| Anastasia | 1, 5A | all | before a cut | double barline after the last bar before the cut | song 1 after it, song 5A at the cut's end | question: which place is meant? |
-| Anastasia | 3, 4 | Männer | 3: 47, 88, 96; 4: 62–75, 189 | the dynamics of both voices | only in Frauen | open: the output has them |
-| Anastasia | 4 | Männer | 3 | lyrics | none | open: the output has them |
+| Anastasia | 3 | all | 139, 145 | double barline (vector PianoReduction) | none | fixed 2026-12-25 with the user's permission (backup `.bak-20261225b`) |
+| Anastasia | 1, 5A | all | before a cut | double barline after the last bar before the cut | song 1 after it, song 5A at the cut's end | decided 2026-12-25: it belongs to the last bar before the cut; song 1 moved from 13 to 11, 5A was right (backup `.bak-20261225b`) |
+| Anastasia | 3, 4 | Männer | 3: 47, 88, 96; 4: 62–75, 189 | the dynamics of both voices | only in Frauen | decided 2026-12-25: truth right, the men get only what differs from the women; the output follows |
+| Anastasia | 4 | Männer | 3 | lyrics | none | decided 2026-12-25: truth right, shared lyrics stand only in the uppermost voice; the output follows |
 | Anastasia | 2, 3, 4 | singers | 2: 28; 3: 45, 244; 4: 80 | "poco rit.", "rall.", "cresc." | none | open: the output has them |
 | Anastasia | 4 | Trompete | 52–55 (and more, R65) | 2-note slurs (52 B♭–A, 53 A–B♭, 54 A–G, E–F) | no slurs | to fix in the truth (user 2026-11-13): add the printed slurs; the pipeline keeps them (18 made-up slurs in the part; other parts may lack printed 2-note slurs too, R65) |
 | Anastasia | 4 | Männer | 65–71 | "(BASS SOLO:)" over a plain treble staff, bar 66 starts C5 | in Männer (treble-8vb) at C3 sounding: two octaves below the print | open: which octave (user checks later) |

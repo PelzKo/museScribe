@@ -52,11 +52,13 @@ omrbench check anastasia                           # validate the workbook
 omrbench transcribe anastasia --songs 1,2 [--run-id ID] [--jobs 2]
 omrbench bench anastasia [--songs 1] [--run ID] [--bench-id ID] [--full]
 python scripts/reassemble.py <show> --from h71 --to NEW [--songs 20] [--combine]   # assembly only, no re-reading
+python scripts/reassemble.py <show> --from h71 --to NEW --publish      # and copy it to results/<show>/<song>/ and all_musescore/
 python scripts/compare_bench.py BASE NEW           # total delta + acceptance rule
+python scripts/error_classes.py ask|table <show> <songs> --run NEW     # truth wrong / not decidable / our error (docs/ERRORS.md)
 python scripts/error_report.py anastasia,ghost --run NEW    # every difference by kind -> results/errors/NEW/
 python scripts/derive_drumkit.py [show]            # drum legend from the truth drum parts; re-run after a new drum truth
 python scripts/pdf_truth_check.py <show> <song> <part>      # vector PDF pitches vs truth
-python scripts/review_song.py <show> <songs> | --open       # compare with the pages, write combined_checked.mscz (docs/REVIEW.md)
+python scripts/review_song.py <show> <songs> | --open       # compare with the pages, write all_musescore/..._aireview.mscz (docs/REVIEW.md)
 python scripts/review_score.py <show> <song>                # hand edits before / after a review, songs with a truth
 omrbench sweep anastasia,ghost --id ID [--engines a,b] [--grid "k=v1,v2"] [--resume | --rebench | --report-only]
 omrbench components layout|ocr <show> --run <run>
@@ -71,7 +73,9 @@ Gotcha: `omrbench transcribe --engine X` overwrites `results/<show>/<song>/`.
 ```
 data/<show>/{show.yaml, songs.xlsx, pdfs/, truth/}   workbook sheet per song, B2 = truth file, column `truth`
                                                      maps output part -> truth part(s)
-results/<show>/<song>/                               latest outputs + combined.mscz (the user reviews these)
+results/<show>/<song>/                               latest outputs + combined.mscz
+results/<show>/all_musescore/                        <number>_<title>.mscz: the newest combined.mscz of every song (the user
+                                                     works here); <number>_<title>_aireview.mscz: the same after review_song.py
 results/<show>/runs/<id>/                            outputs per song, pipeline/<sid>/ work dirs, run.log
 results/<show>/bench/<id>/                           report.md, scores.json, metrics.csv; trend.csv
 results/errors/<id>/                                 errors.md, errors.json
@@ -100,7 +104,7 @@ ocr (EasyOCR / docTR), paddle, llama.cpp + Qwen2.5-VL-7B (table in the archive f
 - Anastasia: 14 full-book PDFs, all scans except the vector `PianoReduction`. Lettered bars count; a cut to a plain
   number keeps the bars between as empty bars; a cut to a lettered bar skips the earlier letters.
 - Ghost: 9 PDFs, born-digital vector pages (fonts `Maestro`, `EngraverFontSet`, `MaestroPercussion`).
-- Workbook rows per song: `time`, `key`, `bars`, `letters`; columns `truth`, `plainArticulation`, `plainText`,
+- Workbook rows per song: `time`, `key`, `bars`, `letters`; columns `truth`, `plainArticulation`, `plainText` (not read any more),
   `unfinished`, `extra`.
 
 Truth songs (12, 174 scored parts, 40 301 notes):

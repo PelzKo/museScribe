@@ -644,9 +644,10 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
     common = int(bars) if bars else max(set(counts), key=counts.count, default=0)   # workbook cells are text
     voters = [p for p, c in zip(parts, counts) if c == common]
     votes: dict[tuple[int, str], int] = {}
-    nbooks = 0
+    nbooks, sets = 0, []
     for b in books:
         mine = set()
+        sets.append(mine)
         for p in [p for p in b if p in voters]:
             ms = p.findall("measure")
             mine |= {(i, mark) for i, m in enumerate(ms) for mark in _barline_marks(m)}
@@ -654,12 +655,12 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
         for k in mine:
             votes[k] = votes.get(k, 0) + 1
     # one printed double barline at a cut stands before its empty bars in some books and after them in others (5B):
-    # it belongs to the last bar before the cut (user 2026-12-25)
+    # it belongs to the last bar before the cut (user 2026-12-25). A book with both has two lines (Ghost 8 bars 125, 126)
     silent = {i for i in range(common) if not any(n.find("rest") is None for p in voters for n in p.findall("measure")[i].iter("note"))}
     doubles = sorted(i for i, mark in votes if mark == "double")
     at = None
     for i in doubles:
-        if at is not None and silent.issuperset(range(at + 1, i + 1)):
+        if at is not None and silent.issuperset(range(at + 1, i + 1)) and not any({(at, "double"), (i, "double")} <= b for b in sets):
             votes[at, "double"] += votes.pop((i, "double"))
             i = at
         at = i
