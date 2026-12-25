@@ -426,6 +426,8 @@ class Pipeline(Engine):
         if not scan and sample.score_type != "drums":
             stats.vector_pitches = VP.place_pitches(plans, pages, sample.pdf)
             stats.vector_bars = VN.place_notes(plans, pages, sample.pdf, D)     # G11
+            if n := VP.clear_empty_bars(plans, pages, sample.pdf, D):
+                LOG.info(f"{n} bar(s) without a drawn note are rests")
             marks = SL.read(sample.pdf, pages, marks=True)
             columns = A.place_marks(plans, marks, pages, stats)
         if not scan and not vocal:

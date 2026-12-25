@@ -3003,7 +3003,8 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
         for gi, g in enumerate(p.system.groups()):
             if gi not in p.chosen:
                 continue
-            if gi in p.system.cue_groups:       # nobody sings it, the truths leave it out; tempo and letters stay
+            if gi in p.system.cue_groups or any(n.find("unpitched") is not None for bar in p.chosen[gi] for n in bar.notes()):
+                # a small staff, or drums (Ghost 16): nobody sings it, the truths leave it out; tempo and letters stay
                 cues += sum(not bar.rest_only for bar in p.chosen[gi])
                 for i, bar in enumerate(p.chosen[gi]):
                     texts.setdefault(pos + i, []).extend(

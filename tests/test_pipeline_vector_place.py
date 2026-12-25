@@ -142,3 +142,16 @@ def test_a_drawn_roll_goes_to_its_note_and_replaces_the_read_ones(monkeypatch):
     assert VP.place_rolls([plan], [], None, 2, drums=True) == 1
     assert [n.findtext("notations/ornaments/tremolo") for n in (a, b)] == ["3", None]
     assert [n.find("notations/tied").get("type") for n in (a, b)] == ["start", "stop"]
+
+
+def test_a_bar_without_a_drawn_note_is_a_rest(monkeypatch):
+    from types import SimpleNamespace as NS
+    st = NS(top=100, bottom=120, interline=5)
+    plan = NS(n=3, xs=[(0, 100), (100, 200), (200, 300)], times=[("3", "4")] * 3,
+              chosen={0: [B.Bar([_words("solo"), _note()], "crop") for _ in range(3)]}, system=NS(groups=lambda: [[st]]))
+    glyphs = [(20, 105, 5, "3", 19), (20, 115, 5, "4", 19), (50, 105, 5, "∑", 19), (150, 135, 6, "œ", 19), (250, 110, 6, "?!", 19)]
+    monkeypatch.setattr(VP, "_pages", lambda *_: [(None, None, 1, glyphs, 19)])
+    monkeypatch.setattr(VP, "_on_page", lambda *_: [plan])
+    assert VP.clear_empty_bars([plan], [], None, 12) == 1
+    assert [b.rest_only for b in plan.chosen[0]] == [True, False, False]        # a head on a ledger line; a glyph we do not know
+    assert plan.chosen[0][0].items[0].tag == "direction"

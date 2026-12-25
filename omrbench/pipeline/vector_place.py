@@ -95,6 +95,32 @@ def place_doubles(plans: list, pages: list, pdf) -> None:
                     plan.chosen[gi][i].barlines = plan.chosen[gi][i].barlines | {mark}
 
 
+# every glyph that is no note: a bar with others (heads, crosses, slashes, one we do not know) is left alone
+NO_NOTE = set("#bn‹&?.>^-˘ﬂ≤≥æ0123456789uU∑Ó·Œ‰≈®ÅpPFfƒπzs")
+
+
+def clear_empty_bars(plans: list, pages: list, pdf, D: int) -> int:
+    """A bar in whose place the page has no glyph that could be a note is a rest (a "3/4" was read as a note and a rest,
+    Ghost 1 Trumpet). Returns the count."""
+    n = 0
+    for _, page, sx, glyphs, _ in _pages(pdf, pages):
+        notes = [((x + w / 2) * sx, y * sx) for x, y, w, c, _ in glyphs if c.strip() and c not in NO_NOTE]
+        for plan in _on_page(plans, page):
+            for gi, g in enumerate(plan.system.groups()):
+                far = 6 * g[0].interline            # ledger lines
+                for i, (l, r) in enumerate(plan.xs):
+                    bar = plan.chosen[gi][i] if gi in plan.chosen else None
+                    if bar is None or bar.rest_only or r <= l or any(
+                            l <= x < r and g[0].top - far < y < g[-1].bottom + far for x, y in notes):
+                        continue
+                    rest = B.rest_bar(bar.staves, B.bar_length(plan.times[i], D), D)
+                    rest.items[0:0] = [e for e in bar.items if e.tag in ("direction", "harmony")]
+                    rest.clefs, rest.key, rest.barlines = bar.clefs, bar.key, bar.barlines
+                    plan.chosen[gi][i] = rest
+                    n += 1
+    return n
+
+
 def place_rolls(plans: list, pages: list, pdf, D: int, drums: bool = False) -> int:
     """The tremolo glyphs (three strokes, centred on the head or its stem) replace the readers' ones, on the nearest note
     of their staff; in a drum book, whose curves nobody else reads, the ties between notes too. Returns the tremolos."""
