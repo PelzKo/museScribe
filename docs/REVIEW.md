@@ -20,6 +20,21 @@ You need `results/<show>/<song>/combined.mscz` (from `omrbench transcribe`), Mus
 | `.../review/oneshot/*.txt`, `*.prompt`, `*.log`, `img/` | the reader's answers, what it was asked, the page images |
 | `.../review/oneshot/usage.jsonl` | tokens and plan percentages of each run |
 
+In `combined_checked.mscz` the notes and rests of the bars to look at are coloured, part by part:
+
+| Colour | Bars | Share of the errors that are left |
+|---|---|---|
+| red | the review changed something | 59 % of them in 9 % of the bars |
+| orange | the bar before and after a red one; in Ghost also bars where the conductor's score has other notes and it is open which print is right | with red: 78 % of them in 16 % of the bars |
+| black | nothing found | 22 % |
+
+(Measured on Anastasia 1-5A and Ghost 5; on songs 1 and 2, which were not used for tuning, 66 % of the errors in 19 % of
+the bars.) The report lists the same bars per part ("Look at"). To get everything black again when you are done:
+
+```bash
+python scripts/review_tool.py uncolour results/anastasia/8/combined_checked.mscz anastasia-8.mscz
+```
+
 `combined.mscz` is never changed. If you edited `combined_checked.mscz` and run the review again, your file is kept
 as `combined_checked.<date>-<time>.mscz`.
 
@@ -32,7 +47,7 @@ as `combined_checked.<date>-<time>.mscz`.
 | `--reader claude` | Claude reads instead of Codex |
 | `--fallback none` | do not use Claude for pages Codex failed on |
 | `--wait` | when the ChatGPT 5-hour window is full, sleep until it resets, then go on |
-| `--apply` | no calls: build the score again from the saved answers, for example after deleting a wrong line in a `.txt` |
+| `--apply` | no calls: build the score again from the saved answers, for example after deleting a wrong line in a `.txt`; without a saved answer nothing is written |
 | `--fresh` | ask again although there is an answer |
 | `--effort medium` | less thinking per call (default for Codex `high`, for Claude `medium`) |
 | `--tag NAME` | keep everything in `review/oneshot-NAME/` (experiments) |

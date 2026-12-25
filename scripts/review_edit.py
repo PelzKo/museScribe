@@ -23,6 +23,7 @@ import yaml
 from lxml import etree
 
 KIT_FILE = Path(__file__).resolve().parent.parent / "drumkit.yaml"
+CHECK = (210, 0, 0), (235, 120, 0)      # check bars of a review: changed by it (red), beside those or doubtful (orange)
 HEADS = {"x": "cross", "circle-x": "xcircle"}
 DUR = {"breve": F(2), "whole": F(1), "half": F(1, 2), "quarter": F(1, 4), "eighth": F(1, 8), "16th": F(1, 16),
        "32nd": F(1, 32), "64th": F(1, 64), "128th": F(1, 128)}
@@ -481,6 +482,23 @@ def drop_orphans(score, sid, kind):
             s.getparent().remove(s)
             gone += 1
     return gone
+
+
+def colour(score, sid, b, rgb):
+    """Notes and rests of a bar in a colour (r, g, b)."""
+    for el in bar(score, sid, b).iter("Note", "Rest"):
+        for old in el.findall("color"):
+            el.remove(old)
+        E(el, "color", dict(zip("rgba", map(str, (*rgb, 255)))))
+
+
+def uncolour(score, colours):
+    """Take these colours off again, every other colour stays. Returns the number of notes and rests."""
+    marks = [c for c in score.iter("color") if c.getparent().tag in ("Note", "Rest")
+             and tuple(int(c.get(k, 0)) for k in "rgb") in colours]
+    for c in marks:
+        c.getparent().remove(c)
+    return len(marks)
 
 
 def add_fermata(score, sid, b, pos, sub="fermataAbove"):

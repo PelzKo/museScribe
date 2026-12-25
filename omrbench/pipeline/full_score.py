@@ -421,25 +421,31 @@ def _sequence(chords: list[Chord], length: F) -> list[tuple] | None:
     return out
 
 
-def place_notes(plans: list, score: dict, D: int) -> tuple[set, int]:
+def place_notes(plans: list, score: dict, D: int) -> tuple[set, set]:
     """The staff bars of a part book whose notes differ from the full score's get the score's (after align_bars:
-    output bar j is bar j + 1). Where only the score rests, the book's notes stay. Returns the changed bars as (plan index, group, bar) and how many are left differing."""
+    output bar j is bar j + 1). Where only the score rests, the book's notes stay. Drum bars are only compared, by onsets. Returns the changed bars as (plan index, group, bar)
+    and the output bars (from 1) to check by eye: the score differs and was not taken, or could not be read."""
     track: list[tuple] = []
     for k, plan in enumerate(plans):
         groups = [gi for gi in plan.chosen if plan.system.piano_group in (None, gi)]
         if len(groups) != 1:
-            return set(), 0     # several staves beside each other: which one is the score's is open
+            return set(), set()     # several staves beside each other: which one is the score's is open
         track += [(bar, len(plan.system.groups()[groups[0]]), t, (k, groups[0], i))
                   for i, (bar, t) in enumerate(zip(plan.chosen[groups[0]], plan.times))]
-    changed, left = set(), 0
+    changed, doubt = set(), set()
     for j, (bar, staves, time, where) in enumerate(track):
         length = B.bar_length(time, D)
         for staff in range(1, staves + 1):
-            chords = score.get((j + 1, staff))
-            if chords is None or chords == "slash" or not length:
-                continue
+            chords = score.get((j + 1, staff), "slash")
             old = VP._staff_notes(bar, staff)
-            if any(n.find("pitch") is None or n.findtext("notehead") == "slash" for _, n in old):
+            if chords == "slash" or not length or any(n.findtext("notehead") == "slash" for _, n in old):
+                continue
+            if chords is None:
+                doubt.add(j + 1)
+                continue
+            if any(n.find("pitch") is None for _, n in old):
+                if {F(on, D) for on, _ in old} != {c.onset for c in chords if c.notes}:
+                    doubt.add(j + 1)
                 continue
             have = Counter((F(on, D), *VP._pitch(n), F(int(n.findtext("duration", "0")), D)) for on, n in old)
             want = Counter((c.onset, s, o, a, c.value) for c in chords for s, o, a, _ in c.notes)
@@ -447,8 +453,8 @@ def place_notes(plans: list, score: dict, D: int) -> tuple[set, int]:
                 continue
             evs = _sequence(chords, F(length, D)) if want else None
             if evs is None or any((dur * D).denominator != 1 for dur, *_ in evs):
-                left += 1
+                doubt.add(j + 1)
                 continue
             VN.rebuild(bar, staff, evs, D)
             changed.add(where)
-    return changed, left
+    return changed, doubt

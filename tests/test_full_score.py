@@ -63,7 +63,7 @@ def test_the_scores_notes_replace_a_bar_that_differs_and_keep_its_marks():
     plan, bar = plan_of(note("C", 1, tail=slur) + note("D", 1) + mark + grace + note("E", 2))
     score = {(1, 1): [chord(0, 1, ("C", 4)), chord(1, 1, ("D", 4)), chord(2, F(1, 3), ("F", 4)),
                       chord(2 + F(1, 3), F(1, 3), ("F", 4)), chord(2 + F(2, 3), F(1, 3), ("F", 4))]}
-    assert FS.place_notes([plan], score, D) == ({(0, 0, 0)}, 0)
+    assert FS.place_notes([plan], score, D) == ({(0, 0, 0)}, set())
     assert read(bar) == [(0, "C", 1), (1, "D", 1), (2, "F", F(1, 3)), (2 + F(1, 3), "F", F(1, 3)),
                          (2 + F(2, 3), "F", F(1, 3))]
     assert sum(B.voice_lengths(bar).values()) == 4 * D                  # a rest fills beat 4
@@ -74,9 +74,9 @@ def test_the_scores_notes_replace_a_bar_that_differs_and_keep_its_marks():
 
 
 def test_the_book_wins_where_the_score_rests_or_is_an_octave_off():
-    for chords in ([], [chord(0, 4, ("C", 5))], "slash", None):
+    for chords, doubt in ([], {1}), ([chord(0, 4, ("C", 5))], set()), ("slash", set()), (None, {1}):
         plan, bar = plan_of(note("C", 4))
-        assert FS.place_notes([plan], {(1, 1): chords}, D)[0] == set()
+        assert FS.place_notes([plan], {(1, 1): chords}, D) == (set(), doubt)
         assert read(bar) == [(0, "C", 4)]
 
 

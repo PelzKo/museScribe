@@ -39,6 +39,7 @@ import yaml
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import plan_usage as U  # noqa: E402
 import review_apply as A  # noqa: E402
+import review_edit as E  # noqa: E402
 import review_image as I  # noqa: E402
 import review_lint as L  # noqa: E402
 import review_tool as T  # noqa: E402
@@ -487,7 +488,31 @@ def show_bars(bars):
     return ", ".join(f"{a}-{z}" if a != z else str(a) for a, z in runs)
 
 
-def report(title, books, jobs, failed, done, refused, findings, cost):
+def to_check(books, done):
+    """{part (first staff id): (bars the review changed, the bars beside them and those the pipeline doubts)}.
+    Measured on the songs with a truth: 16 % of the bars, 78 % of the edits that are left."""
+    out = {}
+    for b in books:
+        for s in b.staves:
+            red = {o["b"] for o in done if o["s"] in s.ids}
+            near = {n + d for n in red for d in (-1, 1) if n + d > 0} | {r["bar"] for r in b.index if r.get("check")}
+            out[s.ids[0]] = red, near - red
+    return out
+
+
+def colour_bars(mscx, books, bars):
+    tree, score = E.load(str(mscx))
+    for s in (s for b in books for s in b.staves):
+        for rgb, some in zip(E.CHECK, bars[s.ids[0]]):
+            for sid in s.ids:
+                last = len(E.staff(score, sid).findall("Measure"))
+                for n in some:
+                    if n <= last:
+                        E.colour(score, sid, n, rgb)
+    E.save(tree, str(mscx))
+
+
+def report(title, books, jobs, failed, done, refused, findings, cost, bars):
     """Markdown, part by part in score order."""
     lines = [f"# {title}", "", *cost, ""]
     if failed:
@@ -513,6 +538,9 @@ def report(title, books, jobs, failed, done, refused, findings, cost):
         for o in mine:
             kinds.setdefault(o["k"], []).append(o["b"])
         lines.append("- Changed: " + ("; ".join(f"{k} in bars {show_bars(v)}" for k, v in kinds.items()) or "nothing"))
+        red, near = bars[s.ids[0]]
+        if red or near:
+            lines.append(f"- Look at: {show_bars(red) or 'none'} (red); {show_bars(near) or 'none'} (orange)")
         if found := [x for i in s.ids for x in findings.get(i, [])]:
             lines += ["- Still odd by the rules (`review_lint.py`):", *(f"  - bar {x}" for x in found)]
         lines.append("")
@@ -608,11 +636,14 @@ def review(proj, song, args, results):
         safe_fixes(mscx, plain)
         jobs = make_jobs(books, mscx, out, proj.name, song.id, sheet.get("letters"), lint(mscx, plain))
         todo = [] if args.apply else [j for j in jobs if args.fresh or not j.answered()]
-        print(f"{proj.name} {song.id}: {len(jobs)} calls, {len(jobs) - len(todo)} answered before", flush=True)
+        print(f"{proj.name} {song.id}: {len(jobs)} calls, {sum(j.answered() for j in jobs)} answered before", flush=True)
         before = U.both()
         failed = read_pages(todo, args) if todo else []
         after = U.both() if todo else before
         have = [j for j in jobs if j.stem.with_suffix(".txt").exists() and j not in failed]
+        if not have:
+            print(f"  no answers in {out}: nothing written")
+            return False
         if stale := [j for j in have if not j.answered()]:
             print(f"  {len(stale)} answers belong to an older score or prompt; read these again without --apply: "
                   + "; ".join(f"{j.book.part.name} {j.where}" for j in stale))
@@ -620,11 +651,14 @@ def review(proj, song, args, results):
         ops, refused = collect(have)
         done, bad = A.apply_checked(base / "base", base / "work", ops)
         safe_fixes(base / "work" / "combined.mscx", plain)
+        bars = to_check(books, done)
+        findings = lint(base / "work" / "combined.mscx", plain)
+        colour_bars(base / "work" / "combined.mscx", books, bars)
         target = out / "combined_checked.mscz" if args.tag else folder / "combined_checked.mscz"
         save_checked(base / "work", target, out / "checked.sha256")
         cost = cost_lines(tokens(have), before if todo else {}, after)
         text = report(f"Review of {proj.name.capitalize()} {song.id}, {song.title}", books, have, failed, done,
-                      refused + bad, lint(base / "work" / "combined.mscx", plain), cost)
+                      refused + bad, findings, cost, bars)
         (out / "report.md").write_text(text)
         (out / "refused.json").write_text(json.dumps(refused + bad, ensure_ascii=False, indent=1))
         if todo:

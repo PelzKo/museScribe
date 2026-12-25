@@ -510,16 +510,17 @@ class Pipeline(Engine):
             A.trim_to_song_bars(plans, int(sample.meta["song_bars"]), stats, LOG)
         if song_time:
             A.apply_song_time(plans, song_time, D, stats)
+        doubt: set = set()
         if repairs and not scan:
             A.apply_repeats(plans, SL.read_all_repeats(sample.pdf, pages), stats)
-            if (fs := sample.meta.get("full_score")) and song_time and sample.score_type != "drums":
+            if (fs := sample.meta.get("full_score")) and song_time:
                 n = sum(p.n for p in plans)
-                changed, left = FS.place_notes(plans, FS.for_book(
+                changed, doubt = FS.place_notes(plans, FS.for_book(
                     fs["cfg"], sample.dir, fs["song"], fs["book"], A.song_positions(song_time, stats.letters, stats.pickup, n),
                     self.song_key(sample, stats, n), stats.pickup), D)
                 if changed:         # the printed marks and curves of these bars onto the new notes
                     A.place_marks(plans, SL.read(sample.pdf, pages, marks=True), pages, stats, only=changed)
-                LOG.info(f"full score: {len(changed)} bar(s) take its notes, {left} more differ from it")
+                LOG.info(f"full score: {len(changed)} bar(s) take its notes, to check: {sorted(doubt) or 'none'}")
         beam = bool(self.cfg.get("auto_beam", True))
         max_wedge = int(self.cfg.get("max_wedge_bars", 2))
         double_end = A.ends_double(plans, pages)
@@ -601,7 +602,7 @@ class Pipeline(Engine):
         self.last_plans = plans
         if workdir:
             # shortcut: one bars.json per work dir, a later reassembly overwrites it; per-run copies if runs differ
-            (workdir / "bars.json").write_text(json.dumps(A.bar_index(plans, pages)))
+            (workdir / "bars.json").write_text(json.dumps(A.bar_index(plans, pages, doubt)))
         summary = {**stats.to_dict(), "divisions": D,
                    "systems_bars": [p.n for p in plans],
                    "instruments": [i["name"] for i in instruments],
