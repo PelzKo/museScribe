@@ -63,6 +63,32 @@ def test_slashes_without_stems_share_the_bar():
     assert [e[1] for e in VN.read_bar(chord + beats[1:3], [], beats, [_up(5, 105), _up(20, 105)], [], TOP, SP, F(4))] == [1] * 4
 
 
+def test_dots_that_lengthen_and_dots_that_do_not():
+    second = [_head(10, 110), _head(16, 112.5)]
+    dots = [(24, 107.5, 2, ".", 20), (24, 112.5, 2, ".", 20)]
+    assert VN.value_dots(second + dots, second, TOP, SP) == dots                  # the dots of a second
+    assert VN.value_dots(second + [(80, *d[1:]) for d in dots], second, TOP, SP) == []       # of a repeat barline
+    assert VN.value_dots([_head(16, 110)] + dots, [_head(16, 110)], TOP, SP) == []           # close behind the last slash
+    assert VN.value_dots([_head(10), (12, 120, 2, ".", 20)], [_head(10)], TOP, SP) == []     # staccato
+
+
+def test_a_triplet_a_held_note_and_a_voice_without_its_rests():
+    heads = [_head(x, 105) for x in (10, 20, 30, 50, 70, 90)]
+    glyphs = heads + [(h[0] + 6, 88, 5, "j", 20) for h in heads[:3]]
+    stems = [_up(h[0], 105) for h in heads]
+    assert VN.read_bar(heads, [], glyphs, stems, [], TOP, SP, F(4)) is None
+    evs = VN.read_bar(heads, [], glyphs, stems, [], TOP, SP, F(4), [22])
+    assert [e[1] for e in evs] == [F(1, 3)] * 3 + [1] * 3
+    held, late = _head(10, 120, "w"), _head(70, 118)
+    evs = VN.read_bar(heads[3:] + [held], [], heads, stems, [], TOP, SP, F(4))
+    assert evs is None                                      # the upper voice has three quarters only
+    four = [_head(x, 105) for x in (10, 30, 50, 70)]
+    evs = VN.read_bar(four + [held], [], four, [_up(h[0], 105) for h in four], [], TOP, SP, F(4))
+    assert sorted((e[2], e[1]) for e in evs) == [(1, 1)] * 4 + [(2, 4)] or sorted((e[2], e[1]) for e in evs) == [(1, 4)] + [(2, 1)] * 4
+    evs = VN.read_bar(four + [late], [], four, [_up(h[0], 105) for h in four] + [(70, 118, 135)], [], TOP, SP, F(4))
+    assert [(e[1], bool(e[3])) for e in evs if e[2] == 2] == [(2, False), (1, False), (1, True)]      # rests nobody printed
+
+
 def test_the_box_of_a_long_tie_reaches_away_from_the_head():
     head = _head(50, 110)
     assert VN.tied(head, [(0, 49, 111, 122)], SP) and not VN.tied(head, [(0, 49, 111, 130)], SP)

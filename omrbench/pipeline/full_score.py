@@ -109,10 +109,20 @@ def _page(p) -> dict:
 
 
 def _near(page: dict, ids) -> dict[int, list]:
-    """The glyphs of each of these staves."""
-    near = defaultdict(list)
-    for g in page["glyphs"]:
-        if _off(page["staves"][i := _owner(g, page["staves"], ids, page["ledgers"])], g[1]) < 75:
+    """The glyphs of each of these staves; accidentals, dots and flags go with their head (20 PianoReduction 132: Db1)."""
+    near, staves = defaultdict(list), page["staves"]
+    owner = [_owner(g, staves, ids, page["ledgers"]) for g in page["glyphs"]]
+    far = [(g, i) for g, i in zip(page["glyphs"], owner) if _head(g) and _off(staves[i], g[1])]
+    for g, i in zip(page["glyphs"], owner):
+        if g[3] in VP.ACCIDENTALS or g[3] == "." or g[3] in VN.FLAGS:
+            sp = (staves[i][4] - staves[i][0]) / 4
+            for h, k in far:
+                dx, dy = g[0] - h[0], abs(g[1] - h[1])
+                if (-3.3 * sp < dx < 0 and dy < .3 * sp if g[3] in VP.ACCIDENTALS else
+                        h[2] - .5 <= dx <= h[2] + 1.8 * sp and dy <= .7 * sp if g[3] == "." else -1 <= dx <= h[2] + 1 and dy < 4 * sp):
+                    i = k
+                    break
+        if _off(staves[i], g[1]) < 75:
             near[i].append(g)
     return near
 
@@ -191,10 +201,7 @@ def _events(here, st, sy, length) -> list[tuple] | None:
     heads = [g for g in here if _head(g)]
     size = .9 * max(h[4] for h in heads)
 
-    dots = [d for d in here if d[3] == "." and not any(     # staccato dots stand centred over or under a head
-        abs(d[0] + d[2] / 2 - h[0] - h[2] / 2) < .3 * h[2] for h in heads)]
-    dots = [d for d in dots if not any(abs(d[0] - o[0]) < .5 and abs(abs(d[1] - o[1]) - sp) < .2 * sp and
-                                       abs(d[1] + o[1] - st[0] - st[4]) < .4 * sp for o in dots)]     # ":" of a repeat barline
+    dots = VN.value_dots(here, heads, st[0], sp)
 
     def dotted(g, reach: float, rise: float) -> bool:
         end = g[0] + g[2]
@@ -226,80 +233,6 @@ def _events(here, st, sy, length) -> list[tuple] | None:
         dur = (VN.RESTS[g[3]] or length) * (F(3, 2) if dotted(g, 1.5, 1.5) else 1)
         out.append((g[0], dur, 1 if g[1] <= st[0] + 2 * sp else 2, [], g[2]))
     return sorted(out, key=lambda e: e[0])
-
-
-def _triplets(evs, threes) -> list[tuple]:
-    """The run of values around each printed 3 at two thirds."""
-    evs = list(evs)
-    for x in threes:
-        best = None
-        for i in range(len(evs)):
-            total = F(0)
-            for j in range(i, min(i + 6, len(evs))):
-                total += evs[j][1]
-                if j > i and total in (F(3), F(3, 2), F(3, 4)) and evs[i][0] - 4 <= x <= evs[j][0] + 8:
-                    cost = abs((evs[i][0] + evs[j][0]) / 2 - x) + 3 * (j - i != 2)
-                    if best is None or cost < best[0]:
-                        best = cost, i, j
-        for k in range(best[1], best[2] + 1) if best else ():
-            evs[k] = (evs[k][0], evs[k][1] * F(2, 3), *evs[k][2:])
-    return evs
-
-
-def _by_values(evs, length) -> list[tuple] | None:
-    """[(onset, event)] when the values fill the bar: one voice, or stems up and stems down each. A note held for the
-    whole bar stands beside them; a voice without its rests takes its onsets from the other, full one."""
-    held = [e for e in evs if e[1] == length]
-    evs = [e for e in evs if e[1] != length]
-
-    def run(some):
-        out, at = [], F(0)
-        for e in some:
-            out.append((at, e))
-            at += e[1]
-        return out
-    if all(b[0] - a[0] >= .8 * a[4] for a, b in zip(evs, evs[1:])) and sum(e[1] for e in evs) in (0, length):
-        got = run(evs)
-    else:
-        voices = [[e for e in evs if e[2] == v] for v in (1, 2)]
-        full = [v for v in voices if sum(e[1] for e in v) == length]
-        if not full or sum(map(len, voices)) < len(evs):
-            return None
-        got = [t for v in full for t in run(v)]
-        if len(full) == 1 and len(full[0]) < len(evs):
-            other = next(v for v in voices if v is not full[0])
-            more = _by_columns(other, {on: e[0] for on, e in got}, length)
-            if more is None:
-                return None
-            got += more
-    return sorted(got + [(F(0), e) for e in held], key=lambda t: t[1][0])
-
-
-def _by_columns(evs, columns: dict, length) -> list[tuple] | None:
-    """Onsets from the columns of the other staves, between them from the values in the same voice; None when they
-    contradict the order on the page or overlap."""
-    on = [min(((abs(x - e[0]), o) for o, x in columns.items() if abs(x - e[0]) < .75 * e[4]), default=(0, None))[1]
-          for e in evs]
-    for _ in range(2):
-        for i, e in enumerate(evs):
-            if on[i] is not None:
-                continue
-            before = next((k for k in range(i - 1, -1, -1) if evs[k][2] == e[2] or not evs[k][2] or not e[2]), None)
-            after = next((k for k in range(i + 1, len(evs)) if evs[k][2] == e[2]), None)
-            if before is not None and on[before] is not None:
-                on[i] = on[before] + evs[before][1]
-            elif after is not None and on[after] is not None:
-                on[i] = on[after] - e[1]
-    if None in on or any(o < 0 or o + e[1] > length for o, e in zip(on, evs)):
-        return None
-    for (a, e), (b, f) in zip(zip(on, evs), zip(on[1:], evs[1:])):
-        if b < a or b == a and f[0] - e[0] > 1.6 * e[4]:
-            return None
-    for v in (1, 2):
-        mine = [(o, e[1]) for o, e in zip(on, evs) if e[2] == v]
-        if any(a + d > b for (a, d), (b, _) in zip(mine, mine[1:])):
-            return None
-    return list(zip(on, evs))
 
 
 def _chords(placed, staff, here, key: int, curves, tail: dict | None) -> tuple[list[Chord] | None, dict | None]:
@@ -357,17 +290,17 @@ def _read_bar(sy: dict, l: float, r: float, length: F, key, small, tails: dict) 
             if chars & set(OTHER_HEADS) or (evs := _events(here, st, sy, length)) is None:
                 continue
             own = [w[0] for w in threes if st[0] - 30 < w[1] < st[4] + 35]
-            evs, plain = _triplets(evs, own), evs
-            placed = _by_values(evs, length)
+            evs, plain = VN.triplets(evs, own), evs
+            placed = VN.by_values(evs, length)
             if not placed and len(threes) > len(own):       # the 3 is printed on another staff only
-                placed = _by_values(_triplets(plain, sorted({round(w[0] / 9) * 9 for w in threes})), length)
+                placed = VN.by_values(VN.triplets(plain, sorted({round(w[0] / 9) * 9 for w in threes})), length)
             if placed:
                 got[book, no] = staff, here, placed
             else:
                 left[book, no] = staff, here, evs
     for book, no in [q for q in left if q[1] == 1 and (q[0], 2) in left]:       # beams across the two staves of a piano
         both = sorted([(*e, k) for k in (1, 2) for e in left[book, k][2]], key=lambda e: e[0])
-        if placed := _by_values(both, length):
+        if placed := VN.by_values(both, length):
             for k in (1, 2):
                 staff, here, _ = left.pop((book, k))
                 got[book, k] = staff, here, [(on, e[:5]) for on, e in placed if e[5] == k]
@@ -377,7 +310,7 @@ def _read_bar(sy: dict, l: float, r: float, length: F, key, small, tails: dict) 
                 columns[on].append(e[0])
     middle = {on: sorted(v)[len(v) // 2] for on, v in columns.items()}
     for q, (staff, here, evs) in left.items():
-        if middle and (placed := _by_columns(evs, middle, length)):
+        if middle and (placed := VN.by_columns(evs, middle, length)):
             got[q] = staff, here, placed
     for q, (staff, here, placed) in got.items():
         fifths = key(staff, (l + r) / 2)

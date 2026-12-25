@@ -60,19 +60,106 @@ def _beams_at(shapes, x: float, end: float, up: bool, sp: float) -> int:
     return sum(1 for a, b in zip([-1e9] + ys, ys) if b - a > 0.4 * sp)
 
 
-def read_bar(heads, rests, glyphs, stems, shapes, top: float, sp: float, length: F) -> list[tuple] | None:
-    """(x, duration, voice, heads) of every chord and rest of a staff bar in order, or None when they do not
-    fill `length` quarters, as one voice or as two (stems up / down)."""
+def triplets(evs, threes) -> list[tuple]:
+    """The run of values around each printed 3 at two thirds."""
+    evs = list(evs)
+    for x in threes:
+        best = None
+        for i in range(len(evs)):
+            total = F(0)
+            for j in range(i, min(i + 6, len(evs))):
+                total += evs[j][1]
+                if j > i and total in (F(3), F(3, 2), F(3, 4)) and evs[i][0] - 4 <= x <= evs[j][0] + 8:
+                    cost = abs((evs[i][0] + evs[j][0]) / 2 - x) + 3 * (j - i != 2)
+                    if best is None or cost < best[0]:
+                        best = cost, i, j
+        for k in range(best[1], best[2] + 1) if best else ():
+            evs[k] = (evs[k][0], evs[k][1] * F(2, 3), *evs[k][2:])
+    return evs
+
+
+def by_values(evs, length) -> list[tuple] | None:
+    """[(onset, event)] when the values fill the bar: one voice, or stems up and stems down each. A note held for the
+    whole bar stands beside them; a voice without its rests takes its onsets from the other, full one."""
+    held = [e for e in evs if e[1] == length]
+    evs = [e for e in evs if e[1] != length]
+
+    def run(some):
+        out, at = [], F(0)
+        for e in some:
+            out.append((at, e))
+            at += e[1]
+        return out
+    if all(b[0] - a[0] >= .8 * a[4] for a, b in zip(evs, evs[1:])) and sum(e[1] for e in evs) in (0, length):
+        got = run(evs)
+    else:
+        voices = [[e for e in evs if e[2] == v] for v in (1, 2)]
+        full = [v for v in voices if sum(e[1] for e in v) == length]
+        if not full or sum(map(len, voices)) < len(evs):
+            return None
+        got = [t for v in full for t in run(v)]
+        if len(full) == 1 and len(full[0]) < len(evs):
+            other = next(v for v in voices if v is not full[0])
+            more = by_columns(other, {on: e[0] for on, e in got}, length)
+            if more is None:
+                return None
+            got += more
+    return sorted(got + [(F(0), e) for e in held], key=lambda t: t[1][0])
+
+
+def by_columns(evs, columns: dict, length) -> list[tuple] | None:
+    """Onsets from the columns of the other staves, between them from the values in the same voice; None when they
+    contradict the order on the page or overlap."""
+    on = [min(((abs(x - e[0]), o) for o, x in columns.items() if abs(x - e[0]) < .75 * e[4]), default=(0, None))[1]
+          for e in evs]
+    for _ in range(2):
+        for i, e in enumerate(evs):
+            if on[i] is not None:
+                continue
+            before = next((k for k in range(i - 1, -1, -1) if evs[k][2] == e[2] or not evs[k][2] or not e[2]), None)
+            after = next((k for k in range(i + 1, len(evs)) if evs[k][2] == e[2]), None)
+            if before is not None and on[before] is not None:
+                on[i] = on[before] + evs[before][1]
+            elif after is not None and on[after] is not None:
+                on[i] = on[after] - e[1]
+    if None in on or any(o < 0 or o + e[1] > length for o, e in zip(on, evs)):
+        return None
+    for (a, e), (b, f) in zip(zip(on, evs), zip(on[1:], evs[1:])):
+        if b < a or b == a and f[0] - e[0] > 1.6 * e[4]:
+            return None
+    for v in (1, 2):
+        mine = [(o, e[1]) for o, e in zip(on, evs) if e[2] == v]
+        if any(a + d > b for (a, d), (b, _) in zip(mine, mine[1:])):
+            return None
+    return list(zip(on, evs))
+
+
+def value_dots(glyphs, heads, top: float, sp: float) -> list:
+    """The dots that lengthen: not the staccato dots centred over or under a head, not the ":" of a repeat barline (a pair
+    around the middle line, unless two heads stand before it: the second of 12 PianoReduction 81)."""
+    dots = [d for d in glyphs if d[3] == "." and not any(abs(d[0] + d[2] / 2 - h[0] - h[2] / 2) < 0.3 * h[2] for h in heads)]
+
+    def before(d) -> set:
+        return {h[:2] for h in heads if -0.5 <= d[0] - h[0] - h[2] <= 1.8 * sp and abs(d[1] - h[1]) <= 0.7 * sp}
+
+    return [d for d in dots if not any(
+        abs(d[0] - o[0]) < 0.5 and abs(abs(d[1] - o[1]) - sp) < 0.2 * sp and abs(d[1] + o[1] - 2 * top - 4 * sp) < 0.4 * sp
+        and len(before(d) | before(o)) < 2 for o in dots)]
+
+
+def read_bar(heads, rests, glyphs, stems, shapes, top: float, sp: float, length: F, threes=()) -> list[tuple] | None:
+    """(x, duration, voice, heads) of every chord and rest of a staff bar in order, every voice from the bar start without
+    a gap, or None when they do not fill `length` quarters (see by_values). threes: x of the printed 3 of triplets."""
+    dots = value_dots(glyphs, heads, top, sp)
+
     def dotted(g, reach: float, rise: float) -> bool:
         right = g[0] + g[2]
-        return any(d[3] == "." and right - 0.5 <= d[0] <= right + reach * sp and abs(d[1] - g[1]) <= rise * sp for d in glyphs)
+        return any(right - 0.5 <= d[0] <= right + reach * sp and abs(d[1] - g[1]) <= rise * sp for d in dots)
 
-    # ":" of a repeat barline
-    glyphs = [g for g in glyphs if g[3] != "." or not any(o[3] == "." and abs(o[0] - g[0]) < 0.5 and abs(abs(o[1] - g[1]) - sp)
-                                                          < 0.2 * sp and abs(o[1] + g[1] - 2 * top - 4 * sp) < 0.4 * sp for o in glyphs)]
     groups: dict = {}
     for h in heads:
-        stem = ("beat" if h[3] == "’" else "whole", round(h[0]))
+        stem = ("beat", h[0]) if h[3] == "’" else next(         # the heads of a second stand beside each other
+            (s for s in groups if s[0] == "whole" and abs(s[1] - h[0]) < 1.4 * h[2]), ("whole", h[0]))
         if h[3] not in WHOLE:
             reach = (1.3 if h[3] in SLASHES else 0.6) * sp         # the stem of a slash starts at its end
             near = [s for s in stems if h[0] - 1 <= s[0] <= h[0] + h[2] + 1 and s[1] - reach <= h[1] <= s[2] + reach]
@@ -101,12 +188,33 @@ def read_bar(heads, rests, glyphs, stems, shapes, top: float, sp: float, length:
     if len(plain) == 1 and sum(e[1] for e in evs) == length - 1:
         k = plain[0]            # a cross looks the same as a quarter and as a half (18 Utility)
         evs[k] = (evs[k][0], F(2), *evs[k][2:])
-    clash = any(b[0] - a[0] < 0.8 * a[4] for a, b in zip(evs, evs[1:]))
-    if not clash and sum(e[1] for e in evs) == length:
-        return [(x, dur, 1, hs) for x, dur, _, hs, _ in evs]
-    if all(e[2] for e in evs) and all(sum(e[1] for e in evs if e[2] == v) == length for v in (1, 2)):
-        return [e[:4] for e in evs]
-    return None
+    placed = by_values(evs, length) or threes and by_values(triplets(evs, threes), length)
+    return without_gaps(placed, length) if placed else None
+
+
+def without_gaps(placed: list[tuple], length: F) -> list[tuple] | None:
+    """[(onset, event)] -> (x, duration, voice, heads) by x: no two of a voice overlap, and rests fill the gaps."""
+    two = any(a[0] + a[1][1] > b[0] for a, b in zip(placed, placed[1:]))
+    voices: dict[int, list] = {}
+    for on, e in sorted(placed, key=lambda t: (not t[1][3], t[0], t[1][0])):        # the notes first, then the rests
+        voice = next(v for v in ((e[2] or 1) if two else 1, *range(1, 99))
+                     if not any(on < b + f[1] and b < on + e[1] for b, f in voices.get(v, ())))
+        voices.setdefault(voice, []).append((on, e))
+    out = []
+    for v, mine in voices.items():
+        at, x = F(0), 0
+        for on, e in sorted(mine, key=lambda t: t[0]) + [(length, None)]:
+            gap = on - at
+            while gap > 0:
+                rest = max((q for q in TYPES if q <= gap), default=None)
+                if rest is None:
+                    return None
+                out.append((x, rest, v, []))
+                gap -= rest
+            if e:
+                out.append((e[0], e[1], v, e[3]))
+                at, x = on + e[1], e[0]
+    return sorted(out, key=lambda e: e[0])
 
 
 def tied(h, curves, sp: float) -> bool:
@@ -238,30 +346,34 @@ def rebuild(bar: B.Bar, staff: int, evs: list[tuple], D: int) -> None:
 
 def place_notes(plans: list, pages: list, pdf, D: int) -> int:
     """Rebuild the staff bars of two-staff groups the readers got wrong (see the module doc). Returns the count."""
+    from .full_score import _near, _page
     n, tails = 0, {}        # tails: (line, staff) -> diatonic number -> alter of the last chord before
     for p, page, sx, glyphs, full in VP._pages(pdf, pages):
-        hlines, _, stems, _, curves = SL._drawings(p)
-        staves, shapes, by_staff = SL._staves(hlines), _beam_shapes(p), {}
-        for g in sorted(glyphs) if staves else ():
-            k = min(range(len(staves)), key=lambda k: max(staves[k][0] - g[1], g[1] - staves[k][4], 0))
-            by_staff.setdefault(k, []).append(g)
+        drawn = {**_page(p), "glyphs": [(*g, VP.FONT) for g in sorted(glyphs)]}
+        staves, stems, shapes, curves = (drawn[k] for k in ("staves", "stems", "shapes", "curves"))
+        by_staff = _near(drawn, range(len(staves))) if staves else {}
         for plan in sorted(VP._on_page(plans, page), key=lambda q: q.system.top):
             for gi, bars in plan.chosen.items():
                 group = plan.system.groups()[gi]
-                if len(group) > 2 or plan.system.piano_group not in (None, gi):
+                vocal = plan.system.piano_group not in (None, gi)
+                if len(group) > 2 or vocal and gi in plan.system.cue_groups:
                     continue
                 for staff, st in enumerate(group, 1):
                     k = next((k for k, v in enumerate(staves) if abs(v[0] * sx - st.top) < st.interline), None)
                     if k is None:
                         continue
                     line = (plan.system.logical[gi], staff)
-                    done, tails[line] = _staff_bars(plan, bars, staff, by_staff.get(k, []), staves[k], sx, full,
-                                                    stems, shapes, curves, tails.get(line, {}), D, len(group) == 1)
+                    threes = [w[0] for w in drawn["words"] if w[2] == "3" and staves[k][0] - 30 < w[1] < staves[k][4] + 35]
+                    done, tails[line] = _staff_bars(plan, bars, staff, by_staff.get(k, []), staves[k], sx, full, threes,
+                                                    stems, shapes, curves, tails.get(line, {}), D, len(group) == 1 and not vocal)
+                    for (l, r), bar in zip(plan.xs, bars) if vocal else ():
+                        if clef := [g for g in sorted(by_staff.get(k, [])) if g[3] in VP.TOP_LINE and g[0] * sx < (l + r) / 2]:
+                            bar.low = clef[-1][3] == "V"        # Audiveris and homr guess the 8 (12: Molly 251-255)
                     n += done
     return n
 
 
-def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curves, prev: dict, D: int,
+def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, threes, stems, shapes, curves, prev: dict, D: int,
                 single: bool = False) -> tuple[int, dict]:
     top, sp = lines[0], (lines[4] - lines[0]) / 4
     full = max((g[4] for g in glyphs if g[3] in HEADS), default=full)       # a piano staff can be small as a whole
@@ -279,12 +391,16 @@ def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curve
         if single and not any(h[3] == "¿" for h in heads) and (not any(h[3] in SLASHES for h in heads) or any(
                 n.findtext("notehead") == "slash" for n in bar.notes())):
             continue
-        evs = read_bar(heads, rests, here, stems, shapes, top, sp, F(length, D)) if heads and length else None
+        evs = read_bar(heads, rests, here, stems, shapes, top, sp, F(length, D),
+                       [x for x in threes if l <= x * sx < r]) if heads and length else None
         if evs is None:
             continue
         key = VP._key_alters(next((f for x, f in reversed(keys) if x * sx < (l + r) / 2), 0))
         carried: dict = {}
-        for h in evs[0][3] if clefs else ():        # a tie over the barline keeps the accidental
+        first, last = {}, {}                        # voice -> its first and its last chord
+        for _, _, v, hs in evs:
+            first.setdefault(v, hs)
+        for h in [h for hs in first.values() for h in hs] if clefs else ():     # a tie over the barline keeps the accidental
             d = VP.TOP_LINE[clefs[0][3]] - round((h[1] - top) / (sp / 2))
             if d in prev and prev["key"] == key and tied(h, curves, sp):       # not into a new key (1 Violin 58)
                 carried[d] = prev[d]
@@ -295,7 +411,8 @@ def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curve
             prev = {}
             continue
         read = [(dur, v, sorted(s, key=lambda t: (t[1], STEPS.index(t[0])))) for dur, v, s in read]
-        prev = {o * 7 + STEPS.index(s): a for s, o, a, _ in read[-1][2]} | {"key": key}
+        last.update((v, spelled) for _, v, spelled in read if spelled)
+        prev = {o * 7 + STEPS.index(s): a for spelled in last.values() for s, o, a, _ in spelled} | {"key": key}
         want, at = Counter(), Counter()
         for dur, v, spelled in read:
             want.update((int(at[v] * D), s, o, a, int(dur * D)) for s, o, a, _ in spelled)

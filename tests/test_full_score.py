@@ -6,6 +6,7 @@ from lxml import etree
 
 from omrbench.pipeline import bars as B
 from omrbench.pipeline import full_score as FS
+from omrbench.pipeline import vector_notes as VN
 
 D = 12
 HEAD = object()
@@ -17,22 +18,22 @@ def ev(x, value, voice=1, heads=(HEAD,)):
 
 def test_values_fill_the_bar_in_one_voice():
     evs = [ev(0, 1), ev(30, 1, 2), ev(60, 2)]
-    assert [on for on, _ in FS._by_values(evs, F(4))] == [0, 1, 2]
-    assert FS._by_values(evs[:2], F(4)) is None
+    assert [on for on, _ in VN.by_values(evs, F(4))] == [0, 1, 2]
+    assert VN.by_values(evs[:2], F(4)) is None
 
 
 def test_a_held_note_stands_beside_the_moving_voice():
     evs = [ev(0, 4, 0), ev(1, 2), ev(60, 2)]
-    assert sorted((on, e[1]) for on, e in FS._by_values(evs, F(4))) == [(0, 2), (0, 4), (2, 2)]
+    assert sorted((on, e[1]) for on, e in VN.by_values(evs, F(4))) == [(0, 2), (0, 4), (2, 2)]
 
 
 def test_a_voice_without_its_rests_takes_the_columns_of_the_full_one():
     evs = [ev(0, 1, 1), ev(30, 1, 1), ev(60, 1, 1), ev(61, 1, 2), ev(90, 1, 1)]
-    assert [on for on, e in FS._by_values(evs, F(4)) if e[2] == 2] == [2]
+    assert [on for on, e in VN.by_values(evs, F(4)) if e[2] == 2] == [2]
 
 
 def test_a_triplet_is_the_run_around_its_3():
-    evs = FS._triplets([ev(0, 1), ev(30, F(1, 2)), ev(40, F(1, 2)), ev(50, F(1, 2)), ev(80, 2)], [42])
+    evs = VN.triplets([ev(0, 1), ev(30, F(1, 2)), ev(40, F(1, 2)), ev(50, F(1, 2)), ev(80, 2)], [42])
     assert [e[1] for e in evs] == [1, F(1, 3), F(1, 3), F(1, 3), 2]
 
 

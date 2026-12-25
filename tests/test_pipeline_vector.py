@@ -343,6 +343,8 @@ def test_time_sigs_on_staff_lines():
     chars = [(50, 105, 4, "4"), (50, 115, 4, "4"), (200, 105, 4, "1"), (204, 105, 4, "2"), (202, 115, 4, "8"),
              (300, 95, 4, "2")]
     assert SL._time_sigs(chars, st) == [(50, ("4", "4")), (200, ("12", "8"))]
+    shifted = [(200, st[1], 5, "0"), (205, st[1], 5, "1"), (202, st[3], 5, "7"), (300, st[2], 8, "C")]
+    assert SL._time_sigs(shifted, st) == [(200, ("12", "8")), (300, ("2", "2"))]     # a font with shifted codes (Ghost 7)
 
 
 def test_drawn_rest_counts_replace_the_ocr_ones():

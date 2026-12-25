@@ -353,6 +353,57 @@ def test_unlabelled_vocal_staff_takes_its_first_later_label():
     assert men.name == "All Men" and men.bars[0].items[0].findtext("direction-type/rehearsal") == "E"
 
 
+def test_two_staves_of_one_label_and_a_drum_staff_among_the_singers():
+    from types import SimpleNamespace as NS
+    from lxml import etree
+    from omrbench.pipeline import bars as B
+
+    def note(step, more=""):
+        return etree.fromstring(f"<note><pitch><step>{step}</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice>{more}</note>")
+
+    system = NS(page=1, stacks=[], piano_group=None, logical={0: 1, 1: 2, 2: 3}, groups=lambda: [0, 1, 2], cue_groups=set())
+
+    def parts(lower, labels):
+        p = A.SysPlan(system, 0, n=2, times=[("4", "4")] * 2)
+        p.chosen = {0: [B.Bar([note("C")], "crop") for _ in range(2)], 1: [B.Bar([note(s)], "crop") for s in lower],
+                    2: [B.Bar([note("G", "<notehead>x</notehead>")], "crop") for _ in range(2)]}
+        p.singers = labels
+        return {q.name: [n.findtext("pitch/step") for b in q.bars if b for n in b.notes()] for q in A.build_vocal_parts([p], 1, A.Stats())[0]}
+
+    ens = {(0, 0): [(0, "ENS.")], (1, 0): [(0, "ENS.")]}
+    assert parts("EC", ens) == {"Ens.": ["C", "C"], "Ens. 2": ["E", "C"]}        # crosses without words: drums, no singer
+    assert parts("CC", ens) == {"Ens.": ["C", "C"]}                              # in unison: one part
+    assert list(parts("EC", {(0, 0): [(0, "SAM")], (1, 0): [(0, "SAM")], (0, 1): [(2, "MOLLY")]})) == ["Sam", "Sam 2", "Molly"]
+    duet = {(0, 0): [(0, "SAM")], (1, 0): [(0, "SAM & MOLLY")], (0, 1): [(0, "MOLLY")]}
+    assert parts("EC", duet) == {"Sam": ["C", "C"], "Sam 2": ["E"], "Molly": ["E", "C"]}     # his own line and the duet's
+
+
+def test_singers_keep_their_staff_when_empty_staves_are_hidden():
+    from types import SimpleNamespace as NS
+    from omrbench.pipeline import bars as B
+
+    def lines(*systems, singers=None):
+        """systems: per staff (treble-8?, sings?) -> the line numbers of the last one."""
+        plans = []
+        for staves in systems:
+            p = A.SysPlan(NS(piano_group=None, cue_groups=set(), logical=list(range(1, len(staves) + 1))), 0, n=1)
+            p.chosen = {gi: [B.Bar([], "crop", low=low)] for gi, (low, _) in enumerate(staves)}
+            for gi, (_, sings) in enumerate(staves):
+                p.chosen[gi][0].items = [A.etree.fromstring("<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>")] * sings
+            plans.append(p)
+        plans[-1].singers = singers or {}
+        A._match_staves(plans)
+        return plans[-1].system.logical
+
+    full = [(True, 0), (False, 0), (True, 1)]
+    assert lines(full, [(False, 1), (True, 1)]) == [2, 3]
+    assert lines(full, [(True, 1)]) == [3]                                      # the one that sang last
+    assert lines(full, [(True, 1)], singers={(0, 0): [(0, "SAM")]}) == [1]      # a new singer: from the top as before
+    assert lines(full, [(False, 1), (False, 1)]) == [1, 2]                      # other clefs: nothing fits
+    two = [(False, 1), (True, 1)]
+    assert lines([(False, 0), *full], two, two) == [1, 2]                       # not unique: the same as the system before
+
+
 def test_labels_with_a_count_a_bar_number_or_a_missing_row():
     from types import SimpleNamespace as NS
     from omrbench.pipeline import text as T

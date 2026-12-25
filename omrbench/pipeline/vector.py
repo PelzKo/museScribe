@@ -665,7 +665,8 @@ def read_lines(pdf, pages: list, pattern, left: bool = False) -> list[tuple[int,
 
 def _time_sigs(chars: list[tuple[float, float, float, str]], st: list[float]) -> list[tuple[float, tuple[str, str]]]:
     """(x, (beats, beat-type)) of the time signatures printed on staff `st`: music-font digits
-    with their baseline (Finale fonts: the glyph centre) on the second line (beats) over digits on the fourth line, same x."""
+    with their baseline (Finale fonts: the glyph centre) on the second line (beats) over digits on the fourth line, same x;
+    C and cut C on the middle line."""
     sp = (st[4] - st[0]) / 4
 
     def row(y: float) -> list[tuple[float, float, str]]:
@@ -677,19 +678,26 @@ def _time_sigs(chars: list[tuple[float, float, float, str]], st: list[float]) ->
             else:
                 out.append((x0, x1, c))
         return out
-    dens = row(st[3])
-    return [(x0, (num, den)) for x0, x1, num in row(st[1])
-            for d0, d1, den in dens if abs((x0 + x1) - (d0 + d1)) / 2 < sp]
+    def digits(text: str, by: int) -> str:
+        return "".join(str((int(c) + by) % 10) for c in text)
+    dens = [d for d in row(st[3]) if d[2].isdigit()]
+    out = [(x, {"c": ("4", "4"), "C": ("2", "2")}[c]) for x, _, c in row(st[2]) if c in ("c", "C")]
+    for x0, x1, num in row(st[1]):
+        for d0, d1, den in dens:
+            if num.isdigit() and abs((x0 + x1) - (d0 + d1)) / 2 < sp:
+                by = den not in ("2", "4", "8", "16")       # a font with its codes off by one: "01/7" is 12/8 (Ghost 7)
+                out.append((x0, (digits(num, by), digits(den, by))))
+    return sorted(out)
 
 
 def _digits(pdf_page) -> list[tuple[float, float, float, str]]:
-    """Full-size music-font digits (x, baseline, width, char): time signatures and multi-rest counts."""
+    """Full-size music-font digits (x, baseline, width, char): time signatures (C and cut C too) and multi-rest counts."""
     spans = [sp for sp in text_spans(pdf_page)
              if sp["font"].split("+")[-1].startswith(("Maestro", "EngraverFontSet"))
              and "Times" not in sp["font"] and "Percussion" not in sp["font"]]
     big = max((sp["size"] for sp in spans), default=0)
     return [(c["bbox"][0], c["origin"][1], c["bbox"][2] - c["bbox"][0], c["c"]) for sp in spans
-            if sp["size"] > 0.9 * big for c in sp["chars"] if c["c"].isdigit()]
+            if sp["size"] > 0.9 * big for c in sp["chars"] if c["c"].isdigit() or c["c"] in "cC"]
 
 
 SIGNATURE = set("&?VBãb#n0123456789cC")       # clefs, accidentals, time signatures of the music fonts
@@ -758,7 +766,7 @@ def _counts(chars: list[tuple[float, float, float, str]], st: list[float]) -> li
     repeat): music-font digits with their baseline up to three spaces above the top line."""
     sp = (st[4] - st[0]) / 4
     out: list[list] = []
-    for x, _, w, c in sorted(c for c in chars if st[0] - 3 * sp < c[1] < st[0]):
+    for x, _, w, c in sorted(c for c in chars if st[0] - 3 * sp < c[1] < st[0] and c[3].isdigit()):
         if out and x - out[-1][1] < sp / 2:
             out[-1][1:] = [x + w, out[-1][2] + c]
         else:

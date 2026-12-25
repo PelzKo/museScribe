@@ -11,7 +11,8 @@ from . import vocal as V
 from ..musicxml import _add_tie
 
 FONT = "EngraverFontSet"
-TOP_LINE = {"&": 38, "?": 26}           # clef glyph -> diatonic number (C0 = 0) of the top staff line: F5, A3
+# clef glyph -> diatonic number (C0 = 0) of the top staff line: F5, A3; "V" has an 8 below, the pitches are without it (`Bar.low`)
+TOP_LINE = {"&": 38, "V": 38, "?": 26}
 ACCIDENTALS = {"b": -1, "#": 1, "n": 0, "‹": 2}
 SHARPS, FLATS = "FCGDAEB", "BEADGCF"
 
