@@ -139,7 +139,15 @@ def _drawings(pdf_page) -> tuple[list, list, list, list, list]:
             fills.append((r.x0, r.x1, r.y0, r.y1))
             if r.height > 4 * r.width:      # a thick barline drawn as a filled box
                 vthin.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
-    return hlines, vthin, stems, fills, curves
+    # Anastasia's piano reduction draws barlines as wide as stems: they end exactly on the outer staff lines
+    staves = _staves(hlines) if stems else []
+    bars = [v for v in stems if over_staves(v, staves)]
+    return hlines, vthin + bars, [v for v in stems if v not in bars], fills, curves
+
+
+def over_staves(line: tuple, staves: list) -> bool:
+    """A vertical line (x, y0, y1) from the top line of a staff to the bottom line of one."""
+    return any(abs(line[1] - s[0]) < 0.15 for s in staves) and any(abs(line[2] - s[4]) < 0.15 for s in staves)
 
 
 def _stem_value(stem, end: float, fills, mine, w: float, sp: float) -> Fraction:
@@ -296,7 +304,8 @@ def read_drum_page(pdf_page, page) -> list[SlashBar]:
     return out
 
 
-HEADS = set("œw˙¿")               # EngraverFontSet note heads
+FONTS = ("EngraverFontSet", "Petrucci")     # both with Finale's glyph codes (Ghost; Anastasia's piano reduction)
+HEADS = set("œw˙¿")               # their note heads
 HEAD_SHAPES = {"¿": "x", "·": "diamond", "|": "diamond", "O": "diamond"}
 # "˘" / "ﬂ": accent + staccato above / below in one glyph
 MARKS = {">": ["accent"], "^": ["strong-accent"], "˘": ["accent", "staccato"], "ﬂ": ["accent", "staccato"],
@@ -310,7 +319,7 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
     dot, a "-" on the staff side of a head outside the staff a ledger line; cue-size heads are skipped."""
     sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
     spans = [sp for sp in text_spans(pdf_page)
-             if sp["font"].startswith("EngraverFontSet")]
+             if sp["font"].split("+")[-1] in FONTS]
     heads, marks, others, lows = [], [], [], []
     dashed = [d["rect"] for d in pdf_page.get_drawings() if d.get("dashes") not in (None, "", "[] 0")] \
         if any(ch["c"] == "◊" for sp in spans for ch in sp["chars"]) else []
@@ -407,7 +416,7 @@ def read_dynamics_page(pdf_page, page) -> list[tuple[float, float, str]]:
     """(x centre, y centre, token) in page pixels of the full-size dynamics of one vector page."""
     sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
     spans = [sp for sp in text_spans(pdf_page)
-             if sp["font"].split("+")[-1] == "EngraverFontSet"]
+             if sp["font"].split("+")[-1] in FONTS]
     full = max((sp["size"] for sp in spans), default=0)
     out = []
     for sp in spans:
@@ -436,7 +445,7 @@ def read_dynamics(pdf, pages: list) -> dict[int, list[tuple[float, float, str]]]
     with FITZ_LOCK, fitz.open(pdf) as doc:
         return {pages[i].number: read_dynamics_page(p, pages[i]) for i, p in enumerate(doc)
                 if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"
-                and any(f[3].split("+")[-1] == "EngraverFontSet" for f in p.get_fonts())}
+                and any(f[3].split("+")[-1] in FONTS for f in p.get_fonts())}
 
 
 def read_hairpins_page(pdf_page, page) -> list[tuple[float, float, float, float, str]]:
@@ -816,16 +825,16 @@ def read_heads(pdf, pages: list) -> dict[int, list[tuple[float, float]]]:
         for p, page in zip(doc, pages):
             sx = page.width / p.rect.width if p.rect.width else 1.0
             spans = [sp for sp in text_spans(p)
-                     if sp["font"].startswith("EngraverFontSet")]
+                     if sp["font"].split("+")[-1] in FONTS]
             full = max((sp["size"] for sp in spans), default=0)
             out[page.number] = [((ch["bbox"][0] + ch["bbox"][2]) / 2 * sx, ch["origin"][1] * sx)
                                 for sp in spans if sp["size"] >= 0.8 * full for ch in sp["chars"] if ch["c"] in HEADS]
     return out
 
 
-def read_lyric_marks(pdf, pages: list) -> dict[int, tuple[list, list]]:
+def read_lyric_marks(pdf, pages: list) -> dict[int, tuple]:
     """U5: page number -> (lyric hyphens: (x centre, y centre) of every "-" text item, horizontal lines:
-    (x0, x1, y)) of the vector pages, in page coordinates. Audiveris pairs syllables by guess ("found" +
+    (x0, x1, y), words in the lyric font, that font is for lyrics only) of the vector pages, in page coordinates. Audiveris pairs syllables by guess ("found" +
     "by" read as "found-by"); the text layer has every printed hyphen and melisma line."""
     import pymupdf as fitz
 
@@ -833,7 +842,7 @@ def read_lyric_marks(pdf, pages: list) -> dict[int, tuple[list, list]]:
     from ..rasterize import FITZ_LOCK
     out = {}
     with FITZ_LOCK, fitz.open(pdf) as doc:
-        font = _lyric_font(doc)
+        fonts = _lyric_font(doc)
         for i, p in enumerate(doc):
             if i >= len(pages) or not p.get_fonts() or classify_page(p, i + 1).kind != "vector":
                 continue
@@ -847,16 +856,19 @@ def read_lyric_marks(pdf, pages: list) -> dict[int, tuple[list, list]]:
             spans = [sp for block in p.get_text("dict")["blocks"] for line in block.get("lines", [])
                      for sp in line["spans"]]
             words = [(w[0] * sx, w[1] * sx, (w[2] - w[0]) * sx, (w[3] - w[1]) * sx, w[4]) for w in p.get_text("words")
-                     if any(sp["font"] == font[0] and abs(sp["size"] - font[1]) < 0.06 and fitz.Rect(sp["bbox"]).contains(
-                         fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)) for sp in spans)] if font else []
-            out[pages[i].number] = (hyphens, lines, words)
+                     if any(any(sp["font"] == f and abs(sp["size"] - size) < 0.06 for f, size in fonts) and fitz.Rect(
+                         sp["bbox"]).contains(fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)) for sp in spans)]
+            out[pages[i].number] = (hyphens, lines, words, bool(fonts) and "Lyrics" in fonts[0][0])
     return out
 
 
-def _lyric_font(doc) -> tuple[str, float] | None:
-    """The book's most common (font, size) of text spans with three letters or more: the lyrics."""
+def _lyric_font(doc) -> list[tuple[str, float]]:
+    """The (font, size) of the lyrics: every size of a font named for them (Finale), else the book's most common one of
+    text spans with three letters or more. A music font is none ("œœœ" are letters)."""
     from collections import Counter
-    c = Counter((sp["font"], round(sp["size"], 1)) for p in doc for block in p.get_text("dict")["blocks"]
-                for line in block.get("lines", []) for sp in line["spans"]
-                if sum(ch.isalpha() for ch in sp["text"]) >= 3)
-    return c.most_common(1)[0][0] if c else None
+
+    from .ocr import MUSIC_FONT
+    spans = [((sp["font"], round(sp["size"], 1)), sum(ch.isalpha() for ch in sp["text"])) for p in doc
+             for block in p.get_text("dict")["blocks"] for line in block.get("lines", []) for sp in line["spans"]]
+    return sorted({f for f, n in spans if n and "Lyrics" in f[0]}) or [f for f, _ in Counter(
+        f for f, n in spans if n >= 3 and not MUSIC_FONT.search(f[0])).most_common(1)]

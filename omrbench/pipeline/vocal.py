@@ -110,23 +110,23 @@ def attach_lyrics(plans, pages: list[Page], D: int, stats, printed: dict | None 
             if gi != sy.piano_group and gi in plan.chosen:
                 marks = (printed or {}).get(sy.page)
                 if marks and len(marks) > 2:
-                    _layer_syllables(by_page[sy.page], g[0], marks[2])
+                    _layer_syllables(by_page[sy.page], g[0], marks[2], len(marks) > 3 and marks[3])
                 syllabic = _printed_syllabic(g[0], by_page[sy.page], marks, carry,
                                              sy.logical[gi] if gi < len(sy.logical) else gi) if marks else {}
                 _attach_staff(plan, gi, g[0], by_page[sy.page], D, stats, syllabic,
                               marks[1] if marks else None)
 
 
-def _layer_syllables(page: Page, st: Staff, words: list) -> None:
+def _layer_syllables(page: Page, st: Staff, words: list, only: bool = False) -> None:
     """R66 (vector pages): the staff's syllables are the text-layer words under it (closer to its bottom
-    than to the next staff's top), one verse per text line; Audiveris' OCR syllables of the staff go.
+    than to the next staff's top; only: the font has nothing but lyrics, all down to the next staff), one verse per text line; Audiveris' OCR syllables of the staff go.
     Nothing changes when the layer has no lyric-font word there."""
     il = st.interline
     below = [s.top for sy in page.systems for s in sy.staves
              if s.top > st.bottom and s.left < st.right and s.right > st.left]
     nxt = min(below, default=page.height)
     mine = sorted((w for w in words if st.left <= w[0] + w[2] / 2 <= st.right
-                   and st.bottom - il <= w[1] + w[3] / 2 < (st.bottom + nxt) / 2), key=lambda w: (w[1], w[0]))
+                   and st.bottom - il <= w[1] + w[3] / 2 < (nxt if only else (st.bottom + nxt) / 2)), key=lambda w: (w[1], w[0]))
     if not mine:
         return
     verse, top, new = 0, None, []

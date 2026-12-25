@@ -11,6 +11,7 @@ from . import vocal as V
 from ..musicxml import _add_tie
 
 FONT = "EngraverFontSet"
+FONTS = SL.FONTS
 # clef glyph -> diatonic number (C0 = 0) of the top staff line: F5, A3; "V" has an 8 below, the pitches are without it (`Bar.low`)
 TOP_LINE = {"&": 38, "V": 38, "?": 26}
 ACCIDENTALS = {"b": -1, "#": 1, "n": 0, "‹": 2}
@@ -25,10 +26,10 @@ def _pages(pdf, pages: list):
     from ..rasterize import FITZ_LOCK
     with FITZ_LOCK, fitz.open(pdf) as doc:
         for i, p in enumerate(doc):
-            if i >= len(pages) or not any(f[3].split("+")[-1] == FONT for f in p.get_fonts()) \
+            if i >= len(pages) or not any(f[3].split("+")[-1] in FONTS for f in p.get_fonts()) \
                     or classify_page(p, i + 1).kind != "vector":
                 continue
-            spans = [s for s in SL.text_spans(p) if s["font"].split("+")[-1] == FONT]
+            spans = [s for s in SL.text_spans(p) if s["font"].split("+")[-1] in FONTS]
             # "|", the wide diamond, is drawn one staff space above its baseline
             glyphs = [(c["bbox"][0], c["origin"][1] - (s["size"] / 4 if c["c"] == "|" else 0), c["bbox"][2] - c["bbox"][0],
                        c["c"], s["size"]) for s in spans for c in s["chars"]]
@@ -73,15 +74,16 @@ def repeat_signs(glyphs, vlines: list[tuple], st: list) -> list[tuple[float, str
 def place_doubles(plans: list, pages: list, pdf) -> None:
     """G5: the printed double barlines and repeat signs replace the readers' ones; `share_barlines` still votes."""
     for p, page, sx, glyphs, _ in _pages(pdf, pages):
-        thin = [(it[1].x, min(it[1].y, it[2].y), max(it[1].y, it[2].y)) for d in p.get_drawings()
-                if d["type"] == "s" and (d.get("width") or 0) < 0.5
-                for it in d["items"] if it[0] == "l" and abs(it[1].x - it[2].x) < 0.1]
         drawn = SL._drawings(p)
+        staves = SL._staves(drawn[0])
+        lines = [((it[1].x, min(it[1].y, it[2].y), max(it[1].y, it[2].y)), d.get("width") or 0) for d in p.get_drawings()
+                 if d["type"] == "s" for it in d["items"] if it[0] == "l" and abs(it[1].x - it[2].x) < 0.1]
+        thin = [v for v, w in lines if w < 0.5 or w < 1 and SL.over_staves(v, staves)]
         mine = _on_page(plans, page)
         for plan in mine:
             for bar in (b for g in plan.chosen.values() for b in g):
                 bar.barlines = bar.barlines - {"double", "repeat-start", "repeat-end"}
-        for st in SL._staves(drawn[0]):
+        for st in staves:
             hit = next(((plan, gi, s) for plan in mine for gi, g in enumerate(plan.system.groups()) for s in g
                         if gi in plan.chosen and abs(s.top - st[0] * sx) < s.interline), None)
             if hit is None:
@@ -274,7 +276,7 @@ def arpeggios(pdf_page) -> list[tuple]:
     cols = [[c["origin"][0], c["origin"][1] - 1.2 * s["size"], c["origin"][1] + 1.2 * s["size"]] for s in SL.text_spans(pdf_page)
             if s["font"].split("+")[-1] == "EngraverTextT" for c in s["chars"] if c["c"] == "J"]
     waves = [(c["origin"][0], c["bbox"][1], c["bbox"][3]) for b in pdf_page.get_text("rawdict")["blocks"] for ln in b.get("lines", []) if abs(ln["dir"][1]) > 0.97
-             for s in ln["spans"] if s["font"].split("+")[-1] in ("Maestro", FONT) for c in s["chars"] if c["c"] == "~"]
+             for s in ln["spans"] if s["font"].split("+")[-1] in ("Maestro", *FONTS) for c in s["chars"] if c["c"] == "~"]
     for x, y0, y1 in sorted(waves, key=lambda w: w[1]):
         col = next((c for c in cols if abs(c[0] - x) < 4 and y0 - c[2] < 3), None)
         if col:

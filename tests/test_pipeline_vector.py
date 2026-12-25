@@ -479,3 +479,17 @@ def test_arpeggio_is_a_column_of_turned_waves():
             return {"blocks": [{"lines": [line(200, (180, 186, 192), -1.0), line(300, (180,), -1.0), line(300, (400, 406), 1.0),
                                           {**line(50, (180, 180), 0.0), "dir": (1.0, 0.0)}]}]}   # a trill's line lies flat
     assert sorted(arpeggios(Page())) == [(200, 180, 198), (300, 180, 186), (300, 400, 412)]
+
+
+def test_lyric_font_is_never_the_music_font():
+    class Page:
+        def __init__(self, *spans):
+            self.spans = [{"font": f, "size": z, "text": t} for f, z, t in spans]
+
+        def get_text(self, _):
+            return {"blocks": [{"lines": [{"spans": self.spans}]}]}
+    music = [("Petrucci", 18.5, "œœœœ")] * 5
+    assert SL._lyric_font([Page(*music, ("Miller-Text", 9.2, "Anastasia"), ("FinaleLyrics", 9.24, "Ah"),
+                                ("FinaleLyrics", 9.36, "ya"))]) == [("FinaleLyrics", 9.2), ("FinaleLyrics", 9.4)]
+    assert SL._lyric_font([Page(*music, ("Times-Roman", 10, "Nacht"), ("Times-Roman", 10, "Tag"), ("Arial", 8, "Vamp"))]) == [
+        ("Times-Roman", 10)]
