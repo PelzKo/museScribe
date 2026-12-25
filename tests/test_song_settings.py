@@ -504,3 +504,22 @@ def test_male_voices_match_whole_names_only():
     assert [n for n in ("Men", "All Men", "Women", "Tsar", "Tsarina", "Drunk 1", "Baritone") if male.search(n)] == \
         ["Men", "All Men", "Tsar", "Drunk 1", "Baritone"]
     assert not male_pattern(None).search("Women")
+
+
+def test_the_two_staves_of_a_last_line_without_a_barline_stay_one_part():
+    """Ghost 2 / 6 Utility: a dashed end barline joins nothing, Audiveris makes two parts of the last line."""
+    from types import SimpleNamespace as NS
+
+    from omrbench.pipeline.engine import Pipeline
+    from omrbench.pipeline.layout import Page, Staff, System
+
+    def book(*parts):
+        return [Page(1, 1000, 1000, [System(1, k, [Staff(2 * k, a, 0, 40, 0, 900), Staff(2 * k + 1, b, 90, 130, 0, 900)], [], [1])
+                                     for k, (a, b) in enumerate(parts)])]
+    me = NS(vocal=lambda _: False, split=lambda _: False)
+    pages = book((0, 0), (0, 0), (0, 1))
+    Pipeline.regroup(me, NS(meta={}), pages)
+    assert [len(sy.groups()) for sy in pages[0].systems] == [1, 1, 1]
+    pages = book((0, 1), (0, 1), (0, 0))        # two instruments on most lines: left alone
+    Pipeline.regroup(me, NS(meta={}), pages)
+    assert [len(sy.groups()) for sy in pages[0].systems] == [2, 2, 1]

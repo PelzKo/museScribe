@@ -513,7 +513,7 @@ def test_a_syllable_glued_to_note_glyphs_is_read_from_its_span():
 
 def test_a_stage_direction_is_no_patch_name():
     from omrbench.pipeline.assemble import PATCH
-    assert PATCH.fullmatch("STR. ENS. (loco)") and PATCH.fullmatch("VIBES") and not PATCH.fullmatch("CUT OFF AT ANY POINT") and not PATCH.fullmatch("POINT")
+    assert PATCH.fullmatch("STR. ENS. (loco)") and PATCH.fullmatch("VIBES") and PATCH.fullmatch("CAR HORN on cue") and not PATCH.fullmatch("CUT OFF AT ANY POINT") and not PATCH.fullmatch("POINT")
 
 
 def test_a_mark_inside_a_rebuilt_bar_has_its_place_once():

@@ -278,6 +278,10 @@ class Pipeline(Engine):
         if self.vocal(sample):
             layout.regroup(pages, skip=skip, piano_bottom=2)
             return
+        systems = [sy for page in pages for sy in page.systems]
+        if keep is None and not self.split(sample) and {len(sy.staves) for sy in systems} == {2} \
+                and len(systems) / 2 < sum(len(sy.groups()) == 1 for sy in systems) < len(systems):
+            keep = 2        # a last line of one bar with a dashed end: nothing joins its two staves (Ghost 2, 6 Utility)
         layout.regroup(pages, keep_bottom=keep, singles=self.split(sample) and not keep, skip=skip)
 
     @staticmethod
@@ -366,6 +370,8 @@ class Pipeline(Engine):
         rec = self.recognizer.name
         crop_bars = {}
         for (k, gi), r in roots.items():
+            if gi >= len(systems[k].groups()):
+                continue        # a crop from before the line's staves were joined (`regroup`)
             part = r.find("part")
             if part is not None and r.findtext("identification/encoding/software") == "homr":
                 B.homr_as_printed(part)
