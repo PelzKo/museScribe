@@ -1392,13 +1392,14 @@ def place_sim(plans: list[SysPlan], lines: list[tuple]) -> None:
             break
 
 
-# "STR. ENS. (loco & 8va)": a patch an octave up; "+Vc. (8va)", "Vc. (loco), Util: (8va)": only who plays along
-OTTAVA_ON = re.compile(r"^[^+,:]*\((loco *& *|sounding )8va\.?\)", re.I)
+# "STR. ENS. (loco & 8va)", "STR. ENS. (8vb)": a patch an octave up / down; "+Vc. (8va)", "Vc. (loco), Util: (8va)":
+# only who plays along
+OTTAVA_ON = re.compile(r"^[^+,:]*(?:\((?:loco *& *|sounding )|ENS\.? *\()8v([ab])\.?\)", re.I)
 OTTAVA_OFF = re.compile(r"\(loco\)", re.I)
 
 
-def _octave_shift(kind: str) -> etree._Element:
-    d = etree.Element("direction", placement="above")
+def _octave_shift(kind: str, below: bool = False) -> etree._Element:
+    d = etree.Element("direction", placement="below" if below else "above")
     etree.SubElement(etree.SubElement(d, "direction-type"), "octave-shift", type=kind, size="8")
     return d
 
@@ -1417,28 +1418,55 @@ def set_letters(plans: list[SysPlan], letters: dict[int, str] | None) -> None:
             B.add_direction(bars[n - 1], d, 0, 1)
 
 
+def low_octaves(plans: list[SysPlan], mark_bars: list[SL.SlashBar], columns: dict[tuple, list]) -> None:
+    """The notes over a drawn "8vb" line sound an octave lower than written; one line per run of them."""
+    low = {n for mb in mark_bars for ev in mb.events if ev.low for n in columns.get((mb.page, mb.top, ev.x), ())}
+    known = {n for notes in columns.values() for n in notes}
+    if not low:
+        return
+    for gi in {gi for plan in plans for gi in plan.chosen}:
+        for si in (1, 2):
+            runs, inside = [], False
+            for bar in (bar for plan in plans for bar in plan.chosen.get(gi, ())):
+                for on, n in sorted(((on, n) for on, n in B.onsets(bar) if n.tag == "note" and n.find("rest") is None
+                                     and int(n.findtext("staff", "1") or 1) == si), key=lambda x: x[0]):
+                    was, inside = inside, n in low if n in known else inside
+                    end = bar, on + int(n.findtext("duration", "0"))
+                    if inside:
+                        o = n.find("pitch/octave")
+                        if o is not None:
+                            o.text = str(int(o.text) - 1)
+                        runs[-1:] = [(*runs[-1][:2], *end)] if was else [*runs[-1:], (bar, on, *end)]
+            for first, a, last, z in runs:
+                B.add_direction(first, _octave_shift("up", below=True), a, si)
+                B.add_direction(last, _octave_shift("stop", below=True), z, si)
+
+
 def patch_octaves(plans: list[SysPlan], stats: Stats) -> None:
-    """Keyboard patch labels "(loco & 8va)" .. "(loco)": staff 1 an octave up with an 8va line
-    (the truths' convention, user 2026-10-15)."""
-    on: dict[int, bool] = {}
+    """Keyboard patch labels "(loco & 8va)" / "(loco & 8vb)" .. "(loco)": staff 1 an octave up / down with an 8va / 8vb
+    line (the truths' convention, user 2026-10-15)."""
+    on: dict[int, int] = {}
     for plan in plans:
         for gi, bars in plan.chosen.items():
             for bar in bars:
                 texts = [w.text or "" for d in bar.items if d.tag == "direction" for w in d.iter("words")]
-                was = on.setdefault(gi, False)
-                if any(OTTAVA_ON.search(t) for t in texts):
-                    on[gi] = True
+                was = on.setdefault(gi, 0)
+                if label := next(filter(None, map(OTTAVA_ON.search, texts)), None):
+                    on[gi] = 1 if label[1] in "aA" else -1
                 elif any(OTTAVA_OFF.search(t) for t in texts):
-                    on[gi] = False
-                if on.get(gi) != was:
-                    B.add_direction(bar, _octave_shift("down" if on[gi] else "stop"), 0, 1)
+                    on[gi] = 0
+                if on[gi] != was:
+                    if was:
+                        B.add_direction(bar, _octave_shift("stop", below=was < 0), 0, 1)
+                    if on[gi]:
+                        B.add_direction(bar, _octave_shift("down" if on[gi] > 0 else "up", below=on[gi] < 0), 0, 1)
                 if not on.get(gi):
                     continue
                 stats.octave_bars += 1
                 for n in bar.notes():
                     o = n.find("pitch/octave")
                     if o is not None and (n.findtext("staff") or "1") == "1":
-                        o.text = str(int(o.text) + 1)
+                        o.text = str(int(o.text) + on[gi])
 
 
 def apply_repeats(plans: list[SysPlan], repeats: list[SL.Repeat], stats: Stats) -> None:

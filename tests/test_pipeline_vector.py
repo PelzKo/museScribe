@@ -53,6 +53,23 @@ def test_patch_octaves_from_loco_8va_until_loco():
     assert octs == ["4", "5", "5", "4"]
     shift = [[o.get("type") for d in b.items for o in d.findall("direction-type/octave-shift")] for b in plan.chosen[0]]
     assert shift[1] == ["down"] and shift[3] == ["stop"]
+    plan.chosen = {0: [_bar("STR. ENS. (loco &amp; 8vb)"), _bar("STR. ENS. (loco &amp; 8va)"), _bar("+Vc. (8vb)")]}
+    A.patch_octaves([plan], A.Stats())
+    assert [b.notes()[0].findtext("pitch/octave") for b in plan.chosen[0]] == ["3", "5", "5"]
+    assert [[o.get("type") for d in b.items for o in d.findall("direction-type/octave-shift")] for b in plan.chosen[0]] == [
+        ["up"], ["stop", "down"], []]
+
+
+def test_low_octaves_one_line_per_run():
+    from types import SimpleNamespace as NS
+    plan = A.SysPlan(None, 0, n=3)
+    plan.chosen = {0: [_bar(notes=("C4", "D4")), _bar(notes=("E4",)), _bar(notes=("F4",))]}
+    notes = [n for b in plan.chosen[0] for n in b.notes()]
+    marks = [NS(page=1, top=0, events=[NS(x=k, low=k in (1, 2)) for k in range(4)])]
+    A.low_octaves([plan], marks, {(1, 0, k): [n] for k, n in enumerate(notes)})
+    assert [n.findtext("pitch/octave") for n in notes] == ["4", "3", "3", "4"]
+    assert [[(o.get("type")) for d in b.items if d.tag == "direction" for o in d.iter("octave-shift")]
+            for b in plan.chosen[0]] == [["up"], ["stop"], []]
 
 
 def test_add_direction_keeps_order_so_hairpins_pair():

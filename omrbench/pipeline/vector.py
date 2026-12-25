@@ -47,6 +47,7 @@ class Event:
     slurs_in: list = field(default_factory=list)    # read_marks: over the notes?, for each slur from the system before
     hollow: bool = False            # a hollow slash: held for 2 beats (stem) or 4
     under: list = field(default_factory=list)   # read_marks: the marks drawn below the heads (`marks`: those above)
+    low: bool = False               # read_marks: a drawn "8vb" line runs under it
 
 
 @dataclass
@@ -303,12 +304,17 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
     sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
     spans = [sp for sp in text_spans(pdf_page)
              if sp["font"].startswith("EngraverFontSet")]
-    heads, marks, others = [], [], []
+    heads, marks, others, lows = [], [], [], []
+    dashed = [d["rect"] for d in pdf_page.get_drawings() if d.get("dashes") not in (None, "", "[] 0")] \
+        if any(ch["c"] == "◊" for sp in spans for ch in sp["chars"]) else []
     for sp in spans:
         for ch in sp["chars"]:
             g = (ch["bbox"][0], ch["origin"][1], ch["bbox"][2] - ch["bbox"][0], ch["c"])
             if ch["c"] in "Û’|·¿":
                 others.append(g)
+            elif ch["c"] == "◊":            # "8vb": to the end of its dashed line, or for this chord
+                lows.append((g[0], max((r.x1 for r in dashed if abs(r.y0 - g[1]) < 6 and 0 < r.x0 - g[0] < 25),
+                                       default=g[0] + 2 * g[2]), g[1]))
             if ch["c"] in HEADS:
                 heads.append((*g, sp["size"]))
             elif ch["c"] in MARKS:
@@ -352,6 +358,10 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
         edges = [left] + _barlines(vthin, top, bottom, left, right) + [right]
         groups = columns[top]
         evs = [Event(g[0][0], "head", Fraction(0), heads=len(g)) for g in groups]
+        for a, b, y in lows:
+            if st is max((s for s in staves if s[4] - sp < y), key=lambda s: s[0], default=None):
+                for e in evs:
+                    e.low |= a - 2 * sp <= e.x <= b
         tied = list(_ties(owned[top], groups, st, right))
         for k, h, _ in tied:
             evs[k].ties.append(sorted(groups[k], key=lambda g: g[1]).index(h))
@@ -375,7 +385,7 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
             if bar:
                 out.append(SlashBar(page.number, l * sx, r * sx, top * sx, bottom * sx,
                                     [Event(e.x * sx, e.kind, e.dur, marks=e.marks, under=e.under, heads=e.heads, ties=e.ties,
-                                           slurs=e.slurs, slurs_in=e.slurs_in)
+                                           slurs=e.slurs, slurs_in=e.slurs_in, low=e.low)
                                      for e in bar]))
     return out
 
