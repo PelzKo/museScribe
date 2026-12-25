@@ -134,11 +134,9 @@ def _note(spelled: tuple | None, dur: F, D: int, voice: str, staff: int, chord: 
     etree.SubElement(n, "duration").text = str(int(dur * D))
     n.extend(copy.deepcopy(t) for t in (old.findall("tie") if old is not None else ()))
     etree.SubElement(n, "voice").text = voice
-    base = dur if dur in TYPES else dur / F(3, 2)
-    if base in TYPES:
-        etree.SubElement(n, "type").text = TYPES[base]
-        if base != dur:
-            etree.SubElement(n, "dot")
+    triplet = dur not in B.VALUES and dur * F(3, 2) in B.VALUES
+    if dur in B.VALUES or triplet:
+        B._set_value(n, int(dur * D), D, triplet)
     if spelled is not None and printed:
         etree.SubElement(n, "accidental").text = {1: "sharp", -1: "flat", 0: "natural"}[alter]
     etree.SubElement(n, "staff").text = str(staff)
@@ -148,15 +146,20 @@ def _note(spelled: tuple | None, dur: F, D: int, voice: str, staff: int, chord: 
 
 
 def rebuild(bar: B.Bar, staff: int, evs: list[tuple], D: int) -> None:
-    """Replace the notes of one staff by (duration, voice, [spelled notes]) events, the other staff stays."""
+    """Replace the notes of one staff by (duration, voice, [spelled notes]) events, the other staff stays. Marks inside
+    the bar keep their onset, grace notes the note they stand before."""
     streams: dict[tuple, list] = {}
-    pool = {}
+    pool, graces, inside = {}, {}, []
     for on, n in B.onsets(bar):
         if n.tag != "note":
+            if n.tag == "direction" and on:
+                inside.append((on, n))
             continue
         st = int(n.findtext("staff", "1") or 1)
         if st != staff:
             streams.setdefault((st, n.findtext("voice", "1")), []).append((on, n))
+        elif n.find("grace") is not None:
+            graces.setdefault(on, []).append(n)
         elif n.find("pitch") is not None:
             pool.setdefault((on, VP._pitch(n)[:2]), n)
     at: Counter = Counter()
@@ -164,13 +167,16 @@ def rebuild(bar: B.Bar, staff: int, evs: list[tuple], D: int) -> None:
         on = int(at[v] * D)
         at[v] += dur
         voice = str(v if staff == 1 else v + 4)
+        for g in graces.pop(on, ()) if spelled else ():
+            g.find("voice").text = voice
+            streams.setdefault((staff, voice), []).append((on, g))
         for k, s in enumerate(spelled or [None]):
             old = pool.pop((on, s[:2]), None) if s else None
             if old is None and s and k == 0:        # another pitch was read here: its marks stay
                 old = next((pool.pop(key) for key in list(pool) if key[0] == on), None)
             streams.setdefault((staff, voice), []).append((on, _note(s, dur, D, voice, staff, k > 0, old)))
 
-    items = [e for e in bar.items if e.tag not in ("note", "backup", "forward")]
+    items = [e for e in bar.items if e.tag not in ("note", "backup", "forward") and not any(e is d for _, d in inside)]
     pos = 0
 
     def move(to: int) -> None:
@@ -178,6 +184,10 @@ def rebuild(bar: B.Bar, staff: int, evs: list[tuple], D: int) -> None:
             el = etree.Element("forward" if to > pos else "backup")
             etree.SubElement(el, "duration").text = str(abs(to - pos))
             items.append(el)
+    for on, d in inside:
+        move(on)
+        pos = on
+        items.append(d)
     for key in sorted(streams):
         move(0)
         pos = 0

@@ -1232,13 +1232,15 @@ def place_slashes(plans: list[SysPlan], slash_bars: list[SL.SlashBar], D: int, s
             break
 
 
-def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], pages: list[Page], stats: Stats) -> None:
+def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], pages: list[Page], stats: Stats,
+                only: set | None = None) -> None:
     """Articulations read from the vector glyphs replace the readers' ones: onset k <-> head column k in a
-    bar whose staff has as many note onsets as the page has head columns there, else by x."""
+    bar whose staff has as many note onsets as the page has head columns there, else by x.
+    `only`: just these bars, (plan index, group, bar)."""
     columns: dict[tuple, list] = {}         # (page, staff top, column x) -> its notes
     curves: list[tuple] = []
     for mb in mark_bars:
-        for plan in plans:
+        for k, plan in enumerate(plans):
             if plan.system.page != mb.page or not plan.n:
                 continue
             st = next((st for st in plan.system.staves if abs(st.top - mb.top) < st.interline), None)
@@ -1248,6 +1250,8 @@ def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], pages: list[
             if gi not in plan.chosen:
                 break
             i = _bar_at(plan, (mb.x0 + mb.x1) / 2)
+            if only is not None and (k, gi, i) not in only:
+                break
             bar = plan.chosen[gi][i]
             cols: dict[int, list] = {}
             for on, n in B.onsets(bar):
@@ -1271,9 +1275,9 @@ def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], pages: list[
                             sl.getparent().remove(sl)
                 if ev.ties and len(cols[on]) == ev.heads:   # tie curves: head k from the top = k-th highest note
                     high = sorted(cols[on], key=_staff_step, reverse=True)
-                    for k in ev.ties:
-                        stats.ties_curves += high[k].find("notations/tied[@type='start']") is None
-                        _add_tie(high[k], "start")
+                    for h in ev.ties:
+                        stats.ties_curves += high[h].find("notations/tied[@type='start']") is None
+                        _add_tie(high[h], "start")
             break
     stats.slur_ends += VP.close_slurs(curves, columns)
 

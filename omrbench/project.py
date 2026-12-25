@@ -287,6 +287,8 @@ def load(folder: Path) -> Project:
                 meta = {**folder_meta, **part_meta(row, show, ctx)}
                 if meta.get("type") == "drums":
                     meta["show"] = folder.name     # the pipeline looks up the show's drum legend
+                if show.get("full_score"):
+                    meta["full_score"] = {"song": sid, "book": row["file"], "cfg": show["full_score"]}
             except Exception as e:  # noqa: BLE001 - one bad row never hides the others
                 song.errors.append(f"{row['file']}: {type(e).__name__}: {e}")
                 continue

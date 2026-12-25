@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import re
 import shutil
 import time
@@ -48,6 +49,7 @@ from ..project import bar_map, letter_list
 from ..rasterize import rasterize
 from . import assemble as A
 from . import dynamics as DY
+from . import full_score as FS
 from . import tremolo as TR
 from . import vector_notes as VN
 from . import vector_place as VP
@@ -359,6 +361,8 @@ class Pipeline(Engine):
         # the ensemble readers' divisions too (Clarity / SMT 10080, Zeus 3 or 56): no rounding
         D = B.common_divisions([r for r in a_roots if r is not None] + list(roots.values())
                                + [r for e in ens.values() for r in e.values()])
+        if sample.meta.get("full_score"):
+            D = math.lcm(D, 12)         # its triplets
         rec = self.recognizer.name
         crop_bars = {}
         for (k, gi), r in roots.items():
@@ -508,6 +512,14 @@ class Pipeline(Engine):
             A.apply_song_time(plans, song_time, D, stats)
         if repairs and not scan:
             A.apply_repeats(plans, SL.read_all_repeats(sample.pdf, pages), stats)
+            if (fs := sample.meta.get("full_score")) and song_time and sample.score_type != "drums":
+                n = sum(p.n for p in plans)
+                changed, left = FS.place_notes(plans, FS.for_book(
+                    fs["cfg"], sample.dir, fs["song"], fs["book"], A.song_positions(song_time, stats.letters, stats.pickup, n),
+                    self.song_key(sample, stats, n), stats.pickup), D)
+                if changed:         # the printed marks and curves of these bars onto the new notes
+                    A.place_marks(plans, SL.read(sample.pdf, pages, marks=True), pages, stats, only=changed)
+                LOG.info(f"full score: {len(changed)} bar(s) take its notes, {left} more differ from it")
         beam = bool(self.cfg.get("auto_beam", True))
         max_wedge = int(self.cfg.get("max_wedge_bars", 2))
         double_end = A.ends_double(plans, pages)
