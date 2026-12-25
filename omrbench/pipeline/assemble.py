@@ -1473,7 +1473,7 @@ OTTAVA_ON = re.compile(r"^[^+,:]*(?:\((?:loco *& *|sounding )|ENS\.? *\()8v([ab]
 OTTAVA_OFF = re.compile(r"\(loco\)", re.I)
 # what to do at the end of a bar, dialogue: not for the bar that follows
 THIS_BAR = re.compile(r"\bto\b|segue|vamp|hold|[\"“”:+]", re.I)
-PATCH = re.compile(r"(?!SFX|GUN ?SHOT|REVERSE|TRIANGLE|TACET|VAMP|FILL|CUE)[A-Z][A-Z.&/ ]{2,}(\(.*\))?")     # "VIBES", no effect
+PATCH = re.compile(r"(?!SFX|GUN ?SHOT|REVERSE|TRIANGLE|TACET|VAMP|FILL|CUE|CUT OFF)[A-Z][A-Z.&/ ]{2,}(\(.*\))?")     # "VIBES", no effect
 
 
 def _octave_shift(kind: str, below: bool = False) -> etree._Element:

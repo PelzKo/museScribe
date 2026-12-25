@@ -496,3 +496,32 @@ def test_lyric_font_is_never_the_music_font():
     # Ghost 13A: the cue's small lyrics are the most, the hyphens name both sizes
     assert SL._lyric_font([Page(*music, ("Times-Roman", 7, "Lone"), ("Times-Roman", 7, "-"), ("Times-Roman", 7, "rivers"),
                                 ("Times-Roman", 9, "dar"), ("Times-Roman", 9, "-"))]) == [("Times-Roman", 7), ("Times-Roman", 9)]
+
+
+def test_a_syllable_glued_to_note_glyphs_is_read_from_its_span():
+    """Ghost 12: get_text("words") gives "Klick!jÏÏß" whose box reaches down to the next staff."""
+    font = "Times-Roman"
+
+    class Page:
+        def get_text(self, what):
+            if what == "words":
+                return [(10, 100, 30, 110, "Tanz!", 0, 0, 0), (50, 90, 72, 164, "Klick!jÏÏß", 0, 0, 0)]
+            spans = [(font, 9.2, (10, 100, 30, 110), "Tanz!"), (font, 9.2, (50, 100, 72, 110), "Klick!"), (font, 9.2, (90, 100, 95, 110), "E")]
+            return {"blocks": [{"lines": [{"spans": [{"font": f, "size": z, "bbox": b, "text": t} for f, z, b, t in spans]}]}]}
+    assert [w[4] for w in SL._lyric_words(Page(), [(font, 9.2)])] == ["Tanz!", "Klick!"]
+
+
+def test_a_stage_direction_is_no_patch_name():
+    from omrbench.pipeline.assemble import PATCH
+    assert PATCH.fullmatch("STR. ENS. (loco)") and PATCH.fullmatch("VIBES") and not PATCH.fullmatch("CUT OFF AT ANY POINT")
+
+
+def test_a_mark_inside_a_rebuilt_bar_has_its_place_once():
+    from lxml import etree
+    from omrbench.pipeline import bars as B
+    from omrbench.pipeline import vector_notes as VN
+    d = etree.fromstring("<direction><direction-type><dynamics><f/></dynamics></direction-type></direction>")
+    bar = B.Bar([etree.fromstring("<note><rest/><duration>4</duration><voice>1</voice></note>")], "crop")
+    B.add_direction(bar, d, 2, 1)
+    VN.rebuild(bar, 1, [(F(4), 1, [])], 1)
+    assert [on for on, el in B.onsets(bar) if el.tag == "direction"] == [2]

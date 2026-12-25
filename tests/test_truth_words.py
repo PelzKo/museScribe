@@ -408,6 +408,29 @@ def test_text_layer_words_become_the_staffs_syllables():
     assert [(t.value, t.verse) for t in page.texts] == [("with", 1), ("me", 1), ("two", 2)]
 
 
+def test_syllables_of_the_next_staffs_upper_voice_are_left_out():
+    """Ghost 3 bar 31: a held note over "Mehr und mehr", which the staff below sings; 16 Oda Mae's own stand as low."""
+    from types import SimpleNamespace as NS
+
+    from lxml import etree
+
+    from omrbench.pipeline import assemble as A, bars as B
+    from omrbench.pipeline.layout import Page, Staff, System
+    from omrbench.pipeline.vocal import _attach_staff, _layer_syllables
+    st, low = Staff(1, 0, 100, 140, 0, 1000), Staff(2, 1, 300, 340, 0, 1000)
+
+    def sung(notes, words):
+        page = Page(1, 1000, 1000, [System(1, 1, [st, low], [])], [])
+        note = "<note><pitch><step>C</step><octave>4</octave></pitch><duration>{}</duration><voice>1</voice></note>"
+        bar = B.Bar([etree.fromstring(note.format(4 // notes)) for _ in range(notes)], "crop")
+        plan = NS(n=1, xs=[(0, 400)], chosen={0: [bar]}, times=[("4", "4")])
+        _layer_syllables(page, st, [(184 * k % 370, 232, 40, 20, w) for k, w in enumerate(words)])
+        _attach_staff(plan, 0, st, page, 1, A.Stats(), {}, [])
+        return [n.findtext("lyric/text") for n in bar.notes()]
+    assert sung(1, ["Mehr", "und", "mehr"]) == [None]
+    assert sung(2, ["Je", "sus"]) == ["Je", "sus"]
+
+
 def test_fermata_dot_is_no_staccato():
     from lxml import etree
 

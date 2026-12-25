@@ -11,6 +11,7 @@ to GLYPHS when another show uses another music font.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from fractions import Fraction
 
@@ -852,14 +853,22 @@ def read_lyric_marks(pdf, pages: list) -> dict[int, tuple]:
                        for sp in line["spans"] if sp["text"].strip() == "-"]
             lines = [(r.x0 * sx, r.x1 * sx, r.y0 * sx) for d in p.get_drawings()
                      if (r := d["rect"]).height < 1 and r.width > 0]
-            # R66: the text-layer words in the lyric font (Audiveris' OCR misses whole lyric lines)
-            spans = [sp for block in p.get_text("dict")["blocks"] for line in block.get("lines", [])
-                     for sp in line["spans"]]
-            words = [(w[0] * sx, w[1] * sx, (w[2] - w[0]) * sx, (w[3] - w[1]) * sx, w[4]) for w in p.get_text("words")
-                     if any(any(sp["font"] == f and abs(sp["size"] - size) < 0.06 for f, size in fonts) and fitz.Rect(
-                         sp["bbox"]).contains(fitz.Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2)) for sp in spans)]
+            words = [(x0 * sx, y0 * sx, (x1 - x0) * sx, (y1 - y0) * sx, t) for x0, y0, x1, y1, t in _lyric_words(p, fonts)]
             out[pages[i].number] = (hyphens, lines, words, bool(fonts) and "Lyrics" in fonts[0][0])
     return out
+
+
+def _lyric_words(p, fonts: list) -> list[tuple[float, float, float, float, str]]:
+    """R66: the text-layer words (x0, y0, x1, y1, text) in the lyric fonts (Audiveris' OCR misses whole lyric lines). A
+    syllable get_text("words") joins with the notes drawn near it (Ghost 12: "Klick!jÏÏß") is read from its own span."""
+    import pymupdf as fitz
+    spans = [(sp, fitz.Rect(sp["bbox"])) for block in p.get_text("dict")["blocks"] for line in block.get("lines", [])
+             for sp in line["spans"] if any(sp["font"] == f and abs(sp["size"] - size) < 0.06 for f, size in fonts)]
+    inside = lambda r, box: r.contains(fitz.Point((box[0] + box[2]) / 2, (box[1] + box[3]) / 2))
+    out = [w[:5] for w in p.get_text("words") if any(inside(r, w) for _, r in spans)]
+    syllable = re.compile(r"[^\W\d]*[a-zäöüß]{2}[^\W\d]*[,.!?]*")
+    return out + [(*sp["bbox"], sp["text"].strip()) for sp, r in spans
+                  if syllable.fullmatch(sp["text"].strip()) and not any(inside(r, w) for w in out)]
 
 
 def _lyric_font(doc) -> list[tuple[str, float]]:

@@ -332,6 +332,8 @@ def rebuild(bar: B.Bar, staff: int, evs: list[tuple], D: int) -> None:
     for on, d in inside:
         move(on)
         pos = on
+        for off in d.findall("offset"):     # its onset counts it already
+            d.remove(off)
         items.append(d)
     for key in sorted(streams):
         move(0)
