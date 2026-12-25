@@ -41,6 +41,26 @@ def test_key_signature_is_no_accidental():
     assert VN.key_signatures(glyphs + naturals, glyphs[:1], SP)[-1] == (60, 0)      # the old key ends
 
 
+def test_stacked_flats_of_a_chord_are_no_key():
+    clef = (0, 115, 8, "&", 20)
+    key, chord = [(12, 110, 4, "b", 20), (16, 102.5, 4, "b", 20)], [(40, 120, 4, "b", 20), (44, 112.5, 4, "b", 20)]     # Bb Eb; F Ab
+    assert VN.key_signatures([clef, *key, *chord], [clef], SP, TOP) == [(0, 0), (12, -2)]
+
+
+def test_crosses_and_slashes_in_one_bar():
+    heads = [_head(10, 110, "Û"), _head(50, 102, "¿"), _head(80, 102, "¿")]
+    stems = [(10, 115, 130), _up(50, 102), _up(80, 102)]        # the stem of a slash starts at its lower end
+    assert [e[1] for e in VN.read_bar(heads, [], heads, stems, [], TOP, SP, F(3))] == [1, 1, 1]
+    assert [e[1] for e in VN.read_bar(heads[1:2], [], heads, stems, [], TOP, SP, F(2))] == [2]       # drawn like a quarter
+    assert [e[1] for e in VN.read_bar(heads[1:2], [], heads, [], [], TOP, SP, F(4))] == [4]
+
+
+def test_the_box_of_a_long_tie_reaches_away_from_the_head():
+    head = _head(50, 110)
+    assert VN.tied(head, [(0, 49, 111, 122)], SP) and not VN.tied(head, [(0, 49, 111, 130)], SP)
+    assert not VN.tied(head, [(0, 30, 111, 114)], SP)
+
+
 def test_rebuild_keeps_the_other_staff_and_the_marks():
     m = etree.fromstring(
         "<measure><note><pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice><staff>1</staff>"

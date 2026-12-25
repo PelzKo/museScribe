@@ -73,6 +73,12 @@ def test_the_scores_notes_replace_a_bar_that_differs_and_keep_its_marks():
     assert len([n for n in bar.notes() if n.findtext("time-modification/actual-notes") == "3"]) == 3
 
 
+def test_a_missed_dot_in_the_score_changes_nothing():
+    plan, bar = plan_of(note("C", 1) + note("E", 3))
+    assert FS.place_notes([plan], {(1, 1): [chord(0, 1, ("C", 4)), chord(1, 2, ("E", 4))]}, {}, D) == (set(), {1})
+    assert read(bar) == [(0, "C", 1), (1, "E", 3)]
+
+
 def test_the_book_wins_where_the_score_rests():
     for chords, doubt in ([], {1}), ("slash", set()), (None, {1}):
         plan, bar = plan_of(note("C", 4))

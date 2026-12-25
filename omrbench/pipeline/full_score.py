@@ -311,7 +311,7 @@ def _chords(placed, staff, here, key: int, curves, tail: dict | None) -> tuple[l
     for h in sung[0][1][3] if sung and tail != {} and clefs else ():
         clef = [c for c in clefs if c[0] < h[0]]
         d = VP.TOP_LINE[clef[-1][3]] - round((h[1] - st[0]) / (sp / 2)) if clef else None
-        if any(abs(c[1] - h[0]) < 1.5 * sp and abs((c[2] + c[3]) / 2 - h[1]) < 1.8 * sp for c in curves):
+        if VN.tied(h, curves, sp):
             if tail is None:
                 return None, None
             if d in tail:
@@ -380,7 +380,10 @@ def _read_bar(sy: dict, l: float, r: float, length: F, key, small, tails: dict) 
         if middle and (placed := _by_columns(evs, middle, length)):
             got[q] = staff, here, placed
     for q, (staff, here, placed) in got.items():
-        out[q], last[q] = _chords(placed, staff, here, key(staff, (l + r) / 2), sy["curves"], tails.get(q))
+        fifths = key(staff, (l + r) / 2)
+        tail = tails.get(q) if tails.get((q, "key"), fifths) == fifths else {}      # no tie into a new key (1 Violin 58)
+        tails[q, "key"] = fifths
+        out[q], last[q] = _chords(placed, staff, here, fifths, sy["curves"], tail)
     tails.update({q: last.get(q, {} if chords == [] else None) for q, chords in out.items()})
     return out
 
@@ -594,6 +597,9 @@ def place_notes(plans: list, score: dict, page: dict, D: int, drums: bool = Fals
                     continue
             else:
                 doubt.add(j + 1)
+                if chords and max(c.onset + c.value for c in chords) != F(length, D) and \
+                        {k[:4] for k in have} == {k[:4] for k in _count(chords)}:
+                    continue            # only a value differs, and with the score's the bar is not full (21 Utility 16)
             evs = _sequence(chords, F(length, D)) if chords and _count(chords) else None
             if evs is None or any((dur * D).denominator != 1 for dur, *_ in evs):
                 doubt.add(j + 1)

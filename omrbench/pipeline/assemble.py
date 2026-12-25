@@ -1296,7 +1296,13 @@ def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], pages: list[
                     B.put_marks(low, ev.under)
                 if ev.ties and len(cols[on]) == ev.heads:   # tie curves: head k from the top = k-th highest note
                     high = sorted(cols[on], key=_staff_step, reverse=True)
+                    k = next(k for k, e in enumerate(mb.events) if e is ev) + 1
+                    later = min((o for o in cols if o > on), default=None)
                     for h in ev.ties:
+                        if k < len(mb.events) and any(_staff_step(m) == _staff_step(high[h]) and m.findtext("pitch/alter", "0")
+                                                      != high[h].findtext("pitch/alter", "0") for m in cols.get(later, ())):
+                            ev.slurs.append((mb.events[k].x, True))         # from G# to G: no tie (16 Reed 94)
+                            continue
                         stats.ties_curves += high[h].find("notations/tied[@type='start']") is None
                         _add_tie(high[h], "start")
             break
@@ -2897,8 +2903,11 @@ def _canonical_singers(plans: list[SysPlan]) -> dict[str, str]:
     for name in counts:
         # "THREE" whose second row "CHILDREN:" was not read, "THE TSARINA" beside "TSARINA" (Anastasia 20)
         longer = {out[c] for c in counts if re.fullmatch(rf"{re.escape(name)} [A-Z]+", c)} - {out[name]}
+        numbered = re.fullmatch(r"\d+ (.+ \d+)", name)       # a bar number read into the label: "6 GROUP 2" (Anastasia 25)
         if name.startswith("THE ") and name[4:] in counts:
             out[name] = out[name[4:]]
+        elif numbered and numbered[1] in counts:
+            out[name] = out[numbered[1]]
         elif len(longer) == 1 and name in ("TWO", "THREE", "FOUR", "FIVE"):
             out[name] = longer.pop()
     return out
@@ -3003,7 +3012,8 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
         for gi, g in enumerate(p.system.groups()):
             if gi not in p.chosen:
                 continue
-            if gi in p.system.cue_groups or any(n.find("unpitched") is not None for bar in p.chosen[gi] for n in bar.notes()):
+            if gi in p.system.cue_groups or gi != p.system.piano_group and any(
+                    n.find("unpitched") is not None for bar in p.chosen[gi] for n in bar.notes()):
                 # a small staff, or drums (Ghost 16): nobody sings it, the truths leave it out; tempo and letters stay
                 cues += sum(not bar.rest_only for bar in p.chosen[gi])
                 for i, bar in enumerate(p.chosen[gi]):

@@ -70,8 +70,9 @@ def read_bar(heads, rests, glyphs, stems, shapes, top: float, sp: float, length:
     for h in heads:
         stem = ("whole", round(h[0]))
         if h[3] not in WHOLE:
-            near = [s for s in stems if h[0] - 1 <= s[0] <= h[0] + h[2] + 1 and s[1] - 0.6 * sp <= h[1] <= s[2] + 0.6 * sp]
-            if not near and h[3] not in DIAMOND:
+            reach = (1.3 if h[3] in "Û’" else 0.6) * sp         # the stem of a slash starts at its end
+            near = [s for s in stems if h[0] - 1 <= s[0] <= h[0] + h[2] + 1 and s[1] - reach <= h[1] <= s[2] + reach]
+            if not near and h[3] not in DIAMOND | {"¿"}:
                 return None
             stem = near and min(near, key=lambda s: min(abs(s[0] - h[0]), abs(s[0] - h[0] - h[2]))) or stem
         groups.setdefault(stem, []).append(h)
@@ -91,12 +92,22 @@ def read_bar(heads, rests, glyphs, stems, shapes, top: float, sp: float, length:
         dur = (RESTS[g[3]] or length) * (F(3, 2) if dotted(g, 1.5, 1.5) else 1)
         evs.append((g[0], dur, 1 if g[1] <= top + 2 * sp else 2, [], g[2]))
     evs.sort(key=lambda e: e[0])
+    plain = [k for k, e in enumerate(evs) if e[1] == 1 and any(h[3] == "¿" for h in e[3])]
+    if len(plain) == 1 and sum(e[1] for e in evs) == length - 1:
+        k = plain[0]            # a cross looks the same as a quarter and as a half (18 Utility)
+        evs[k] = (evs[k][0], F(2), *evs[k][2:])
     clash = any(b[0] - a[0] < 0.8 * a[4] for a, b in zip(evs, evs[1:]))
     if not clash and sum(e[1] for e in evs) == length:
         return [(x, dur, 1, hs) for x, dur, _, hs, _ in evs]
     if all(e[2] for e in evs) and all(sum(e[1] for e in evs if e[2] == v) == length for v in (1, 2)):
         return [e[:4] for e in evs]
     return None
+
+
+def tied(h, curves, sp: float) -> bool:
+    """A flat curve ends at the head: at the end of a long tie its box reaches far away from the head (19 PianoReduction 93)."""
+    return any(abs(c[1] - h[0]) < 1.5 * sp and (abs((c[2] + c[3]) / 2 - h[1]) < 1.8 * sp or c[3] - c[2] < 2.5 * sp and
+                                                min(abs(c[2] - h[1]), abs(c[3] - h[1])) < 1.3 * sp) for c in curves)
 
 
 def key_signatures(glyphs, clefs, sp: float, top: float | None = None) -> list[tuple[float, int]]:
@@ -122,7 +133,16 @@ def key_signatures(glyphs, clefs, sp: float, top: float | None = None) -> list[t
         d = VP.TOP_LINE[clef[-1][3]] - round((g[1] - top) / (sp / 2))
         return STEPS[d % 7] in {"#": "F", "b": "B", "n": "FB"}[g[3]] and not any(
             0 < h[0] - g[0] < 3.3 * sp and abs(h[1] - g[1]) < 0.3 * sp for h in heads)
+
+    def in_order(r) -> bool:
+        """The signs of a key stand in its order; the accidentals of a chord do not (16 Utility 40: Db and Ab)."""
+        clef = [c for c in clefs if c[0] < r[0][0]]
+        if top is None or not clef or r[0][3] == "n":
+            return True
+        steps = "".join(STEPS[(VP.TOP_LINE[clef[-1][3]] - round((g[1] - top) / (sp / 2))) % 7] for g in r)
+        return steps == "".join(VP.SHARPS if r[0][3] == "#" else VP.FLATS)[:len(r)]
     # naturals end the old key; signs of a new one behind them are the next run
+    runs = [r for r in runs if len(r) == 1 or in_order(r)]
     return [(start, 0)] + [(r[0][0], len(r) * {"#": 1, "b": -1, "n": 0}[r[0][3]]) for r in runs
                            if len(r) > 1 or 0 < r[0][0] - start < 6 * sp and r[0][0] < first or alone(r[0])]
 
@@ -249,8 +269,10 @@ def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curve
         heads = [g for g in here if g[3] in HEADS and g[4] >= 0.8 * full]
         rests = [g for g in here if g[3] in RESTS and g[4] >= 0.8 * full]
         length = B.bar_length(plan.times[i], D)
-        if single and not any(h[3] == "¿" for h in heads):
-            continue            # one-staff parts: only the bars with crosses, which no reader knows (16 Guitar)
+        if single:              # one-staff parts: only the bars with crosses, which no reader knows (16 Guitar)
+            if not any(h[3] == "¿" for h in heads):
+                continue
+            heads = sorted(heads + [g for g in here if g[3] in "Û’"])     # slashes between them (24 Guitar)
         evs = read_bar(heads, rests, here, stems, shapes, top, sp, F(length, D)) if heads and length else None
         if evs is None:
             continue
@@ -258,14 +280,14 @@ def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curve
         carried: dict = {}
         for h in evs[0][3] if clefs else ():        # a tie over the barline keeps the accidental
             d = VP.TOP_LINE[clefs[0][3]] - round((h[1] - top) / (sp / 2))
-            if d in prev and any(abs(c[1] - h[0]) < 1.5 * sp and abs((c[2] + c[3]) / 2 - h[1]) < 1.8 * sp for c in curves):
+            if d in prev and prev["key"] == key and tied(h, curves, sp):       # not into a new key (1 Violin 58)
                 carried[d] = prev[d]
         read = [(dur, v, [VP._spell(h, clefs, glyphs, top, sp, carried, key) for h in hs]) for _, dur, v, hs in evs]
         if any(None in s for _, _, s in read):
             prev = {}
             continue
         read = [(dur, v, sorted(s, key=lambda t: (t[1], STEPS.index(t[0])))) for dur, v, s in read]
-        prev = {o * 7 + STEPS.index(s): a for s, o, a, _ in read[-1][2]}
+        prev = {o * 7 + STEPS.index(s): a for s, o, a, _ in read[-1][2]} | {"key": key}
         want, at = Counter(), Counter()
         for dur, v, spelled in read:
             want.update((int(at[v] * D), s, o, a, int(dur * D)) for s, o, a, _ in spelled)
@@ -273,9 +295,11 @@ def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curve
         have = Counter((on, *VP._pitch(x), int(x.findtext("duration", "0"))) for on, x in VP._staff_notes(bar, staff)
                        if x.find("pitch") is not None)
         # nothing new, or only octaves differ (8va line)
-        if want <= have or Counter((a, s, al, d) for a, s, _, al, d in want.elements()) == \
+        if (want == have if single else want <= have) or Counter((a, s, al, d) for a, s, _, al, d in want.elements()) == \
                 Counter((a, s, al, d) for a, s, _, al, d in have.elements()):
             continue
         rebuild(bar, staff, read, D)
+        for t in [t for x in bar.notes() if single for t in (*x.findall("tie"), *x.findall("notations/tied"))]:
+            t.getparent().remove(t)         # the readers' ties; the drawn ones are placed next
         n += 1
     return n, prev

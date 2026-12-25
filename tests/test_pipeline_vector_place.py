@@ -172,3 +172,10 @@ def test_drawn_crosses_and_diamonds_become_note_heads(monkeypatch):
     monkeypatch.setattr(VP.SL, "_staves", lambda h: [[100, 105, 110, 115, 120]])
     assert VP.place_heads([plan], [], None) == 2
     assert [n.findtext("notehead") for n in bar.notes()] == ["x", None, None, "diamond"]     # only the crossed note of the chord
+
+
+def test_a_head_beside_a_chord_finds_its_accidental_left_of_the_chord():
+    clef, chord, moved = (0, 115, 8, "&", 20), (40, 120, 9, "w", 20), (49, 112.5, 6, "˙", 20)       # F, Ab
+    flat = (30, 112.5, 4, "b", 20)
+    assert VP._spell(moved, [clef], [clef, chord, moved, flat], 100, 5, {}, {}) == ("A", 4, -1, True)
+    assert VP._spell(moved, [clef], [clef, moved, flat], 100, 5, {}, {})[2] == 0

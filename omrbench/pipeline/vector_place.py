@@ -158,7 +158,7 @@ def place_heads(plans: list, pages: list, pdf) -> int:
                         pairs = zip(events, sorted(at)) if len(at) == len(events) else match_columns(plan, gi, i, si, events, at, page)
                         for ev, on in pairs:
                             notes = sorted(at[on], key=_step, reverse=True)
-                            shapes = [SL.HEAD_SHAPES.get(g[3]) for g in ev.heads]
+                            shapes = [{**SL.HEAD_SHAPES, "Û": "slash", "’": "slash"}.get(g[3]) for g in ev.heads]
                             if len(shapes) != len(notes):
                                 shapes = shapes[:1] * len(notes) if len(set(shapes)) == 1 else []
                             for note, shape in zip(notes, shapes):
@@ -268,7 +268,9 @@ def _spell(h, clefs, glyphs, top: float, sp: float, carried: dict, key: dict) ->
         return None
     d = TOP_LINE[clef[-1][3]] - round((h[1] - top) / (sp / 2))
     step = "CDEFGAB"[d % 7]
-    acc = [a for a in glyphs if a[3] in ACCIDENTALS and abs(a[1] - h[1]) < 0.3 * sp and 0 < h[0] - a[0] < 3.3 * sp]
+    # a head moved to the right of a chord has its accidental left of the chord (16 Utility 40)
+    beside = max((g[2] for g in glyphs if g[3] in SL.HEADS and 0 < h[0] - g[0] < 1.3 * g[2] and abs(g[1] - h[1]) < 3 * sp), default=0)
+    acc = [a for a in glyphs if a[3] in ACCIDENTALS and abs(a[1] - h[1]) < 0.3 * sp and 0 < h[0] - a[0] < 3.3 * sp + beside]
     if acc:
         carried[d] = ACCIDENTALS[max(acc)[3]]
     return step, d // 7, carried.get(d, key.get(step, 0)), bool(acc)
