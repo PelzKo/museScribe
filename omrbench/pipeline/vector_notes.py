@@ -1,4 +1,4 @@
-"""Notes of two-staff parts read from the drawing of a vector page (Ghost, G11): heads, stems, beams, flags,
+"""Notes of two-staff parts, and of one-staff bars with crosses, read from the drawing of a vector page (Ghost, G11): heads, stems, beams, flags,
 dots and rests of one staff bar. A bar is only replaced when what is printed fills it exactly and differs from
 the readers in more than octaves (8va lines) or chord notes the page shows nearer to the other staff."""
 from __future__ import annotations
@@ -16,8 +16,9 @@ from . import vector_place as VP
 # EngraverFontSet glyphs; None = a whole-bar rest
 RESTS = {"∑": None, "Ó": F(2), "Œ": F(1), "‰": F(1, 2), "≈": F(1, 4)}
 FLAGS = {"j": 1, "J": 1, "r": 2, "R": 2}
-HALF, WHOLE = set("˙"), set("w")
-HEADS = set("œ") | HALF | WHOLE
+DIAMOND = {c for c, shape in SL.HEAD_SHAPES.items() if shape == "diamond"}         # half with a stem, else whole
+HALF, WHOLE = set("˙") | DIAMOND, set("w")
+HEADS = set("œ¿") | HALF | WHOLE
 TYPES = {F(4): "whole", F(2): "half", F(1): "quarter", F(1, 2): "eighth", F(1, 4): "16th", F(1, 8): "32nd"}
 STEPS = "CDEFGAB"
 
@@ -70,9 +71,9 @@ def read_bar(heads, rests, glyphs, stems, shapes, top: float, sp: float, length:
         stem = ("whole", round(h[0]))
         if h[3] not in WHOLE:
             near = [s for s in stems if h[0] - 1 <= s[0] <= h[0] + h[2] + 1 and s[1] - 0.6 * sp <= h[1] <= s[2] + 0.6 * sp]
-            if not near:
+            if not near and h[3] not in DIAMOND:
                 return None
-            stem = min(near, key=lambda s: min(abs(s[0] - h[0]), abs(s[0] - h[0] - h[2])))
+            stem = near and min(near, key=lambda s: min(abs(s[0] - h[0]), abs(s[0] - h[0] - h[2]))) or stem
         groups.setdefault(stem, []).append(h)
     evs = []        # (x, duration, voice, heads, width)
     for stem, hs in groups.items():
@@ -222,7 +223,7 @@ def place_notes(plans: list, pages: list, pdf, D: int) -> int:
         for plan in sorted(VP._on_page(plans, page), key=lambda q: q.system.top):
             for gi, bars in plan.chosen.items():
                 group = plan.system.groups()[gi]
-                if len(group) != 2 or plan.system.piano_group not in (None, gi):
+                if len(group) > 2 or plan.system.piano_group not in (None, gi):
                     continue
                 for staff, st in enumerate(group, 1):
                     k = next((k for k, v in enumerate(staves) if abs(v[0] * sx - st.top) < st.interline), None)
@@ -230,12 +231,13 @@ def place_notes(plans: list, pages: list, pdf, D: int) -> int:
                         continue
                     line = (plan.system.logical[gi], staff)
                     done, tails[line] = _staff_bars(plan, bars, staff, by_staff.get(k, []), staves[k], sx, full,
-                                                    stems, shapes, curves, tails.get(line, {}), D)
+                                                    stems, shapes, curves, tails.get(line, {}), D, len(group) == 1)
                     n += done
     return n
 
 
-def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curves, prev: dict, D: int) -> tuple[int, dict]:
+def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curves, prev: dict, D: int,
+                single: bool = False) -> tuple[int, dict]:
     top, sp = lines[0], (lines[4] - lines[0]) / 4
     full = max((g[4] for g in glyphs if g[3] in HEADS), default=full)       # a piano staff can be small as a whole
     clefs = [g for g in glyphs if g[3] in VP.TOP_LINE and g[4] > 0.5 * full and top - 2 < g[1] < top + 4 * sp + 2]
@@ -247,6 +249,8 @@ def _staff_bars(plan, bars, staff, glyphs, lines, sx, full, stems, shapes, curve
         heads = [g for g in here if g[3] in HEADS and g[4] >= 0.8 * full]
         rests = [g for g in here if g[3] in RESTS and g[4] >= 0.8 * full]
         length = B.bar_length(plan.times[i], D)
+        if single and not any(h[3] == "¿" for h in heads):
+            continue            # one-staff parts: only the bars with crosses, which no reader knows (16 Guitar)
         evs = read_bar(heads, rests, here, stems, shapes, top, sp, F(length, D)) if heads and length else None
         if evs is None:
             continue

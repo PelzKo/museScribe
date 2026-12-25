@@ -426,7 +426,7 @@ class Pipeline(Engine):
         if not scan and sample.score_type != "drums":
             stats.vector_pitches = VP.place_pitches(plans, pages, sample.pdf)
             stats.vector_bars = VN.place_notes(plans, pages, sample.pdf, D)     # G11
-            if n := VP.clear_empty_bars(plans, pages, sample.pdf, D):
+            if n := VP.clear_empty_bars(plans, pages, sample.pdf, D, sample.score_type != "piano_reduction"):
                 LOG.info(f"{n} bar(s) without a drawn note are rests")
             marks = SL.read(sample.pdf, pages, marks=True)
             columns = A.place_marks(plans, marks, pages, stats)
@@ -534,6 +534,8 @@ class Pipeline(Engine):
                 LOG.info(f"full score: {len(changed)} bar(s) take its notes, to check: {sorted(doubt) or 'none'}")
         if repairs and not scan:
             stats.tremolos = VP.place_rolls(plans, pages, sample.pdf, D, sample.score_type == "drums")
+            if sample.score_type != "drums" and (n := VP.place_heads(plans, pages, sample.pdf)):
+                LOG.info(f"{n} note(s) with a cross or a diamond as head")
         if repairs and not scan and sample.score_type != "drums":
             A.low_octaves(plans, marks, columns)
         A.patch_octaves(plans, stats)       # after everything that compares notes with the page

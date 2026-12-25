@@ -286,7 +286,8 @@ def read_drum_page(pdf_page, page) -> list[SlashBar]:
     return out
 
 
-HEADS = set("œw˙")                # EngraverFontSet note heads
+HEADS = set("œw˙¿")               # EngraverFontSet note heads
+HEAD_SHAPES = {"¿": "x", "·": "diamond", "|": "diamond", "O": "diamond"}
 # "˘" / "ﬂ": accent + staccato above / below in one glyph
 MARKS = {">": ["accent"], "^": ["strong-accent"], "˘": ["accent", "staccato"], "ﬂ": ["accent", "staccato"],
          ".": ["staccato"], "-": ["tenuto"], "≤": ["up-bow"], "≥": ["down-bow"]}
@@ -305,7 +306,7 @@ def read_marks(pdf_page, page) -> list[SlashBar]:
     for sp in spans:
         for ch in sp["chars"]:
             g = (ch["bbox"][0], ch["origin"][1], ch["bbox"][2] - ch["bbox"][0], ch["c"])
-            if ch["c"] in "Û’|·¿":
+            if ch["c"] in "Û’|·":
                 others.append(g)
             elif ch["c"] == "◊":            # "8vb": to the end of its dashed line, or for this chord
                 lows.append((g[0], max((r.x1 for r in dashed if abs(r.y0 - g[1]) < 6 and 0 < r.x0 - g[0] < 25),

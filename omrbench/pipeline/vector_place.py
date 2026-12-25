@@ -28,8 +28,9 @@ def _pages(pdf, pages: list):
                     or classify_page(p, i + 1).kind != "vector":
                 continue
             spans = [s for s in SL.text_spans(p) if s["font"].split("+")[-1] == FONT]
-            glyphs = [(c["bbox"][0], c["origin"][1], c["bbox"][2] - c["bbox"][0], c["c"], s["size"])
-                      for s in spans for c in s["chars"]]
+            # "|", the wide diamond, is drawn one staff space above its baseline
+            glyphs = [(c["bbox"][0], c["origin"][1] - (s["size"] / 4 if c["c"] == "|" else 0), c["bbox"][2] - c["bbox"][0],
+                       c["c"], s["size"]) for s in spans for c in s["chars"]]
             yield p, pages[i], pages[i].width / p.rect.width, glyphs, max((s["size"] for s in spans), default=0)
 
 
@@ -96,28 +97,77 @@ def place_doubles(plans: list, pages: list, pdf) -> None:
 
 
 # every glyph that is no note: a bar with others (heads, crosses, slashes, one we do not know) is left alone
-NO_NOTE = set("#bn‹&?.>^-˘ﬂ≤≥æ0123456789uU∑Ó·Œ‰≈®ÅpPFfƒπzs")
+NO_NOTE = set("jJrR#bn‹&?.>^-˘ﬂ≤≥æ0123456789uU∑ÓŒ‰≈®ÅpPFfƒπzs")
 
 
-def clear_empty_bars(plans: list, pages: list, pdf, D: int) -> int:
+def clear_empty_bars(plans: list, pages: list, pdf, D: int, cues: bool = False) -> int:
     """A bar in whose place the page has no glyph that could be a note is a rest (a "3/4" was read as a note and a rest,
-    Ghost 1 Trumpet). Returns the count."""
+    Ghost 1 Trumpet). `cues`: heads small for their staff are no notes either (parts; a reduction keeps them). Returns
+    the count."""
     n = 0
     for _, page, sx, glyphs, _ in _pages(pdf, pages):
-        notes = [((x + w / 2) * sx, y * sx) for x, y, w, c, _ in glyphs if c.strip() and c not in NO_NOTE]
+        notes = [((x + w / 2) * sx, y * sx, size * sx if cues and (c in SL.HEADS or c in SL.HEAD_SHAPES or c in "Û’") else 1e9)
+                 for x, y, w, c, size in glyphs if c.strip() and c not in NO_NOTE]
         for plan in _on_page(plans, page):
             for gi, g in enumerate(plan.system.groups()):
                 far = 6 * g[0].interline            # ledger lines
+                least = 3.4 * g[0].interline        # a full-size head is set at four spaces, a cue at three
                 for i, (l, r) in enumerate(plan.xs):
                     bar = plan.chosen[gi][i] if gi in plan.chosen else None
                     if bar is None or bar.rest_only or r <= l or any(
-                            l <= x < r and g[0].top - far < y < g[-1].bottom + far for x, y in notes):
+                            l <= x < r and g[0].top - far < y < g[-1].bottom + far and size > least for x, y, size in notes):
                         continue
                     rest = B.rest_bar(bar.staves, B.bar_length(plan.times[i], D), D)
                     rest.items[0:0] = [e for e in bar.items if e.tag in ("direction", "harmony")]
                     rest.clefs, rest.key, rest.barlines = bar.clefs, bar.key, bar.barlines
                     plan.chosen[gi][i] = rest
                     n += 1
+    return n
+
+
+def place_heads(plans: list, pages: list, pdf) -> int:
+    """The drawn head shapes (crosses of spoken lines and muted strums, diamonds) onto the notes: the k-th column of a
+    staff bar <-> its k-th onset, else by x; in a chord with as many notes as heads the k-th from the top."""
+    from types import SimpleNamespace as NS
+    n = 0
+    for p, page, sx, glyphs, full in _pages(pdf, pages):
+        staves = SL._staves(SL._drawings(p)[0])
+        by_staff: dict = {}
+        for g in sorted(glyphs) if staves else ():
+            if g[3] in SL.HEADS or g[3] in SL.HEAD_SHAPES or g[3] in "Û’":
+                k = min(range(len(staves)), key=lambda k: max(staves[k][0] - g[1], g[1] - staves[k][4], 0))
+                by_staff.setdefault(k, []).append(g)
+        for plan in _on_page(plans, page):
+            for gi, group in enumerate(plan.system.groups()):
+                for si, st in enumerate(group if gi in plan.chosen else (), 1):
+                    k = next((k for k, v in enumerate(staves) if abs(v[0] * sx - st.top) < st.interline), None)
+                    for i, (l, r) in enumerate(plan.xs):
+                        cols: list[list] = []
+                        for g in by_staff.get(k, ()):
+                            if l <= g[0] * sx < r:
+                                if cols and g[0] - cols[-1][0][0] <= 1.01 * g[2]:
+                                    cols[-1].append(g)
+                                else:
+                                    cols.append([g])
+                        if not any(g[3] in SL.HEAD_SHAPES for c in cols for g in c):
+                            continue
+                        at: dict[int, list] = {}
+                        for on, note in _staff_notes(plan.chosen[gi][i], si):
+                            at.setdefault(on, []).append(note)
+                        events = [NS(x=c[0][0] * sx, heads=sorted(c, key=lambda g: g[1])) for c in cols]
+                        pairs = zip(events, sorted(at)) if len(at) == len(events) else match_columns(plan, gi, i, si, events, at, page)
+                        for ev, on in pairs:
+                            notes = sorted(at[on], key=_step, reverse=True)
+                            shapes = [SL.HEAD_SHAPES.get(g[3]) for g in ev.heads]
+                            if len(shapes) != len(notes):
+                                shapes = shapes[:1] * len(notes) if len(set(shapes)) == 1 else []
+                            for note, shape in zip(notes, shapes):
+                                if shape and note.find("notehead") is None:
+                                    head = etree.Element("notehead")
+                                    head.text = shape
+                                    before = next((e for e in note if e.tag in ("staff", "beam", "notations", "lyric")), None)
+                                    note.append(head) if before is None else before.addprevious(head)
+                                    n += 1
     return n
 
 

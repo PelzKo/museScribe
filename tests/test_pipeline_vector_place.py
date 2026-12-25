@@ -149,9 +149,26 @@ def test_a_bar_without_a_drawn_note_is_a_rest(monkeypatch):
     st = NS(top=100, bottom=120, interline=5)
     plan = NS(n=3, xs=[(0, 100), (100, 200), (200, 300)], times=[("3", "4")] * 3,
               chosen={0: [B.Bar([_words("solo"), _note()], "crop") for _ in range(3)]}, system=NS(groups=lambda: [[st]]))
-    glyphs = [(20, 105, 5, "3", 19), (20, 115, 5, "4", 19), (50, 105, 5, "∑", 19), (150, 135, 6, "œ", 19), (250, 110, 6, "?!", 19)]
+    glyphs = [(20, 105, 5, "3", 19), (20, 115, 5, "4", 19), (50, 105, 5, "∑", 19), (150, 135, 6, "œ", 19), (250, 110, 6, "·", 19)]
     monkeypatch.setattr(VP, "_pages", lambda *_: [(None, None, 1, glyphs, 19)])
     monkeypatch.setattr(VP, "_on_page", lambda *_: [plan])
     assert VP.clear_empty_bars([plan], [], None, 12) == 1
-    assert [b.rest_only for b in plan.chosen[0]] == [True, False, False]        # a head on a ledger line; a glyph we do not know
+    assert [b.rest_only for b in plan.chosen[0]] == [True, False, False]        # a head on a ledger line; a diamond
     assert plan.chosen[0][0].items[0].tag == "direction"
+    glyphs[-1] = (250, 110, 4, "¿", 15)         # a cue
+    assert VP.clear_empty_bars([plan], [], None, 12) == 0 and VP.clear_empty_bars([plan], [], None, 12, cues=True) == 1
+
+
+def test_drawn_crosses_and_diamonds_become_note_heads(monkeypatch):
+    from types import SimpleNamespace as NS
+    st = NS(top=100, bottom=120, interline=5)
+    bar = B.Bar([_note("G", 4), _note("E", 5), _note("G", 4), _note("B", 4)], "crop")
+    bar.items[1].insert(0, etree.Element("chord"))
+    plan = NS(xs=[(0, 100)], chosen={0: [bar]}, system=NS(groups=lambda: [[st]]))
+    glyphs = [(20, 115, 6, "¿", 19), (20, 102, 6, "œ", 19), (50, 115, 6, "œ", 19), (80, 110, 6, "·", 19)]
+    monkeypatch.setattr(VP, "_pages", lambda *_: [(None, NS(), 1, glyphs, 19)])
+    monkeypatch.setattr(VP, "_on_page", lambda *_: [plan])
+    monkeypatch.setattr(VP.SL, "_drawings", lambda p: ([],))
+    monkeypatch.setattr(VP.SL, "_staves", lambda h: [[100, 105, 110, 115, 120]])
+    assert VP.place_heads([plan], [], None) == 2
+    assert [n.findtext("notehead") for n in bar.notes()] == ["x", None, None, "diamond"]     # only the crossed note of the chord
