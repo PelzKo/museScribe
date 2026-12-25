@@ -26,6 +26,7 @@ def test_recount_takes_the_one_system_that_explains_the_surplus():
     # both readers took the key signature at the line end for a bar
     assert A.recounts([plan(4, []), plan(5, [], [400, 380, 410, 390, 90])], [(0, 1, 1)]) == {1: 4}
     assert A.recounts([plan(5, [], [400, 380, 410, 390, 90])], [(0, 0, 2)]) == {}
+    assert A.recounts([plan(4, []), plan(2, [2, 3]), plan(4, [4])], [(0, 2, -1)]) == {1: 3}  # a missed barline (Anastasia 19)
 
 
 def test_bar_number_belongs_to_the_nearest_barline():

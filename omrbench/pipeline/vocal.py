@@ -251,8 +251,11 @@ def _owner(sy: System, y: float) -> tuple[int, int, str] | None:
     if not below:
         gi, no = where(above[-1])
         return gi, no, "below"
-    if above and below[0] in piano and above[-1] not in piano:
-        # between a voice and the piano: the nearer one
+    if above and below and any(above[-1] in g and below[0] in g for g in groups):
+        gi, no = where(above[-1])
+        return gi, no, "below"          # between the two staves of a keyboard
+    if above and above[-1] not in piano:
+        # between a voice and the piano or the next voice: the nearer one (Ghost prints a singer's dynamics below)
         if y - above[-1].bottom < below[0].top - y:
             gi, no = where(above[-1])
             return gi, no, "below"
@@ -326,7 +329,7 @@ def place_marks(plans, pages: list[Page], D: int, stats, kinds: tuple[str, ...] 
                 continue
             g = sy.groups()[gi]
             if zone == "between":       # above the lowest staff = between it and the one above (cue staves dropped)
-                if not (len(g) >= 2 and staff_no == len(g) and placement == "above"):
+                if not (len(g) >= 2 and staff_no == len(g) - 1 and placement == "below"):
                     continue
                 staff_no, placement = 1, "below"
             elif zone == "below" and placement != "below":

@@ -186,3 +186,15 @@ def test_a_head_beside_a_chord_finds_its_accidental_left_of_the_chord():
     flat = (30, 112.5, 4, "b", 20)
     assert VP._spell(moved, [clef], [clef, chord, moved, flat], 100, 5, {}, {}) == ("A", 4, -1, True)
     assert VP._spell(moved, [clef], [clef, moved, flat], 100, 5, {}, {})[2] == 0
+
+
+def test_a_mark_between_two_staves_belongs_to_the_nearer_voice_or_to_both_hands():
+    from omrbench.pipeline import vocal
+    from omrbench.pipeline.layout import Staff, System
+    staves = [Staff(1, 0, 100, 140, 0, 900), Staff(2, 0, 300, 340, 0, 900)]
+    voices = System(page=1, id=1, staves=staves, stacks=[])
+    voices.groups = lambda: [[staves[0]], [staves[1]]]
+    assert vocal._owner(voices, 180) == (0, 1, "below")     # Ghost: under its singer
+    assert vocal._owner(voices, 280) == (1, 1, "above")     # Anastasia: over its singer
+    voices.groups = lambda: [staves]
+    assert vocal._owner(voices, 280) == (0, 1, "below")     # a keyboard: between the hands

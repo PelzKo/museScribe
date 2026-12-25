@@ -104,7 +104,7 @@ class Stats:
     graces_retyped: int = 0        # flagless graces given the piece's grace type
     graces_dropped: int = 0        # half/whole "graces" (misreads)
     wedges_dropped: int = 0        # hairpins longer than max_wedge_bars / unpaired
-    surplus: list | None = None    # (first system, last system, bars read too many between two printed numbers)
+    surplus: list | None = None    # (first system, last system, bars read too many (too few: negative) between two printed numbers)
 
     def to_dict(self) -> dict:
         return {"bars": dict(self.bars), "systems": dict(self.systems),
@@ -2314,8 +2314,8 @@ def _without_surplus(bars: list[B.Bar] | None, n: int) -> list[B.Bar] | None:
 
 
 def recounts(plans: list[SysPlan], surplus: list[tuple[int, int, int]]) -> dict[int, int]:
-    """{system: bar count} for the surplus `align_bars` found: between two printed numbers d bars too many were
-    read, and exactly one system there has a reader that counted d fewer; else, for one bar, exactly one system
+    """{system: bar count} for the surplus `align_bars` found: between two printed numbers d bars too many (negative:
+    too few) were read, and exactly one system there has a reader that counted d fewer; else, for one bar, exactly one system
     ends with a narrow bar: the key / time signature that announces the next line, read as a bar by both readers."""
     def narrow(p: SysPlan) -> bool:
         w = [st.right - st.left for st in p.system.stacks]
@@ -2508,8 +2508,11 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
             steps.append((o, prev_off, prev_j))
         prev_off, prev_j = o.offset, o.j
     if stats.surplus is None:       # the first round, before rest bars are dropped
+        # not where the bar too many is one only homr read at the line's end: it goes below, both readers' counts are right
+        beyond = lambda o, pj: sum(_courtesy(plans[k], i) and 0 < (plans[k].counts or (0,))[0] <= i for k, i in flat[pj + 1:o.j])
         stats.surplus = [(flat[max(pj, 0)][0], flat[max(o.j - (o.kind != "end"), 0)][0], before - o.offset)
-                         for o, before, pj in steps if o.offset < before and not restart(o)]
+                         for o, before, pj in steps if o.offset < before and not restart(o) and beyond(o, pj) < before - o.offset
+                         or o.offset > before and o.kind == "number"]
 
     def offset_at(j: int) -> int:
         off = base

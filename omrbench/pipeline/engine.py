@@ -441,6 +441,13 @@ class Pipeline(Engine):
             V.place_marks(plans, pages, D, stats, kinds=("wedge",))
         if not scan:         # drum books too (R44: Ghost 5 bass drum 3-7)
             A.place_sim(plans, SL.read_lines(sample.pdf, pages, B.SIM))
+        if vocal and not scan:
+            dyns, pins = SL.read_dynamics(sample.pdf, pages), SL.read_hairpins(sample.pdf, pages)
+            for page in pages:
+                if page.number in dyns:
+                    page.marks = [m for m in page.marks if m.kind not in ("dynamics", "wedge")] + [
+                        layout.Mark("dynamics", "DYNAMICS_" + tok, x, y, 0, 0, 1.0) for x, y, tok in dyns[page.number]] + [
+                        layout.Mark("wedge", kind, x0, y0, x1 - x0, y1 - y0, 1.0) for x0, x1, y0, y1, kind in pins.get(page.number, [])]
         if vocal:
             V.attach_lyrics(plans, pages, D, stats,
                             None if scan else SL.read_lyric_marks(sample.pdf, pages))
@@ -503,9 +510,10 @@ class Pipeline(Engine):
             pickup = any(b == 0 and not ltr for b, ltr, _ in song_time) if song_time else None
             end = int(sample.meta["song_bars"]) - bool(pickup) if sample.meta.get("song_bars") else None
             A.align_bars(plans, D, stats, LOG, letters, end, pickup)
-            if fresh and (fix := A.recounts(plans, stats.surplus or [])):
+            # missing bars of a drum book: homr counts them, but Audiveris' bars and a rest are less work than its drums
+            if fresh and (fix := A.recounts(plans, [t for t in stats.surplus or [] if t[2] > 0 or sample.score_type != "drums"])):
                 again = self.assemble(sample, fresh[0], books, fresh[1], fresh[2], workdir, recount=fix)
-                if sum(d for *_, d in fresh[2].surplus or []) < sum(d for *_, d in stats.surplus):
+                if sum(abs(d) for *_, d in fresh[2].surplus or []) < sum(abs(d) for *_, d in stats.surplus):
                     LOG.info("bar counts settled by the printed numbers: " + ", ".join(
                         f"{where(systems, k)} {n} bars" for k, n in fix.items()))
                     return again
@@ -613,6 +621,10 @@ class Pipeline(Engine):
             # the score and the Voices file hold the same voices: report the larger count, not the last file's
             n = max(musicxml.dedup_lyrics(root, plain_text) for root in [score, *(files or {}).values()])
             LOG.info(f"plainText: lyrics dropped in {n} bar(s) of later voices")
+        if not scan:
+            for root in [score, *(files or {}).values()]:
+                for p in root.findall("part"):
+                    p.set("omrbench-drawn", "1")        # R42 (`drop_lone_marks`) keeps its marks
         for note in stats.notes:
             if not note.startswith("bar numbers:"):     # those were logged as they happened
                 LOG.info(f"assemble: {note}")

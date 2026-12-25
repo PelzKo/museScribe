@@ -192,6 +192,10 @@ def test_dynamic_only_one_book_has_goes():
     assert musicxml.drop_lone_marks(books, "dynamics", 4) == 0
     musicxml.strip_internal_attrs(books[0][0])
     assert not books[0][0].find(".//direction").attrib
+    books[0][0].set("omrbench-drawn", "1")      # a glyph of a vector PDF is printed
+    assert musicxml.drop_lone_marks(books, "dynamics", 4) == 0
+    musicxml.strip_internal_attrs(books[0][0])
+    assert musicxml.drop_lone_marks(books, "dynamics", 4) == 1
 
 
 def test_word_only_one_book_has_goes_playing_words_stay():
@@ -294,6 +298,21 @@ def test_barline_vote_needs_two_books():
     books = [[marks(4, 0, 1)], [marks(4, 0, 2)], [marks(4, 9, 9)], [marks(4, 9, 9)]]
     musicxml.share_barlines(books, 4)
     assert [i for i, m in enumerate(books[2][0]) if m.find("barline/repeat[@direction='backward']") is not None] == [1]
+
+
+def test_one_double_barline_at_a_cut_is_one_vote():
+    # Anastasia 5B: printed after bar 1, the cut's empty bars 2-3 stand before it in some books and after it in others
+    from lxml import etree
+    from omrbench import musicxml
+    double = '<barline location="right"><bar-style>light-light</bar-style></barline>'
+
+    def part(at):
+        return etree.fromstring('<part>' + ''.join(
+            f'<measure><note>{"<rest/>" if i in (1, 2) else "<pitch/>"}</note>{double if i == at else ""}</measure>'
+            for i in range(5)) + '</part>')
+    books = [[part(at)] for at in (0, 2, 2, 9, 9)]
+    musicxml.share_barlines(books, 5)
+    assert all([i for i, m in enumerate(b[0]) if m.findtext("barline/bar-style") == "light-light"] == [2] for b in books)
 
 
 def test_tie_over_three_bars_and_slur_over_seven_are_dropped():

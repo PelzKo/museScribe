@@ -535,7 +535,7 @@ def _agreed(el: etree._Element) -> bool:
 
 def strip_internal_attrs(root: etree._Element) -> None:
     """Remove the pipeline's working attributes (omrbench-*) before the files are final."""
-    for d in root.iter("direction"):
+    for d in root.iter("direction", "part"):
         for k in [k for k in d.attrib if k.startswith("omrbench-")]:
             del d.attrib[k]
 
@@ -544,7 +544,8 @@ def drop_lone_marks(books: list[list[etree._Element]], kind: str, playing: int,
                     bars: int | None = None) -> int:
     """R42: a dynamic (`kind` "dynamics": the same one) or fermata ("fermata": any) that no other book
     has in that bar, where at least `playing` books have notes, is almost always made up: removed.
-    One vote per book, only parts with the song's bar count. Returns the marks removed."""
+    One vote per book, only parts with the song's bar count; a book read from its vector drawing
+    (`omrbench-drawn`) keeps its dynamics and fermatas, they are printed (the truths leave its lone words out too). Returns the marks removed."""
     parts = [p for b in books for p in b]
     counts = [len(p.findall("measure")) for p in parts]
     common = int(bars) if bars else max(set(counts), key=counts.count, default=0)
@@ -563,7 +564,7 @@ def drop_lone_marks(books: list[list[etree._Element]], kind: str, playing: int,
             plays[i] = plays.get(i, 0) + 1
     removed = 0
     for p, c in zip(parts, counts):
-        if c != common:
+        if c != common or kind != "words" and p.get("omrbench-drawn"):
             continue
         for i, m in enumerate(p.findall("measure")):
             if plays.get(i, 0) < playing:
@@ -618,6 +619,15 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
         nbooks += any(p in voters for p in b)
         for k in mine:
             votes[k] = votes.get(k, 0) + 1
+    # one printed double barline at a cut stands before its empty bars in some books and after them in others (5B)
+    silent = {i for i in range(common) if not any(n.find("rest") is None for p in voters for n in p.findall("measure")[i].iter("note"))}
+    doubles = sorted(i for i, mark in votes if mark == "double")
+    at = None
+    for i in doubles:
+        if at is not None and silent.issuperset(range(at + 1, i + 1)):
+            few, i = sorted((at, i), key=lambda j: votes[j, "double"])
+            votes[i, "double"] += votes.pop((few, "double"))
+        at = i
     keep = {k for k, n in votes.items() if n >= 0.45 * nbooks}     # R27: 6 of 13 books (song 4) count
     # R27: a kept repeat start without an end before the next start gets the end most books have there
     starts = sorted(i for i, mark in keep if mark == "repeat-start")
