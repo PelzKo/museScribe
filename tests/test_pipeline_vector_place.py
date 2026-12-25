@@ -91,3 +91,54 @@ def test_chord_added_degree_and_bass_only():
     assert m[4] == "4" and chords.parse("E m") and chords.BASS.fullmatch("/F")
     h = chords.harmony(chords.Symbol(1, 0, 0, 1, 1, "C", 0, "major", "", add="9"))
     assert h.findtext("degree/degree-value") == "9"
+
+
+def test_repeat_signs_are_two_dots_beside_a_line():
+    st = [100, 105, 110, 115, 120]
+    lines = [(50, 100, 120), (52, 100, 120), (200, 100, 120)]
+    def dots(x):
+        return [(x, 107.5, 2, ".", 19), (x, 112.5, 2, ".", 19)]
+    glyphs = dots(55) + dots(194) + dots(120) + [(48, 107.5, 2, ".", 19)]       # 120: a chord of dotted notes; one dot alone
+    assert VP.repeat_signs(glyphs, lines, st) == [(56, "repeat-start"), (195, "repeat-end")]
+
+
+def test_a_multi_bar_rest_keeps_its_barlines():
+    from types import SimpleNamespace as NS
+    from omrbench.pipeline import assemble as A
+    rest = B.rest_bar(1, 48, 12)
+    rest.barlines = frozenset({"repeat-start", "repeat-end"})
+    plan = A.SysPlan(NS(page=1, stacks=[], staves=[], groups=lambda: [[1]]), 0, n=1, xs=[(0, 100)], times=[("4", "4")],
+                     chosen={0: [rest]}, mr={0: ("count", 3, 3)}, evidence=[(50, "count", 3, 3)])
+    plan.drawn = True
+    A.expand_multirests([plan], {}, 12, A.Stats())
+    assert [set(b.barlines) for b in plan.chosen[0]] == [{"repeat-start"}, set(), {"repeat-end"}]
+
+
+def test_the_lines_of_a_start_repeat_are_no_double_barline():
+    def part():
+        p = etree.fromstring("<part><measure/><measure/><measure/></part>")
+        for i, xml in ((0, '<barline location="right"><bar-style>light-light</bar-style></barline>'),
+                       (1, '<barline location="left"><repeat direction="forward"/></barline>'),
+                       (1, '<barline location="right"><repeat direction="backward"/></barline>')):
+            p[i].append(etree.fromstring(xml))
+        return p
+    parts = [part(), part()]
+    M.share_barlines([[p] for p in parts], 3)
+    assert [sorted(M._barline_marks(m)) for m in parts[0]] == [[], ["repeat-end", "repeat-start"], []]
+
+
+def test_a_drawn_roll_goes_to_its_note_and_replaces_the_read_ones(monkeypatch):
+    from types import SimpleNamespace as NS
+    a, b = _note(dur=8, unpitched=True), _note(dur=8, unpitched=True)
+    b.append(etree.fromstring('<notations><ornaments><tremolo type="single">3</tremolo></ornaments></notations>'))
+    st = NS(top=100, bottom=120, interline=5)
+    plan = NS(n=2, xs=[(0, 100), (100, 200)], chosen={0: [B.Bar([a], "crop"), B.Bar([b], "crop")]},
+              system=NS(staves=[st], groups=lambda: [[st]]))
+    monkeypatch.setattr(VP, "_pages", lambda *_: [(None, None, 1, [(48, 98, 6, "æ", 19)], 19)])
+    monkeypatch.setattr(VP, "_on_page", lambda *_: [plan])
+    monkeypatch.setattr(VP.V, "_system_of", lambda page, plans, y: plan)
+    monkeypatch.setattr(VP.V, "_positions", lambda plan, gi, i, *_: [(50 + 100 * i, 0, None)])
+    monkeypatch.setattr(VP.SL, "_drawings", lambda p: ([], [], [], [], [(52, 148, 122, 126)]))       # a tie from bar to bar
+    assert VP.place_rolls([plan], [], None, 2, drums=True) == 1
+    assert [n.findtext("notations/ornaments/tremolo") for n in (a, b)] == ["3", None]
+    assert [n.find("notations/tied").get("type") for n in (a, b)] == ["start", "stop"]

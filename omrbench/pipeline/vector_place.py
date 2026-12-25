@@ -8,6 +8,7 @@ from lxml import etree
 from . import bars as B
 from . import vector as SL
 from . import vocal as V
+from ..musicxml import _add_tie
 
 FONT = "EngraverFontSet"
 TOP_LINE = {"&": 38, "?": 26}           # clef glyph -> diatonic number (C0 = 0) of the top staff line: F5, A3
@@ -53,17 +54,32 @@ def double_lines(vlines: list[tuple], top: float, bottom: float) -> list[float]:
     return [b for a, b in zip(xs, xs[1:]) if 0.15 * sp < b - a < sp]
 
 
+def repeat_signs(glyphs, vlines: list[tuple], st: list) -> list[tuple[float, str]]:
+    """(x, "repeat-start" | "repeat-end") of a staff: two dots around the middle line beside a full-height line. A chord
+    with two dotted heads has no line there."""
+    sp = (st[4] - st[0]) / 4
+    dots = [[x + w / 2 for x, y, w, c, _ in glyphs if c == "." and abs(y - st[2] - d * sp / 2) < .25 * sp] for d in (-1, 1)]
+    tall = [x for x, y0, y1 in vlines if y0 <= st[0] + .5 and y1 >= st[4] - .5]
+    out = []
+    for x in sorted(x for x in dots[0] if any(abs(x - q) < .1 * sp for q in dots[1])):
+        near = min(tall, key=lambda t: abs(t - x), default=None)
+        if near is not None and abs(near - x) < 1.6 * sp:
+            out.append((x, "repeat-end" if near > x else "repeat-start"))
+    return out
+
+
 def place_doubles(plans: list, pages: list, pdf) -> None:
-    """G5: the printed double barlines replace the readers' ones; `share_barlines` still votes."""
-    for p, page, sx, _, _ in _pages(pdf, pages):
+    """G5: the printed double barlines and repeat signs replace the readers' ones; `share_barlines` still votes."""
+    for p, page, sx, glyphs, _ in _pages(pdf, pages):
         thin = [(it[1].x, min(it[1].y, it[2].y), max(it[1].y, it[2].y)) for d in p.get_drawings()
                 if d["type"] == "s" and (d.get("width") or 0) < 0.5
                 for it in d["items"] if it[0] == "l" and abs(it[1].x - it[2].x) < 0.1]
+        drawn = SL._drawings(p)
         mine = _on_page(plans, page)
         for plan in mine:
             for bar in (b for g in plan.chosen.values() for b in g):
-                bar.barlines = bar.barlines - {"double"}
-        for st in SL._staves(SL._drawings(p)[0]):
+                bar.barlines = bar.barlines - {"double", "repeat-start", "repeat-end"}
+        for st in SL._staves(drawn[0]):
             hit = next(((plan, gi, s) for plan in mine for gi, g in enumerate(plan.system.groups()) for s in g
                         if gi in plan.chosen and abs(s.top - st[0] * sx) < s.interline), None)
             if hit is None:
@@ -73,6 +89,65 @@ def place_doubles(plans: list, pages: list, pdf) -> None:
                 i = min(range(plan.n), key=lambda i: abs(plan.xs[i][1] - x * sx))
                 if abs(plan.xs[i][1] - x * sx) < 2 * s.interline:
                     plan.chosen[gi][i].barlines = plan.chosen[gi][i].barlines | {"double"}
+            for x, mark in repeat_signs(glyphs, drawn[1] + drawn[2], st):
+                i = V._bar_index(plan, x * sx + (2 if mark == "repeat-start" else -2) * s.interline)
+                if i is not None:
+                    plan.chosen[gi][i].barlines = plan.chosen[gi][i].barlines | {mark}
+
+
+def place_rolls(plans: list, pages: list, pdf, D: int, drums: bool = False) -> int:
+    """The tremolo glyphs (three strokes, centred on the head or its stem) replace the readers' ones, on the nearest note
+    of their staff; in a drum book, whose curves nobody else reads, the ties between notes too. Returns the tremolos."""
+    n_rolls = 0
+    for p, page, sx, glyphs, _ in _pages(pdf, pages):
+        mine = _on_page(plans, page)
+        for note in (n for q in mine for g in q.chosen.values() for b in g for n in b.notes()):
+            for orn in note.findall("notations/ornaments"):
+                for t in orn.findall("tremolo"):
+                    orn.remove(t)
+                if not len(orn):
+                    orn.getparent().remove(orn)
+
+        def nearest(x: float, y: float, far: float) -> tuple | None:
+            """(plan, group, bar, onset, staff, interline) of the note at x on the staff at y."""
+            plan = V._system_of(page, mine, y)
+            if plan is None:
+                return None
+            st = min(plan.system.staves, key=lambda t: max(t.top - y, y - t.bottom, 0))
+            gi, g = next((k, g) for k, g in enumerate(plan.system.groups()) if st in g)
+            i = V._bar_index(plan, x)
+            pos = V._positions(plan, gi, i, g, page, D, g.index(st) + 1) if gi in plan.chosen and i is not None else []
+            px, on, _ = min(pos, key=lambda t: abs(t[0] - x), default=(None, 0, None))
+            if px is None or len(pos) > 1 and abs(px - x) > far * st.interline:
+                return None
+            return plan, gi, i, on, g.index(st) + 1, st
+        for x, y, w, c, _ in glyphs:
+            if c == "æ" and (hit := nearest((x + w / 2) * sx, y * sx, 3)):
+                plan, gi, i, on, staff, _ = hit
+                note = next(n for o, n in _staff_notes(plan.chosen[gi][i], staff) if o == on)
+                nt = _notations(note)
+                etree.SubElement(etree.SubElement(nt, "ornaments"), "tremolo", type="single").text = "3"
+                n_rolls += 1
+        for x0, x1, y0, y1 in SL._drawings(p)[4] if drums else ():
+            a, b = (nearest(x * sx, (y0 + y1) / 2 * sx, 2.5) for x in (x0, x1))
+            if a is None or b is None or a[:4] == b[:4]:
+                continue
+
+            def note_at(hit):       # the head the curve's ends are at
+                plan, gi, i, on, staff, st = hit
+                return min((n for o, n in _staff_notes(plan.chosen[gi][i], staff) if o == on), key=lambda n: min(
+                    abs(st.top + (38 - _step(n)) * st.interline / 2 - y * sx) for y in (y0, y1)))
+            n, m = note_at(a), note_at(b)
+            if _step(n) == _step(m):
+                _add_tie(n, "start")
+                _add_tie(m, "stop")
+    return n_rolls
+
+
+def _step(note) -> int:
+    """Diatonic number (C0 = 0) of a note's place on the staff."""
+    s = note.findtext("pitch/step") or note.findtext("unpitched/display-step") or "B"
+    return "CDEFGAB".index(s) + 7 * int(note.findtext("pitch/octave") or note.findtext("unpitched/display-octave") or 4)
 
 
 def place_fermatas(plans: list, pages: list, pdf, D: int) -> None:

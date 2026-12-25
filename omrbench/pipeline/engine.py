@@ -530,6 +530,8 @@ class Pipeline(Engine):
                     columns |= A.place_marks(plans, marks, pages, stats, only=changed)
                     stats.slurs = A.place_slurs(plans, marks, columns)
                 LOG.info(f"full score: {len(changed)} bar(s) take its notes, to check: {sorted(doubt) or 'none'}")
+        if repairs and not scan:
+            stats.tremolos = VP.place_rolls(plans, pages, sample.pdf, D, sample.score_type == "drums")
         if repairs and not scan and sample.score_type != "drums":
             A.low_octaves(plans, marks, columns)
         A.patch_octaves(plans, stats)       # after everything that compares notes with the page

@@ -625,6 +625,7 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
         ends = [(n, -j) for (j, mark), n in votes.items() if mark == "repeat-end" and a <= j < b]
         if ends and not any((j, "repeat-end") in keep for j in range(a, b)):
             keep.add((-max(ends)[1], "repeat-end"))     # a tie: the first one
+    keep -= {(i - 1, "double") for i, mark in keep if mark == "repeat-start"}      # the lines of the repeat sign itself
     written = 0
     for p in parts:
         if nbooks < 2 and p in voters:

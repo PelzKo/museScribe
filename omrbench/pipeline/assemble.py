@@ -1856,7 +1856,7 @@ def exact_counts(plans: list[SysPlan], counts: dict[int, list], D: int) -> None:
                     if not g[i].rest_only:
                         rest = B.rest_bar(g[i].staves, B.bar_length(plan.times[i], D), D)
                         rest.items[0:0] = [e for e in g[i].items if e.tag == "direction"]
-                        rest.clefs, rest.key = g[i].clefs, g[i].key
+                        rest.clefs, rest.key, rest.barlines = g[i].clefs, g[i].key, g[i].barlines
                         g[i] = rest
             if l + 0.2 * (r - l) <= x <= r - 0.2 * (r - l):     # "2" over a barline: a two-bar repeat
                 plan.evidence.append((x, "count", n, n))
@@ -2112,6 +2112,8 @@ def expand_multirests(plans: list[SysPlan], crop: dict, D: int, stats: Stats) ->
                 first.items = [e for e in g[i].items if e.tag == "direction"] + first.items
                 first.clefs, first.key = g[i].clefs, g[i].key
                 extra = [B.rest_bar(g[i].staves, length, D) for _ in range(count - 1)]
+                first.barlines = g[i].barlines & {"repeat-start"}       # the others stand at the rest's end
+                extra[-1].barlines = g[i].barlines - {"repeat-start"}
                 g[i:i + 1] = [first] + extra
             plan.times[i:i + 1] = [plan.times[i]] * count
             plan.xs[i:i + 1] = [plan.xs[i]] * count
