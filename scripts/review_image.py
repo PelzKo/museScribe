@@ -3,7 +3,8 @@
 A full page spends the reader's image tokens on margins, on the systems of the song before and on other players'
 staves, and the reader has to count bars to say which one it means. Here every system is cut out, from the first to
 the last staff that counts, and gets a white band with the transcription's bar numbers at the bar starts. The cut
-between two systems runs through the row with the least ink, so hairpins and slurs stay whole.
+between two systems runs around the marks (scans are tilted, a straight one would clip them), so hairpins, dynamics and
+slurs stay whole and each is in one picture.
 """
 from dataclasses import dataclass
 
@@ -15,7 +16,8 @@ DPI = 225
 MAX_HEIGHT = 2200           # of one image; both readers scale larger ones down
 MAX_AREA = 7.5e6            # pixels of one call, what two full pages at 200 dpi have
 PAD = 2.6                   # staff heights kept above and below a system when nothing else is near
-NOISE = 8                   # dark pixels of a row that is blank paper
+FREE = 0.3                  # staff heights next to a staff the cut keeps out of
+STEP = 4                    # columns the cut takes at a time; it moves up or down 3 rows at most in one step
 BAND = 30                   # height of the band with the bar numbers
 
 
@@ -43,44 +45,65 @@ def systems(index, pages, sung_only=False):
     return list(out.values())
 
 
-def quietest(ink, lo, hi, towards):
-    """The row with the least ink in lo..hi; of equal ones the nearest to `towards`."""
-    lo = min(max(0, int(lo)), len(ink) - 1)
-    rows = np.arange(lo, max(lo + 1, min(len(ink), int(hi))))
-    return int(min(rows, key=lambda r: (ink[r], abs(r - towards))))
+def seam(dark, lo, hi, ideal):
+    """The way from left to right through rows lo..hi with the least ink, close to the row `ideal`: a row per column."""
+    lo = min(max(0, int(lo)), len(dark) - 1)
+    hi = max(lo + 1, min(len(dark), int(hi)))
+    ideal = min(max(lo, int(ideal)), hi - 1)
+    if not dark[max(0, ideal - 1):ideal + 2].any():
+        return np.full(dark.shape[1], ideal)
+    part = np.pad(dark[lo:hi], ((1, 1), (0, -dark.shape[1] % STEP))).astype(np.uint8)
+    ink = part.reshape(len(part), -1, STEP).sum(2, dtype=np.int32)
+    ink = ink[:-2] + ink[1:-1] + ink[2:]            # three rows, so that no step jumps over a thin line
+    rows = np.arange(hi - lo)
+    cost = (ink + 0.0002 * np.abs(rows + lo - ideal)[:, None]).astype(np.float32)
+    moves, came = np.arange(-3, 4), np.zeros(ink.shape, int)
+    reach, stay = rows[:, None] + 3 + moves, (0.001 * np.abs(moves)).astype(np.float32)
+    total = cost[:, 0]
+    for c in range(1, ink.shape[1]):
+        before = np.pad(total, 3, constant_values=np.inf)[reach] + stay
+        best = before.argmin(1)
+        came[:, c] = rows + moves[best]
+        total = before[rows, best] + cost[:, c]
+    way = [int(total.argmin())]
+    for c in range(ink.shape[1] - 1, 0, -1):
+        way.append(came[way[-1], c])
+    return np.repeat(way[::-1], STEP)[:dark.shape[1]] + lo
 
 
-def lines(ink, width, height):
-    """Rows of printed staff lines: at least five dark rows within a staff height (scans are tilted, so a line covers
-    only part of a row)."""
-    rows = np.flatnonzero(ink > 0.2 * width)
-    return [r for r in rows if ((rows >= r - height) & (rows <= r + height)).sum() >= 5]
+def printed_staves(ink, width, height):
+    """[(first row, last row)] of the printed staves: groups of dark rows about a staff high (scans are tilted, so a
+    line covers only part of a row). A long hairpin has as many dark rows, but close together."""
+    rows, groups = np.flatnonzero(ink > 0.2 * width), []
+    for r in rows:
+        if groups and r - groups[-1][-1] < 0.4 * height:
+            groups[-1].append(r)
+        else:
+            groups.append([r])
+    return [(g[0], g[-1]) for g in groups if len(g) >= 5 and g[-1] - g[0] > 0.65 * height]
 
 
-def cuts(ink, found, height, width):
-    """[(first row, last row)] of the systems of a page; found: [System], height: of a staff in rows. Staves the index
-    does not have (another player's, cues) count as neighbours, too."""
-    h, out, near = len(ink), [], 0.8 * height
-    printed = lines(ink, width, height)
+def cuts(dark, found, height):
+    """[(upper, lower cut)] of the systems of a page, each a row per column; dark: the page's dark pixels, found:
+    [System], height: of a staff in rows. Staves the index does not have (another player's, cues) are neighbours, too."""
+    h, width = dark.shape
+    printed, out = printed_staves(dark.sum(1), width, height), []
 
     def cut(edge, limit, way):
-        """The quietest row about PAD staves from the edge (way 1 = down), at most half way to a near neighbour."""
+        """Around the marks about PAD staves from the edge (way 1 = down), or half way to a neighbour so near that the
+        strip between two such cuts would be small: a mark in it would be in no picture."""
         room = (limit - edge) * way
-        ideal = edge + way * (PAD * height if room >= 2 * PAD * height else room / 2)
-        reach = near if room >= 2 * PAD * height else max(0, room / 2 - near)
-        row = quietest(ink, ideal - reach, ideal + reach + 1, ideal)
-        if ink[row] > NOISE:        # through music (stems under a high beam): further out there may be a blank row
-            far = quietest(ink, *sorted((ideal, limit - way * 0.3 * height)), ideal)
-            row = far if ink[far] < ink[row] / 2 else row
-        return row
+        ideal, free = PAD * height if room >= 3 * PAD * height else room / 2, min(FREE * height, room / 3)
+        ends = sorted((edge + way * free, edge + way * min(room - free, ideal + 4 * height)))
+        return seam(dark, *ends, edge + way * ideal)
 
     for i, s in enumerate(found):
         top, bottom = s.staves[0][0] * h, s.staves[-1][1] * h
         above = found[i - 1].full[1] * h if i else 0
         below = min(s.end, found[i + 1].full[0] if i + 1 < len(found) else 1) * h
-        above = max([above, *(r for r in printed if r < top - 0.5 * height)])
-        below = min([below, *(r for r in printed if r > bottom + 0.5 * height)])
-        out.append((min(cut(top, above, -1), int(top)), max(cut(bottom, below, 1), int(bottom) + 1)))
+        above = max([above, *(z for _, z in printed if z < top - 0.2 * height)])
+        below = min([below, *(a for a, _ in printed if a > bottom + 0.2 * height)])
+        out.append((np.minimum(cut(top, above, -1), int(top)), np.maximum(cut(bottom, below, 1), int(bottom) + 1)))
     return out
 
 
@@ -109,13 +132,15 @@ def slices(pdf, found):
             h, w = gray.shape
             left = int(max(0, min(s.bars[0][1] for s in mine) - 0.05) * w)      # labels stand left of the staff
             right = int(min(1, max(s.bars[-1][2] for s in mine) + 0.015) * w)
-            ink = (gray[:, left:right] < 128).sum(1)
+            gray = gray[:, left:right]
             staff = np.median([(b - a) * h for s in mine for a, b in s.staves])
-            rows = cuts(ink, mine, staff, right - left)
-            for s, (a, z) in zip(mine, rows):
+            for s, (upper, lower) in zip(mine, cuts(gray < 128, mine, staff)):
+                a, z = upper.min(), lower.max()
+                rows = np.arange(a, z)[:, None]
+                own = np.where((rows >= upper) & (rows < lower), gray[a:z], 255)
                 img = Image.new("RGB", (right - left, z - a + BAND), "white")
                 img.paste(band(right - left, s.bars, left, w), (0, 0))
-                img.paste(Image.fromarray(gray[a:z, left:right]), (0, BAND))
+                img.paste(Image.fromarray(own.astype(np.uint8)), (0, BAND))
                 out.append((s, img))
     return out
 

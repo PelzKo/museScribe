@@ -2,6 +2,7 @@
 import sys
 from pathlib import Path
 
+import numpy as np
 import pymupdf
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
@@ -57,3 +58,20 @@ def test_a_staff_the_index_does_not_have_is_a_neighbour(tmp_path):
     (_, img), = I.slices(pdf, I.systems(bars(1, 1, [1, 2], [[0.375, 0.4]]), [1]))
     dark = sum(p < 128 for p in img.convert("L").crop((0, I.BAND, img.width, img.height)).tobytes())
     assert dark < 18 * img.width                            # five thin lines, not ten and the mark
+
+
+def test_a_tilted_hairpin_and_a_high_label_stay_with_their_staves():
+    """No straight row is free between them; and a long hairpin is not a staff that stops the cut."""
+    dark = np.zeros((600, 1200), bool)
+    for top in (100, 260):                      # two staves of 60 rows
+        dark[top:top + 61:15] = True
+    for x in range(500, 1100):                  # rows 180-215, wider than a fifth of the page
+        for y in (215 - (x - 500) // 20 - (x - 500) // 60, 215 - (x - 500) // 20 + (x - 500) // 60):
+            dark[y - 1:y + 2, x] = True
+    dark[200:245, 20:80] = True                 # a boxed number over the lower staff
+    found = [I.System(1, [], [(t / 600, (t + 60) / 600)], (t / 600, (t + 60) / 600)) for t in (100, 260)]
+    (_, end), (start, _) = I.cuts(dark, found, 60)
+    cols = np.arange(1200)
+    assert not dark[end, cols].any() and (end[500:1100] > 215 - (cols[500:1100] - 500) // 20).all()
+    assert (start[20:80] < 200).all() and (start >= end).all()
+    assert I.printed_staves(dark.sum(1), 1200, 60) == [(100, 160), (260, 320)]

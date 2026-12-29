@@ -25,15 +25,15 @@ from pathlib import Path
 
 from lxml import etree
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 import review_edit as E  # noqa: E402
 import review_tool as T  # noqa: E402
+from omrbench.pipeline.text import MUTE_OFF, MUTE_ON, MUTE_PREP  # noqa: E402
 
 ORDER = ["notes", "tie", "artic", "trem", "slur", "lyrics", "dyn", "hairpin", "fermata", "text"]
 ARTIC = {**{k: f"artic{k.capitalize()}Above" for k in ("staccato", "tenuto", "accent", "marcato", "staccatissimo")},
          "upbow": "stringsUpBow", "downbow": "stringsDownBow", "open": "brassMuteOpen", "closed": "brassMuteClosed"}
 KNOWN = {v.removesuffix("Above") for v in ARTIC.values()}       # any other mark on a note stays: the answer cannot name it
-GERMAN = {"open": "offen", "senza sord.": "offen", "mute": "gedämpft", "con sord.": "gedämpft"}
 PLAYING = {"pizz", "arco", "offen", "gedämpft"}
 MARKS = ("Lyrics", "Articulation", "Ornament", "TremoloSingleChord", "Arpeggio")
 
@@ -326,7 +326,9 @@ def _apply_one(score, o, later):
     elif k == "text":
         _drop(score, s, b, "StaffText", "PlayTechAnnotation")
         for t, p in new:
-            t = GERMAN.get(t.lower(), t)
+            t = "" if MUTE_PREP.match(t) else "gedämpft" if MUTE_ON.match(t) else "offen" if MUTE_OFF.match(t) else t
+            if not t:                                # "to St. Mute": a preparation, left out
+                continue
             E.add_text(score, s, b, _pos(p), t,
                        "PlayTechAnnotation" if t.lower().strip(".") in PLAYING else "StaffText")
 

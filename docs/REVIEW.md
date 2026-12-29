@@ -35,7 +35,7 @@ Marks are caught less reliably: of the bars of Anastasia 1 and 2 where a mark st
 hairpins, 13 of 20 with slurs, 19 of 25 with dynamics and 5 of 6 with articulations were coloured (count by Codex Astra on
 the saved answers, 2026-12-25; it does not apply the house conventions, so some of these differences are no errors). Look
 through hairpins, slurs and dynamics once over the whole song. A slur or hairpin colours only the bar it starts in;
-fermatas and tempo words set by rule (`review_lint.py`) are not coloured. The report lists the same bars per part ("Look at"). To get everything black again when you are done:
+what the rules of `review_lint.py` set (fermatas, tempo words, hairpin starts, sextuplets, grace strokes) is not coloured. The report lists the same bars per part ("Look at"). To get everything black again when you are done:
 
 ```bash
 python scripts/review_tool.py uncolour results/anastasia/all_musescore/08_..._aireview.mscz anastasia-8.mscz
@@ -82,13 +82,17 @@ reader, because their notes stand an octave lower than the printed line reads.
 
 1. `plan`: which staves come from which book, from the workbook and the song folder; which bars are on which page, from
    the pipeline's `bars.json`.
-2. The rule fixes of `review_lint.py` that need no page (percussion sounds the MuseScore import loses, fermatas most
-   parts have).
+2. The rule fixes of `review_lint.py` that need no page, before the reading and again after it: percussion sounds the
+   MuseScore import loses, fermatas most parts have, pizz. / gedämpft / offen without the type MuseScore plays, hairpins
+   that start between two notes or shortly after a dynamic, two sixteenth triplets on one beat (one sextuplet), single
+   eighth grace notes without a stroke (scanned books only).
 3. `review_image.py` cuts the book's own systems out of the pages at 225 dpi (no margins, no other songs, no other
    players' staves, in the vocal score no piano) and writes our bar numbers above them in red. One call holds as many
-   systems as two full pages have pixels. The cut runs along a blank row, also where a beam stands far above the staff
-   (until 2026-12-25 it could cut through the stems, and the reader then saw quarters instead of eighths: Anastasia 2
-   Keyboard 1 went from 54 to 97 edits; with whole images it goes to 9).
+   systems as two full pages have pixels. The cut runs around the marks from left to right,
+   because scans are tilted and a straight cut clips hairpins. Until 2026-12-29 it was straight and took a long hairpin
+   for a neighbouring staff: in the 37 reviewed songs of Anastasia something was in no picture in 1 244 of 9 470 systems
+   (box numbers and tempo words included). Between two close systems a mark can land on the wrong side; the prompt says
+   which staff it belongs to.
 4. The message holds our staves of these bars as text and the bars `review_lint.py` finds odd ("look at them twice").
    The rules and the answer format are the same in every call and go in as the system prompt, so both plans count
    them as cached. The reader has no tools and an empty folder. It never sees the repository or a truth file.
@@ -105,7 +109,27 @@ notes, tempo words once per score, a fermata most parts have goes into all of th
 
 `python scripts/review_score.py anastasia 2` prints the hand edits before and after, for songs with a truth.
 
-**Newest measurement** (2026-12-25, state 6 809, Codex, one run each, only books that were never used for tuning). Every
+**Newest measurement** (2026-12-29, Codex, `scripts/review_score.py`'s count, the same books as below):
+
+| Books | Before the review | old cuts | new cuts | new cuts + rules |
+|---|---|---|---|---|
+| Anastasia 1, all | 243 | 134 | 121 / 106 (two runs) | 89 |
+| Anastasia 2, all | 238 | 127 | 133 / 126 (two runs) | 118 |
+| Anastasia 3: Keyboard 1, Violin 1, Trombone | 415 | 311 | 297 | 292 |
+| Anastasia 4: Violin 1, Cello, Reed 1, Reed 3, Keyboard 1 | 951 | 524 | 486 | 431 |
+| together (second runs) | 1 847 | 1 096 (-41 %) | 1 015 (-45 %) | **930 (-50 %)** |
+
+62 calls instead of 61. Two runs of the same song differ by up to 15 edits. In song 3 one of the 12 old answers did not fit
+the current calls. The rules were derived from the truths of these songs, so on other songs they can gain less.
+Of the 169 hairpin edits left, 15 are missing hairpins and 36 extra ones; 115 are there with another start or end.
+
+A second reading of the corrected score by Claude (old cuts, 29 calls, 5 points of its 5-hour window) changed songs 1 and 2
+from 261 to 262 edits: not worth it.
+
+Answers saved before 2026-12-29 were asked with the old cuts, and some calls hold other bars now: read these songs again
+instead of using `--apply`.
+
+**Measurement of 2026-12-25** (state 6 809, Codex, one run each, only books that were never used for tuning). Every
 edit that is left was also judged blind against the page (`scripts/error_classes.py`, `docs/ERRORS.md` section 3):
 
 | Books | Edits before | after | our own errors before | after |
@@ -118,6 +142,16 @@ edit that is left was also judged blind against the page (`scripts/error_classes
 
 The difference between the two gains is the truth: where it lacks a printed mark, a right correction costs an edit. The 61
 calls cost 19 points of the ChatGPT 5-hour window and 3 of the week.
+
+**Full songs, time and quota** (2026-12-25 evening, `gpt-6.1-terra` high, 6 jobs, one song after the other, no Claude
+fallback; no truth for these, so no gain):
+
+| Song | Calls | Time | ChatGPT 5-hour window | Week | Applied / refused |
+|---|---|---|---|---|---|
+| Anastasia 7 | 16 | 107 s | 0 -> 5 % | 42 -> 42 % | 184 / 1 |
+| Anastasia 8 | 21 | 132 s | 5 -> 9 % | 42 -> 43 % | 256 / 0 |
+| Anastasia 9 | 28 | 269 s | 9 -> 18 % | 43 -> 45 % | 523 / 5 |
+| together | 65 | 508 s | 18 points | 3 points | 963 / 6 |
 
 **Earlier measurement** (same day, older state, `gpt-6.1-terra`, high effort), one run each, so differences of a few
 percent are chance:

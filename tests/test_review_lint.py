@@ -108,3 +108,38 @@ def test_one_line_percussion_gets_legend_sound(tmp_path):
     xml = f.read_text()
     assert "[drum]" not in L.lint(f) and f"<pitch>{legend[0][0]}</pitch>" in xml
     assert "<lines>1</lines>" in xml and "Bass Drum" not in xml
+
+
+def test_hairpin_starts_sextuplets_and_grace_strokes(tmp_path):
+    note = "<Note><pitch>60</pitch><tpc>14</tpc></Note>"
+    small = f"<Chord><durationType>16th</durationType>{note}</Chord>"
+    triplet = ("<Tuplet><normalNotes>2</normalNotes><actualNotes>3</actualNotes><baseNote>16th</baseNote>"
+               f"<Number><text>3</text></Number></Tuplet>{small * 3}<endTuplet/>")
+    grace = f"<Chord><appoggiatura/><durationType>eighth</durationType>{note}</Chord>"
+    quarter = f"<Chord><durationType>quarter</durationType>{note}</Chord>"
+    hairpin = ('<Spanner type="HairPin"><HairPin><subtype>0</subtype></HairPin><next><location>'
+               "<measures>1</measures><fractions>{}</fractions></location></next></Spanner>")
+    end = '<Spanner type="HairPin"><prev><location><measures>-1</measures><fractions>{}</fractions></location></prev></Spanner>'
+    # bar 1: mf on beat 1, a hairpin on the second note of the group; bar 2: its end, then one between two notes
+    group = triplet.replace(small, small + hairpin.format("-7/24"), 1)
+    bars = (f"<Measure><voice>{TS}{quarter}<Dynamic><subtype>mf</subtype></Dynamic>{group}{triplet}{grace}{quarter}</voice></Measure>"
+            f"<Measure><voice>{end.format('7/24')}<location><fractions>1/8</fractions></location>{hairpin.format('-1/8')}"
+            f"<location><fractions>-1/8</fractions></location>{quarter * 3}</voice></Measure>"
+            f"<Measure><voice>{end.format('1/8')}{grace}{grace}{quarter * 3}</voice></Measure>")
+    f = tmp_path / "s.mscx"
+    bars = bars.replace(quarter, f"<PlayTechAnnotation><text>pizz.</text></PlayTechAnnotation>{quarter}", 1)
+    f.write_text(f"<museScore><Score>{PART.format(n='A')}<Staff id='1'>{bars}</Staff></Score></museScore>")
+    out = L.lint(f, scans={"1"})
+    assert '1: [playback] "pizz." does not change the sound: playTechType pizzicato  [fix-safe]' in out
+    assert "1: [hairpin] starts @7/6, shortly after the dynamic @1  [fix-safe]" in out
+    assert "2: [hairpin] starts @1/2, between two notes @0  [fix-safe]" in out
+    assert out.count("[tuplet]") == 1 and out.count("[grace]") == 1         # two graces in a row have no stroke
+    assert "[grace] single grace note without a stroke\n" in L.lint(f)      # a drawn page: named, not changed
+    L.lint(f, fix_safe=True, scans={"1"})
+    again = L.lint(f, scans={"1"})
+    assert not any(k in again for k in ("[playback]", "[hairpin]", "[tuplet]", "[grace]", "[span]", "[length]"))
+    score = L.etree.parse(str(f)).getroot().find("Score")
+    starts, ends = L.E.spanner_ends(score, 1)
+    assert [(b, t) for _, b, t in starts] == [(1, L.F(1, 4)), (2, 0)] and [b for _, b, _ in ends] == [2, 3]
+    assert [L._target(s, b, t, "next") for s, b, t in starts] == [(2, 0), (3, 0)]
+    assert f.read_text().count("<actualNotes>6</actualNotes>") == 1 and f.read_text().count("<acciaccatura/>") == 1

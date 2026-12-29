@@ -181,11 +181,12 @@ def test_codex_flags_only_what_this_version_knows(monkeypatch):
 def test_a_system_is_cut_above_its_beams_not_through_the_stems():
     import numpy as np
     import review_image as I
-    ink = np.zeros(1000, int)
+    dark = np.zeros((1000, 1000), bool)
     for top in (100, 600):                      # two staves of 60 rows
-        ink[top:top + 61:15] = 900
-    ink[380:600] = 40                           # stems up to a beam far above the lower staff
-    ink[370:380] = 150
+        dark[top:top + 61:15, 50:950] = True
+    dark[380:600, 200:400:40] = True            # stems up to a beam far above the lower staff
+    dark[370:380, 200:361] = True
     found = [I.System(1, [], [(t / 1000, (t + 60) / 1000)], (t / 1000, (t + 60) / 1000)) for t in (100, 600)]
-    (_, upper_end), (lower_start, _) = I.cuts(ink, found, 60, 1000)
-    assert 160 < lower_start < 370 and ink[lower_start] == 0 and upper_end <= 370
+    (_, upper_end), (lower_start, _) = I.cuts(dark, found, 60)
+    assert 160 < lower_start.min() and lower_start[200:361].max() < 370 and (upper_end <= lower_start).all()
+    assert not dark[lower_start, np.arange(1000)].any()

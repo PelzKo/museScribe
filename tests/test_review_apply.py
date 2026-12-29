@@ -160,3 +160,11 @@ def test_a_wrong_tie_over_the_barline_does_not_cost_the_notes(score):
     done, bad = run(score, op(1, "notes", "r4 C#4/4~"))
     assert len(done) == 1 and [b[0]["k"] for b in bad] == ["tie"] and not ties(score)
     assert E.chords(score, 1, 1)[0].findtext("Note/pitch") == "61"
+
+
+def test_playing_words_are_german_like_in_the_pipeline(score):
+    done, bad = run(score, op(1, "text", [["Cup Mute", 0], ["to St. Mute", 1]]), op(3, "text", [["pizz.", 0]]), op(2, "text", [["Open", 0], ["dolce", 0]]))
+    assert len(done) == 3 and not bad
+    assert [(x.findtext("text"), x.findtext("playTechType")) for x in score.iter("PlayTechAnnotation")] == [
+        ("gedämpft", "mute"), ("offen", "open"), ("pizz.", "pizzicato")]
+    assert [x.findtext("text") for x in score.iter("StaffText")] == ["dolce"]

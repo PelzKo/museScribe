@@ -206,11 +206,28 @@ def add_dynamic(score, sid, b, pos, sub):
     insert_at(bar(score, sid, b).find("voice"), pos, d)
 
 
+PLAYBACK = {"pizz": "pizzicato", "gedämpft": "mute", "offen": "open"}     # what MuseScore plays; "arco" has no type
+
+
+def playback(el):
+    """The playTechType a playing word lacks: without it the word is printed, but the sound does not change."""
+    text = el.find("text")
+    word = "".join(text.itertext()).strip().lower().strip(".") if text is not None else ""
+    return PLAYBACK.get(word) if el.tag == "PlayTechAnnotation" and el.find("playTechType") is None else None
+
+
+def set_playback(el):
+    if kind := playback(el):
+        el.insert(0, etree.Element("playTechType"))
+        el[0].text = kind
+
+
 def add_text(score, sid, b, pos, text, kind="SystemText"):
     """Text at bar b, pos (Fraction of a whole note): SystemText (tempo headings, "Attacca": on the top staff),
     StaffText (expression words) or PlayTechAnnotation (playing words: "pizz.", "gedämpft")."""
     el = etree.Element(kind)
     E(el, "text").text = text
+    set_playback(el)
     insert_at(bar(score, sid, b).find("voice"), pos, el)
     return el
 

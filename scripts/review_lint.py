@@ -9,6 +9,12 @@ Prints one line per finding, grouped by staff: `bar: [kind] what`. Kinds:
   clef       clef change in a non-keyboard part (almost always a misread; cello / bassoon / trombone can be real)
   span       slur or hairpin over more than 4 bars; spanner half without its partner (cross-staff glissandi:
              looked up on the other staff); duplicate hairpin (fix-safe)
+  hairpin    starts between two notes, or less than a beat after a dynamic but not half a beat (fix-safe: moved back
+             to the note / the dynamic; in the truths 1 010 of 1 046 start at a note, none at such a distance)
+  playback   pizz. / gedämpft / offen without the type MuseScore plays (fix-safe)
+  tuplet     two sixteenth triplets on one beat (fix-safe: one sextuplet, as the truths always have it)
+  grace      a single eighth grace note without a stroke (fix-safe in parts named in `scans`: 149 of 150 in the
+             Anastasia truths have it; drawn pages are read exactly and stay)
   tie        two ties on one note
   rest-mark  articulation on a rest (fix-safe: removed)
   text       system / tempo text repeated on several staves (fix-safe: kept on the top one); staff text in 3+ parts,
@@ -133,6 +139,73 @@ def check_clefs(st):
                 if c.tag == "Clef" and c.findtext("isHeader") != "1" and not (b == 1 and t == 0):
                     st.add(b, "clef", f"clef change to {c.findtext('concertClefType')} "
                                       "(in a wind / string part almost always a misread)")
+
+
+def check_hairpin_starts(st, score):
+    for s, b, t in E.spanner_ends(score, st.sid)[0]:
+        notes = [p for p in st.chord_starts(b) if p < t]
+        near = [p for bar, p, _ in st.dyn if bar == b and 0 < t - p < F(1, 4) and t - p != F(1, 8)]
+        to = max(near) if near else max(notes) if notes and t not in st.chord_starts(b) else None
+        if to is not None:
+            st.add(b, "hairpin", f"starts @{t * 4}, " + ("shortly after the dynamic" if near else "between two notes")
+                   + f" @{to * 4}", lambda s=s, b=b, t=t, to=to: _start_hairpin(score, st.sid, s, b, t, to))
+
+
+def check_playback(st):
+    for b, tag, text, el, t in st.texts:
+        if kind := E.playback(el):
+            st.add(b, "playback", f'"{text}" does not change the sound: playTechType {kind}', lambda el=el: E.set_playback(el))
+
+
+def _start_hairpin(score, sid, s, b, t, to):
+    """Move the start of a hairpin inside its bar; its end stays."""
+    eb, ep = _target(s, b, t, "next")
+    ends = [e for e, b2, t2 in E.spanner_ends(score, sid)[1] if (b2, t2) == (eb, ep) and _target(e, b2, t2, "prev") == (b, t)]
+    s.getparent().remove(s)
+    s.remove(s.find("next"))
+    E.loc(s, "next", eb - b, ep - to)
+    E.insert_at(E.bar(score, sid, b).find("voice"), to, s)
+    for e in ends:
+        e.remove(e.find("prev"))
+        E.loc(e, "prev", b - eb, to - ep)
+
+
+def check_tuplets(st):
+    quarters = True
+    for b, m in enumerate(st.measures, 1):
+        if (sig := m.find(".//TimeSig/sigD")) is not None:
+            quarters = sig.text in ("2", "4")
+        for v in m.findall("voice") if quarters else []:
+            before = None                           # the triplet that began on the beat: (Tuplet, its endTuplet)
+            for c, t in E.timeline(v):
+                if c.tag == "Tuplet":
+                    small = (c.findtext("actualNotes"), c.findtext("normalNotes"), c.findtext("baseNote")) == ("3", "2", "16th")
+                    if small and before and before[1] is not None and t % F(1, 4) == F(1, 8):
+                        st.add(b, "tuplet", f"two sixteenth triplets on the beat @{(t - F(1, 8)) * 4}: one sextuplet",
+                               lambda a=before, c=c: _sextuplet(*a, c))
+                    before = [c, None] if small and t % F(1, 4) == 0 else None
+                elif c.tag == "endTuplet" and before:
+                    before[1] = c
+
+
+def _sextuplet(first, end, second):
+    first.find("actualNotes").text, first.find("normalNotes").text = "6", "4"
+    if (number := first.find("Number/text")) is not None:
+        number.text = "6"
+    for el in (end, second):
+        el.getparent().remove(el)
+
+
+def check_graces(st, scanned):
+    for b, m in enumerate(st.measures, 1):
+        for v in m.findall("voice"):
+            chords = [c for c in v if c.tag in ("Chord", "Rest")]
+            for i, c in enumerate(chords):
+                near = chords[max(0, i - 1):i] + chords[i + 1:i + 2]
+                if (g := c.find("appoggiatura")) is not None and c.findtext("durationType") == "eighth" and \
+                        not any(E.is_grace(x) for x in near):
+                    st.add(b, "grace", "single grace note without a stroke",
+                           (lambda g=g: g.__setattr__("tag", "acciaccatura")) if scanned else None)
 
 
 def _target(s, b, t, tag):
@@ -460,7 +533,8 @@ def check_doublings(staves):
                                          "bars: one of them misread?")
 
 
-def lint(path, staves=None, fix_safe=False, plain=""):
+def lint(path, staves=None, fix_safe=False, plain="", scans=()):
+    """scans: staff ids of the parts read from scanned pages."""
     tree = etree.parse(str(path))
     score = tree.getroot().find("Score")
     sts, n = [], 0
@@ -474,6 +548,10 @@ def lint(path, staves=None, fix_safe=False, plain=""):
         check_clefs(st)
         check_spanners(st, score)
         check_marks(st)
+        check_hairpin_starts(st, score)
+        check_playback(st)
+        check_tuplets(st)
+        check_graces(st, st.sid in scans)
     check_texts(sts, score)
     check_fermatas(score, sts, {x.strip() for x in plain.split(",") if x.strip()})
     check_cues(sts)

@@ -35,6 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import pymupdf
 import yaml
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
@@ -45,6 +46,7 @@ import review_image as I  # noqa: E402
 import review_lint as L  # noqa: E402
 import review_tool as T  # noqa: E402
 from omrbench import config, musicxml, project  # noqa: E402
+from omrbench.pdfkind import classify_page  # noqa: E402
 from omrbench.transcribe import SCORES_DIR, output_names, parse_pages, part_labels, staff_order  # noqa: E402
 
 MODEL = {"codex": ("gpt-6.1-terra", "high"), "claude": ("claude-sonnet-5-6", "medium")}
@@ -65,6 +67,8 @@ multi-bar rest). They are the "b" of your answer. When a red number stands a lit
 printed bars from the first red number of the system. The small black numbers are the printed ones, and they win: where
 one says something else than the red number (often after a cut, "[to] 26"), our notes stand in the wrong bar. Then give
 the notes and marks of every bar concerned as the printed numbers have them; a bar the cut leaves out is rM.
+Where two systems stand close, a mark between them can be on the wrong side of the red numbers: a dynamic or hairpin
+belongs to the staff above it, a playing word (pizz., mute) to the staff below it. Singers: dynamics stand above the staff.
 
 Transcription format: one line per bar (and voice), "<bar>: <items>" (multi-bar rests expanded; "50[49A]:" = red bar 50,
 printed bar 49A). C5/4. = dotted quarter (written pitch as printed, C4 = middle C), + joins chord notes, r8 = eighth
@@ -551,11 +555,22 @@ def report(title, books, jobs, failed, done, refused, findings, cost, bars):
     return "\n".join(lines)
 
 
-def safe_fixes(mscx, plain):
+def scanned(books):
+    """Staff ids of the books whose pages are scans."""
+    out = set()
+    for b in books:
+        with pymupdf.open(b.part.pdf) as doc:
+            if classify_page(doc[parse_pages(b.part.meta["pages"], 10 ** 4)[0]]).kind.startswith("scan"):
+                out |= {str(i) for i in b.ids}
+    return out
+
+
+def safe_fixes(mscx, plain, scans=()):
     """The rule fixes of review_lint.py that need no page (percussion sounds the MuseScore import loses, fermatas most
-    parts have, repeated tempo words); undone if MuseScore likes the file less afterwards."""
+    parts have, repeated tempo words, hairpin starts, sextuplets, grace strokes); undone if MuseScore likes the file
+    less afterwards."""
     before, was = mscx.read_bytes(), A.health(mscx)
-    L.lint(mscx, fix_safe=True, plain=plain)
+    L.lint(mscx, fix_safe=True, plain=plain, scans=scans)
     if any(a > b for a, b in zip(A.health(mscx), was)):
         mscx.write_bytes(before)
         print("  rule fixes left out: MuseScore does not open the score with them")
@@ -637,7 +652,8 @@ def review(proj, song, args, results):
             print(f"{song.id}: {len(jobs)} calls, page images in {out / 'img'}")
             return True
         plain = ",".join(s.name for b in books for s in b.staves if s.plain)
-        safe_fixes(mscx, plain)
+        scans = scanned(books)
+        safe_fixes(mscx, plain, scans)
         jobs = make_jobs(books, mscx, out, proj.name, song.id, sheet, lint(mscx, plain))
         todo = [] if args.apply else [j for j in jobs if args.fresh or not j.answered()]
         print(f"{proj.name} {song.id}: {len(jobs)} calls, {sum(j.answered() for j in jobs)} answered before", flush=True)
@@ -655,7 +671,7 @@ def review(proj, song, args, results):
         last = min(len(s.findall("Measure")) for s in T._score(mscx).findall("Staff"))
         ops, refused = collect(have, last)
         done, bad = A.apply_checked(base / "base", base / "work", ops)
-        safe_fixes(base / "work" / "combined.mscx", plain)
+        safe_fixes(base / "work" / "combined.mscx", plain, scans)
         bars = to_check(books, done, refused + bad, last)
         findings = lint(base / "work" / "combined.mscx", plain)
         colour_bars(base / "work" / "combined.mscx", books, bars)
