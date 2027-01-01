@@ -127,6 +127,8 @@ examples in `meta.example.yaml`):
 | `pdf` | `scan` / `vector` | What the PDF is: scanned pages, or born digital (engraved, `vector`). Set it for the show under `meta` and for a single book under `parts`. Without it every page is checked, which is slow on scans. |
 | `small_heads` | `true` | Tell Audiveris to read small note heads (cue notes). Needed for `cues: drop`. |
 | `cues` | `keep` (default) / `drop` | `drop` turns cue-size notes into rests and removes the `(Clar)` label above them. Notes over a whole-bar rest in another voice of the staff are cues too (printed full size in these parts). |
+| `singer_groups` | `{Both: [Vlad, Dmitry]}` | Vocal scores: who sings under a label. Also renames a staff without a label (`{Voice 1: [Sam]}`). `[Women, Men]` printed on a treble and a treble-8 staff: the clef says who sings. A song's `extra` cell replaces the show's whole list. |
+| `singer_at` | `{10: {2: Women, 3: Men}}` | Vocal scores: who sings on a staff from a bar on, for labels that are missing or unreadable. Bars counted from the first one (a pickup is bar 1), staves from the top of the system. Holds until the next label. A small staff named here is kept as a singer in that system. |
 | `male_voices` | `[Dmitry, Vlad]` | Vocal scores: singer parts written in treble-8vb besides Men / Male / Tenor / Bass / Baritone. |
 
 Combine as needed, for example a horn part whose first page starts with the tail of the

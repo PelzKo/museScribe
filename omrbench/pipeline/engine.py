@@ -568,7 +568,8 @@ class Pipeline(Engine):
             male = A.male_pattern(sample.meta.get("male_voices"))
             # singer_groups: {Both: [Vlad, Dmitry]}, a label naming several singers (U13)
             voices, piano, times = A.build_vocal_parts(
-                plans, D, stats, male, sample.meta.get("singer_groups"))
+                plans, D, stats, male, sample.meta.get("singer_groups"),
+                sample.meta.get("singer_at"))
             A.share_system_text([voices, [piano]], times, D)
             parts = voices + [piano]
             if max_wedge:

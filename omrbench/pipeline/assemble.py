@@ -3148,20 +3148,34 @@ def _lines_per_singer(plans: list[SysPlan], canon: dict) -> dict[tuple, int]:
 
 
 def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Pattern | None = None,
-                      groups: dict | None = None) -> tuple[list[OutPart], OutPart, list]:
+                      groups: dict | None = None, singer_at: dict | None = None) -> tuple[list[OutPart], OutPart, list]:
     """Vocal score -> (one part per singer label, the piano, times).
 
     The singer of a vocal staff is the last label printed on it ("DMITRY:"), carried
     over to the staff at the same position in the next systems; a label inside a bar
     splits the bar there. Before the first label a staff is "Voice <n>". Dialogue and
     stage directions go to the top voice part. Parts whose name matches `male` are
-    written in treble-8vb clef. `groups`: see _singers_of.
+    written in treble-8vb clef. `groups`: see _singers_of. `singer_at` (song meta, {bar: {staff: label}}, both counted
+    from 1, the staff from the top of its system): who sings there from that bar on, in place of the printed labels of
+    that bar; in that system the staff is no cue staff, however small.
     """
     total = sum(p.n for p in plans)
     times: list = []
     for p in plans:
         times += p.times
     _match_staves(plans)
+    named: set[tuple[int, int]] = set()
+    todo = {(int(b), int(s)): str(label).upper() for b, staves in (singer_at or {}).items() for s, label in staves.items()}
+    pos = 0
+    for p in plans:
+        for (b, s), label in list(todo.items()):
+            if 0 <= b - 1 - pos < p.n and s - 1 in p.chosen and s - 1 != p.system.piano_group:
+                p.singers[s - 1, b - 1 - pos] = [(0, label)]
+                named.add((id(p), s - 1))
+                del todo[b, s]
+        pos += p.n
+    if todo:
+        stats.notes.append(f"vocal: singer_at names no singer's staff at bar / staff {sorted(todo)}")
     canon = _canonical_singers(plans)
     known = {c for c in canon.values() if len(_DUET.split(c)) == 1}
     piano = OutPart("Piano", 2, [None] * total)
@@ -3175,11 +3189,14 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
                 first.setdefault(p.system.logical[gi], canon.get(name, name))
     voices: dict[tuple[str, int], OutPart] = {}
     lines = _lines_per_singer(plans, canon)
+    split: set[str] = set()     # choir labels seen on a treble-8 staff
     cur: dict[int, str] = {}
     texts: dict[int, list[tuple[int, etree._Element]]] = {}      # bar -> (onset, direction) for the top voice
     clashes = cues = 0
     pos = 0
     for p in plans:
+        split |= {canon.get(name, name) for (gi, _), labels in p.singers.items() for _, name in labels
+                  if gi != p.system.piano_group and any(bar.low for bar in p.chosen.get(gi) or ())}
         for i, els in p.voice_text.items():
             g = pos + min(i, p.n - 1) if p.n else pos - 1     # system left empty: previous bar
             if 0 <= g < total:
@@ -3188,7 +3205,7 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
             if gi not in p.chosen:
                 continue
             notes = [n for bar in p.chosen[gi] for n in bar.notes()]
-            if gi in p.system.cue_groups or gi != p.system.piano_group and (
+            if gi in p.system.cue_groups and (id(p), gi) not in named or gi != p.system.piano_group and (
                     any(n.find("unpitched") is not None for n in notes)
                     or any(n.find("notehead") is not None for n in notes) and not any(n.find("lyric") is not None for n in notes)):
                 # a small staff, or drums (Ghost 16; Ghost 19 in a treble clef: crosses without words): nobody sings
@@ -3229,7 +3246,10 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
                     # different notes under one group label ("ALL:" = Women, Men) each singer gets one. A label that names
                     # its singers stands for its own staff; the one below is somebody else's (Ghost 9): one part more
                     singers, line = _singers_of(name, known, groups), lines.get((id(p), name, gi), 0)
-                    if line and len(singers) > 1 and not _DUET.search(name):
+                    choir = sorted(s.upper() for s in singers) == ["MEN", "WOMEN"] and not _DUET.search(name)
+                    if choir and name in split:     # printed on a treble and a treble-8 staff: the clef says who sings
+                        singers, line = [s for s in singers if (s.upper() == "MEN") == piece.low], 1    # (Ghost 3, 6, 16)
+                    elif line and len(singers) > 1 and not _DUET.search(name):
                         singers, line = [singers[min(line, len(singers)) - 1]], 1
                     elif line > 1:
                         singers = singers[:1]
@@ -3248,6 +3268,12 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
                                 continue
                             break
         pos += p.n
+    # a staff nobody is named on and that has no words is an orchestra cue printed full size (Ghost 4, 11, 12, 18)
+    stray = [key for key, part in voices.items() if re.fullmatch(r"Voice \d+", key[0])
+             and sum(n.find("lyric") is not None for bar in part.bars if bar for n in bar.notes()) <= 1]
+    if len(stray) < len(voices):
+        for key in stray:
+            stats.notes.append(f"vocal: {voices.pop(key).name} left out (no singer, no lyrics)")
     order = list(dict.fromkeys(single for single, _ in voices))
     parts = [voices[key] for key in sorted(voices, key=lambda q: (order.index(q[0]), q[1]))] or [OutPart("Voice", 1, [None] * total)]
     for part in parts:

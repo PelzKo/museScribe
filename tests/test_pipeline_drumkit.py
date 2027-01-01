@@ -28,6 +28,22 @@ def test_kit_maps_snaps_and_names_instruments():
     assert drumkit.apply(score, KIT, frozenset({"Drums"})) == 0    # a one-line instrument keeps its own sound
 
 
+
+def test_a_pitched_fill_slash_does_not_switch_the_legend_off():
+    slash = ("<note><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice>"
+             "<type>quarter</type><notehead>{}</notehead></note>")
+
+    def hits(head):
+        score = etree.fromstring(
+            '<score-partwise><part-list><score-part id="P1"><part-name>Drums</part-name></score-part></part-list>'
+            f'<part id="P1"><measure number="1">{note("G5")}{slash.format(head)}</measure></part></score-partwise>')
+        drumkit.apply(score, {**KIT, "A4": {"notehead": "normal", "instrument": "High Floor Tom", "midi": 44}})
+        return [(n.find("unpitched") is not None, n.findtext("notehead")) for n in score.iter("note")]
+
+    assert hits("slash") == [(True, "x"), (True, "slash")]
+    assert hits("normal") == [(True, None), (False, "normal")]      # a tuned instrument: left alone
+
+
 def test_kit_for_needs_a_drum_set(tmp_path):
     f = tmp_path / "k.yaml"
     f.write_text("a:\n  kits:\n    Triangel:\n      positions: {E4: {notehead: normal, instrument: T, midi: 82}}\n")

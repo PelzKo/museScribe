@@ -431,6 +431,26 @@ def test_a_group_label_on_two_staves_gives_each_singer_one_of_them():
     p.singers = {(0, 0): [(0, "ALL")], (1, 0): [(0, "ALL")]}
     parts, _, _ = A.build_vocal_parts([p], 1, A.Stats(), groups={"All": ["Women", "Men"]})
     assert {q.name: q.bars[0].notes()[0].findtext("pitch/step") for q in parts} == {"Women": "C", "Men": "E"}
+    # printed on a treble-8 staff once: from then on the clef says who sings, also on a staff alone (Ghost 3 bars 12-28)
+    p.chosen[0][0].low, p.chosen[1][0].low = True, False
+    q = A.SysPlan(system, 0, n=1, times=[("4", "4")])
+    q.chosen, q.singers = {1: p.chosen[1]}, {(1, 0): [(0, "ALL")]}
+    parts, _, _ = A.build_vocal_parts([p, q], 1, A.Stats(), groups={"All": ["Women", "Men"]})
+    assert {r.name: [b and len(b.notes()) for b in r.bars] for r in parts} == {"Men": [1, None], "Women": [1, 1]}
+    p.chosen[0][0].low = False
+    # the workbook names a staff whose label is missing or unreadable, a small staff too
+    p.singers = {(0, 0): [(0, "MOLLY")]}
+    stats = A.Stats()
+    system.cue_groups = {1}
+    parts, _, _ = A.build_vocal_parts([p], 1, stats, singer_at={1: {2: "Sam"}, 9: {1: "Carl"}})
+    assert {q.name: q.bars[0].notes()[0].findtext("pitch/step") for q in parts} == {"Molly": "C", "Sam": "E"}
+    assert any("singer_at" in n and "(9, 1)" in n for n in stats.notes)
+    system.cue_groups = set()
+    # a staff without a label and without words is an orchestra cue, unless there is nothing else
+    p.singers = {(0, 0): [(0, "MOLLY")]}
+    assert [q.name for q in A.build_vocal_parts([p], 1, A.Stats())[0]] == ["Molly"]
+    p.singers = {}
+    assert [q.name for q in A.build_vocal_parts([p], 1, A.Stats())[0]] == ["Voice 1", "Voice 2"]
     # a label that names its singers stands for its own staff only: the choir below is one part more (Ghost 9)
     p.singers = {(0, 0): [(0, "CLARA & LOUISE")]}
     system.logical = {0: 1, 1: 1}

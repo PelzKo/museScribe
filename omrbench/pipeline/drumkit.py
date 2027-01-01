@@ -58,8 +58,15 @@ def apply(score: etree._Element, kit: dict, skip: set[str] = frozenset()) -> int
     snapped = 0
     for part in score.findall("part"):
         notes = [n for n in part.iter("note") if n.find("rest") is None]
-        if not notes or any(n.find("unpitched") is None for n in notes):
+        pitched = [n for n in notes if n.find("unpitched") is None]
+        if len(pitched) == len(notes) or any(n.findtext("notehead") != "slash" for n in pitched):
             continue
+        for n in pitched:       # a fill slash written with a pitch must not switch the legend off (Ghost 18, 22)
+            p = n.find("pitch")
+            p.tag = "unpitched"
+            p[:] = [e for e in p if e.tag != "alter"]
+            for e in p:
+                e.tag = f"display-{e.tag}"
         pid = part.get("id")
         sp = score.find(f"part-list/score-part[@id='{pid}']")
         if sp.findtext("part-name") in skip:
