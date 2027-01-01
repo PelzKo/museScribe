@@ -1,4 +1,4 @@
-"""lxml helpers for editing a MuseScore 4 combined.mscx (docs/REVIEW_AGENT_PROMPT.md).
+"""lxml helpers for editing a MuseScore 4 combined.mscx.
 
 Positions are (bar 1-based, Fraction of a whole note from the bar start). Use from Python:
     import sys; sys.path.insert(0, "scripts"); import review_edit as E
@@ -12,9 +12,19 @@ Writing notes: set_voice(score, sid, bar, "C4+E4/8 r/8 3:2{ D4/8 E4/8 F4/8 } G4/
 (same pitches, also into the next bar), 'n:2{ ... }' = tuplet (n notes in the time of 2), 'grace:D5/8' = acciaccatura,
 'rM' = whole-bar rest. Drum staves: the drum name from dump with '_' for spaces (Acoustic_Snare/8).
 """
+import copy
+import functools
+import itertools
+import re
 from fractions import Fraction as F
+from pathlib import Path
+
+import yaml
 from lxml import etree
 
+KIT_FILE = Path(__file__).resolve().parent.parent / "drumkit.yaml"
+CHECK = (210, 0, 0), (235, 120, 0)      # check bars of a review: changed by it (red), beside those or doubtful (orange)
+HEADS = {"x": "cross", "circle-x": "xcircle"}
 DUR = {"breve": F(2), "whole": F(1), "half": F(1, 2), "quarter": F(1, 4), "eighth": F(1, 8), "16th": F(1, 16),
        "32nd": F(1, 32), "64th": F(1, 64), "128th": F(1, 128)}
 GRACE = ("grace", "acciaccatura", "appoggiatura")
@@ -196,11 +206,28 @@ def add_dynamic(score, sid, b, pos, sub):
     insert_at(bar(score, sid, b).find("voice"), pos, d)
 
 
+PLAYBACK = {"pizz": "pizzicato", "gedämpft": "mute", "offen": "open"}     # what MuseScore plays; "arco" has no type
+
+
+def playback(el):
+    """The playTechType a playing word lacks: without it the word is printed, but the sound does not change."""
+    text = el.find("text")
+    word = "".join(text.itertext()).strip().lower().strip(".") if text is not None else ""
+    return PLAYBACK.get(word) if el.tag == "PlayTechAnnotation" and el.find("playTechType") is None else None
+
+
+def set_playback(el):
+    if kind := playback(el):
+        el.insert(0, etree.Element("playTechType"))
+        el[0].text = kind
+
+
 def add_text(score, sid, b, pos, text, kind="SystemText"):
     """Text at bar b, pos (Fraction of a whole note): SystemText (tempo headings, "Attacca": on the top staff),
     StaffText (expression words) or PlayTechAnnotation (playing words: "pizz.", "gedämpft")."""
     el = etree.Element(kind)
     E(el, "text").text = text
+    set_playback(el)
     insert_at(bar(score, sid, b).find("voice"), pos, el)
     return el
 
@@ -239,10 +266,13 @@ def del_spanner(score, sid, kind, b, pos=None):
     s, sb, st, _ = next(x for x in sp if x[3] and x[1] == b and (pos is None or x[2] == pos))
     l = s.find("next/location")
     eb, ep = sb + int(l.findtext("measures") or 0), st + F(l.findtext("fractions") or 0)
-    for e, b2, t2, start in sp:
-        if not start and b2 == eb and t2 == ep:
+    ends = [e for e, b2, t2, start in sp if not start and b2 == eb and t2 == ep]
+    if ends:            # other spanners may end here too; in the last bar MuseScore writes the end twice
+        def points_back(e):
+            p = e.find("prev/location")
+            return p is not None and (int(p.findtext("measures") or 0), F(p.findtext("fractions") or 0)) == (sb - eb, st - ep)
+        for e in list(filter(points_back, ends)) or ends[:1]:
             e.getparent().remove(e)
-            break
     s.getparent().remove(s)
     return eb, ep
 
@@ -471,6 +501,23 @@ def drop_orphans(score, sid, kind):
     return gone
 
 
+def colour(score, sid, b, rgb):
+    """Notes and rests of a bar in a colour (r, g, b)."""
+    for el in bar(score, sid, b).iter("Note", "Rest"):
+        for old in el.findall("color"):
+            el.remove(old)
+        E(el, "color", dict(zip("rgba", map(str, (*rgb, 255)))))
+
+
+def uncolour(score, colours):
+    """Take these colours off again, every other colour stays. Returns the number of notes and rests."""
+    marks = [c for c in score.iter("color") if c.getparent().tag in ("Note", "Rest")
+             and tuple(int(c.get(k, 0)) for k in "rgb") in colours]
+    for c in marks:
+        c.getparent().remove(c)
+    return len(marks)
+
+
 def add_fermata(score, sid, b, pos, sub="fermataAbove"):
     """Fermata on the chord / rest starting at pos in bar b (written before it, as MuseScore does)."""
     f = etree.Element("Fermata")
@@ -492,6 +539,51 @@ def pc(name):
 SHARP_TPC = [14, 21, 16, 23, 18, 13, 20, 15, 22, 17, 24, 19]   # default spelling of a pitch class (drums)
 
 
+@functools.cache
+def kit_table():
+    """{pitch: (name, head, line or None)} of every hit in drumkit.yaml; the line only for kits on five lines."""
+    out = {}
+    kits = [k for show in yaml.safe_load(KIT_FILE.read_text()).values() for k in (show.get("kits") or {}).values()]
+    for places in sorted((k.get("positions") or {} for k in kits), key=len, reverse=True):
+        for place, first in places.items():
+            line = 38 - 7 * int(place[-1]) - "CDEFGAB".index(place[0]) if len(places) > 1 else None
+            for e in [first, *(first.get("also") or [])]:
+                out.setdefault(int(e["midi"]) - 1, (e["instrument"], HEADS.get(e["notehead"], "normal"), line))
+    return out
+
+
+def _drum(name, drums):
+    """(pitch, head) of a hit as `dump` prints it: 'Acoustic_Snare', 'drum64', 'drum64(cross)', 'Snare(cross)'. A
+    name the part's drum set does not have is looked up in drumkit.yaml."""
+    name = name.replace("_", " ")
+    if name in drums:
+        return drums[name]
+    m = re.fullmatch(r"(?:drum(\d+)|(.+?))(?:\((\w+)\))?", name)
+    if not m[1] and m[2] not in drums:
+        drums = {n: (p, h) for p, (n, h, _) in kit_table().items()}
+        return drums[m[2]][0], m[3] or drums[m[2]][1]
+    return int(m[1]) if m[1] else drums[m[2]][0], m[3]
+
+
+def complete_kit(score, sid):
+    """Hits on a pitch the part's drum set lacks are silent in MuseScore: add the drum, as drumkit.yaml has it."""
+    part = part_of(score, sid)
+    drums = {int(d.get("pitch")): d for d in part.iter("Drum")} if part is not None else {}
+    used = {int(n.findtext("pitch")) for n in staff(score, sid).iter("Note")} if drums else set()
+    for pitch in sorted(used - set(drums)):
+        if pitch not in kit_table():
+            continue
+        name, head, line = kit_table()[pitch]
+        last = list(part.iter("Drum"))[-1]
+        d = copy.deepcopy(last)
+        d.set("pitch", str(pitch))
+        for tag, val in {"name": name, "head": head, **({} if line is None else
+                                                       {"line": line, "stem": 2 if line >= 7 else 1})}.items():
+            if d.find(tag) is not None:
+                d.find(tag).text = str(val)
+        last.addnext(d)
+
+
 def make_chord(notes, dtype, dots=0, trans=(0, 0), drums=None):
     """Chord of WRITTEN note names ('F#4', ...) or a Rest when notes is empty. trans = transposition(score, sid):
     <pitch> / <tpc> become concert pitch and <tpc2> keeps the written spelling. drums = drum_map(): names
@@ -504,7 +596,7 @@ def make_chord(notes, dtype, dots=0, trans=(0, 0), drums=None):
     for n in notes:
         ne = E(c, "Note")
         if drums is not None:
-            pitch, head = drums[n.replace("_", " ")]
+            pitch, head = _drum(n, drums)
             E(ne, "pitch").text = str(pitch)
             E(ne, "tpc").text = str(SHARP_TPC[pitch % 12])
             if head and head not in ("normal", "0"):
@@ -565,6 +657,9 @@ def parse_items(text, trans=(0, 0), drums=None, measure=None):
         out.append(el)
     if tup is not None:
         raise ValueError("tuplet without closing '}'")
+    for a, z in itertools.pairwise(out):            # single: a stroke through the stem; beamed groups are printed without
+        if is_grace(a) and is_grace(z):
+            a[0].tag = z[0].tag = "grace16" if a.findtext("durationType") == "16th" else "appoggiatura"
     return out, ties
 
 
@@ -630,6 +725,12 @@ def set_voice(score, sid, b, text, vi=0):
     return v
 
 
+def _no_lv(note):
+    """A tied note loses its laissez-vibrer mark: MuseScore 4.7 crashes on a note with both."""
+    for lv in note.findall("LaissezVib"):
+        note.remove(lv)
+
+
 def _tie_chords(score, sid, a, z, va, vz):
     """Tie every note of chord a=(bar, Chord) to the note of the same pitch in z=(bar, Chord)."""
     (b1, c1), (b2, c2) = a, z
@@ -644,6 +745,7 @@ def _tie_chords(score, sid, a, z, va, vz):
         s = etree.Element("Spanner", type="Tie")
         E(s, "Tie")
         loc(s, "next", b2 - b1, p2 - p1)
+        _no_lv(n1)
         n1.find("pitch").addprevious(s)
         e = etree.Element("Spanner", type="Tie")
         loc(e, "prev", b1 - b2, p1 - p2)
@@ -685,6 +787,7 @@ def tie_note(score, sid, b, idx, pitch, b2=None, idx2=0, vi=0, vi2=None):
     s = etree.Element("Spanner", type="Tie")
     E(s, "Tie")
     loc(s, "next", b2 - b, p2 - p1, vi2 - vi)
+    _no_lv(n1)
     n1.find("pitch").addprevious(s)
     e = etree.Element("Spanner", type="Tie")
     loc(e, "prev", b - b2, p1 - p2, vi - vi2)

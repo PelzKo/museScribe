@@ -52,7 +52,8 @@ class System:
     dropped: list[Staff] = field(default_factory=list)  # staves left out (meta keep_staves)
     skip: bool = False       # left out entirely (meta skip_systems)
     regrouped: bool = False  # groups are not the Audiveris parts
-    piano_group: int | None = None   # vocal score: index of the piano group (the last)
+    piano_group: int | None = None   # vocal score: index of the piano group (the last); a system without
+                                     # piano: the number of groups, so it matches none
 
     @property
     def all_staves(self) -> list[Staff]:
@@ -64,6 +65,16 @@ class System:
         if self.piano_group is None:
             return []
         return [st for gi, g in enumerate(self.groups()) if gi != self.piano_group for st in g]
+
+    @property
+    def cue_groups(self) -> set[int]:
+        """Vocal score: orchestra cues, a staff printed at 3/4 size right above the piano (246 staves in the two
+        shows; every other staff has the size of the piano's)."""
+        groups = self.groups()
+        if self.piano_group is None or self.piano_group >= len(groups):
+            return set()
+        full = min(s.bottom - s.top for s in groups[self.piano_group])
+        return {gi for gi, g in enumerate(groups) if all(s.bottom - s.top < 0.88 * full for s in g)}
 
     @property
     def top(self) -> float:
@@ -147,6 +158,7 @@ class Page:
     marks: list[Mark] = field(default_factory=list)
     arts: list[Mark] = field(default_factory=list)          # articulations of full-size chords
     repeats: list[tuple[int, float, str]] = field(default_factory=list)  # (staff, x, repeat-start | repeat-end)
+    thin_ends: set[int] = field(default_factory=set)        # staves that end with two thin barlines
     ocr_words: list[dict] = field(default_factory=list)     # raw Tesseract words (D9: reader agreement)
 
     def staff(self, sid: int) -> tuple[System, Staff] | None:
@@ -288,6 +300,15 @@ def _parse_sheet(root: ET.Element, number: int) -> Page:
                                           int(byid[cid].get("staff") or 0)))
     # R47: repeat dots right of their barline start a repeat, left of it end one
     bars = {el.get("id"): el for el in root.iter("barline")}
+    ends: dict[int, list] = {}
+    for el in bars.values():
+        if el.find("bounds") is not None:
+            ends.setdefault(int(el.get("staff") or 0), []).append((_bounds(el)[0], el.get("shape")))
+    il = {st.id: st.interline for sy in page.systems for st in sy.staves}
+    for sid, xs in ends.items():
+        *_, a, b = [(-1e9, None)] + sorted(xs, key=lambda t: t[0])
+        if sid in il and b[0] - a[0] < 1.5 * il[sid] and a[1] == b[1] == "THIN_BARLINE":
+            page.thin_ends.add(sid)
     for el in root.iter("repeat-dot"):
         b = next((bars.get(t) for t, _ in rel.get(("repeat-dot-bar", el.get("id")), [])), None)
         if b is not None:
@@ -355,7 +376,7 @@ def regroup(pages: list[Page], keep_bottom: int | None = None, singles: bool = F
         percussion staff are two instruments, not a grand staff)
     skip: systems (1-based, counted over all pages) to leave out entirely
     piano_bottom: vocal score: the lowest n staves are the piano (track PIANO_TRACK),
-        every staff above it its own group (track = position from the top)
+        every staff above it its own group (track = position from the top); a system without piano has only those
     Group k of a system then becomes output track k (not the Audiveris part), so the
     same group lands in the same part whatever Audiveris made of the staves above it.
     """
@@ -368,12 +389,16 @@ def regroup(pages: list[Page], keep_bottom: int | None = None, singles: bool = F
             staves = sorted(sy.staves, key=lambda s: s.top)
             if piano_bottom:
                 n_voc = max(0, len(staves) - piano_bottom)
+                sung = sum(t.staff == staves[-1].id and (t.kind == "syllable" or t.role == "Lyrics")
+                           for t in page.texts)
+                if staves[-1].pstaff == 1 and sung >= 3:
+                    n_voc = len(staves)     # no brace and lyrics under the lowest staff: singers only (Anastasia 11)
                 for i, st in enumerate(staves):
                     st.part = i if i < n_voc else n_voc
                 sy.staves = staves
                 sy.regrouped = True
                 sy.piano_group = n_voc
-                sy.logical = list(range(1, n_voc + 1)) + [PIANO_TRACK]
+                sy.logical = list(range(1, n_voc + 1)) + [PIANO_TRACK] * (n_voc < len(staves))
                 continue
             if keep_bottom and len(staves) > keep_bottom:
                 sy.dropped = staves[:-keep_bottom]

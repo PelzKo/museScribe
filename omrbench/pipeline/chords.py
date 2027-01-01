@@ -8,7 +8,7 @@ chord symbols from start to end ("Fill", "scratch", bar numbers are left alone).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from lxml import etree
@@ -22,7 +22,9 @@ KINDS = {"": "major", "m": "minor", "-": "minor", "7": "dominant", "9": "dominan
          "dim7": "diminished-seventh", "m7b5": "half-diminished", "11": "dominant-11th",
          "13": "dominant-13th", "add9": "major", "2": "major"}
 _SUFFIX = "|".join(sorted((re.escape(k) for k in KINDS if k), key=len, reverse=True))
-CHORD = re.compile(rf"([A-G])([b#]?)({_SUFFIX})?(?:/([A-G])([b#]?))?")
+# a space may follow the root ("E m"); "(add4)" becomes a <degree>
+CHORD = re.compile(rf"([A-G])([b#]?)(?: ?({_SUFFIX}))?(?:\(add(\d+)\))?(?:/([A-G])([b#]?))?")
+BASS = re.compile(r"/([A-G])([b#]?)")       # alone: the chord before it over another bass
 ALTER = {"": 0, "b": -1, "#": 1}
 
 
@@ -39,6 +41,7 @@ class Symbol:
     text: str            # printed suffix
     bass: str = ""
     bass_alter: int = 0
+    add: str = ""        # added degree ("9" of add9)
 
 
 def parse(run: str) -> list[tuple[int, re.Match]] | None:
@@ -84,17 +87,25 @@ def read_page(pdf_page, page) -> list[Symbol]:
             if not chars or not any(s["font"].startswith("Times") for s in spans):
                 continue
             run = "".join(c for c, _ in chars)
+            only_bass = BASS.fullmatch(run.strip())
+            if only_bass:
+                boxes = [b for c, b in chars if c != " "]
+                x0, x1, y0 = boxes[0][0] * sx, boxes[-1][2] * sx, boxes[0][1] * sx
+                prev = max((s for s in out if abs(s.y - y0) < 2 * s.h and s.x < x0), key=lambda s: s.x, default=None)
+                if prev is not None:
+                    out.append(replace(prev, x=x0, w=x1 - x0, bass=only_bass[1], bass_alter=ALTER[only_bass[2]]))
+                continue
             found = parse(run)
             if not found:
                 continue
             for start, m in found:
                 boxes = [b for _, b in chars[start:m.end()]]
-                x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
-                x1, y1 = max(b[2] for b in boxes), max(b[3] for b in boxes)
-                root, acc, suffix, bass, bacc = m.groups()
+                x0, x1 = min(b[0] for b in boxes), max(b[2] for b in boxes)
+                y0, y1 = boxes[0][1], boxes[0][3]       # the root letter: a flat's box is three times as tall
+                root, acc, suffix, add, bass, bacc = m.groups()
                 out.append(Symbol(page.number, x0 * sx, y0 * sx, (x1 - x0) * sx, (y1 - y0) * sx,
                                   root, ALTER[acc], KINDS[suffix or ""], suffix or "",
-                                  bass or "", ALTER[bacc or ""]))
+                                  bass or "", ALTER[bacc or ""], add or ("9" if suffix == "add9" else "")))
     return out
 
 
@@ -124,6 +135,10 @@ def harmony(s: Symbol) -> etree._Element:
         etree.SubElement(b, "bass-step").text = s.bass
         if s.bass_alter:
             etree.SubElement(b, "bass-alter").text = str(s.bass_alter)
+    if s.add:
+        d = etree.SubElement(h, "degree")
+        for tag, v in (("degree-value", s.add), ("degree-alter", "0"), ("degree-type", "add")):
+            etree.SubElement(d, tag).text = v
     return h
 
 

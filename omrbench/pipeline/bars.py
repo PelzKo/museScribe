@@ -38,6 +38,10 @@ class Bar:
     read_key: str | None = None            # key the reader spelled the notes in (fifths)
     barlines: frozenset = frozenset()      # "double" / "repeat-end" (right), "repeat-start" (left) as read;
                                            # kept per song only by a vote across the parts (share_barlines)
+    ranked_rest: bool = False              # vector two-staff bar: the higher-ranked reader saw only rests, so the
+                                           # bar may still be the extra one of an over-counted multi-rest
+    low: bool = False                      # the reader saw a treble-8vb clef; `clefs` and pitches are without the 8
+    drawn_x: dict = field(default_factory=dict)     # staff -> {onset: x centre of its heads}, page pixels (vector pages)
 
     def notes(self) -> list[etree._Element]:
         return [e for e in self.items if e.tag == "note"]
@@ -105,7 +109,9 @@ def homr_as_printed(part: etree._Element) -> None:
 
 def part_bars(part: etree._Element, D: int, source: str, staves: int = 1) -> list[Bar]:
     """Split a MusicXML <part> into Bars (durations rescaled to D divisions). Lyrics are
-    dropped: vocal scores get them from the page layout (lyrics.py)."""
+    dropped: vocal scores get them from the page layout (lyrics.py). The 8 of an octave clef goes and the
+    pitches become the ones the plain clef has: homr never reads the 8, Audiveris makes some up from text at the
+    clef (Ghost 12 Utility, 13 Trumpet); a singer's bars are lowered later (Bar.low, assemble._octave_treble)."""
     bars: list[Bar] = []
     div = Fraction(1)
     clefs: dict[int, Clef] = {}
@@ -149,6 +155,8 @@ def part_bars(part: etree._Element, D: int, source: str, staves: int = 1) -> lis
                     a = etree.Element("attributes")
                     for c in el.findall("clef"):
                         a.append(copy.deepcopy(c))
+                    for o in a.findall("clef/clef-octave-change"):
+                        o.getparent().remove(o)
                     items.append(a)
                     clefs.update(new_clefs)
                 continue
@@ -169,13 +177,16 @@ def part_bars(part: etree._Element, D: int, source: str, staves: int = 1) -> lis
             if c.tag == "note":
                 for ly in c.findall("lyric"):
                     c.remove(ly)
+                shift = clefs.get(int(c.findtext("staff") or 1), ("", "", ""))[2]
+                if shift and (o := c.find("pitch/octave")) is not None:
+                    o.text = str(int(o.text) - int(shift))
             if c.tag == "direction" and not _keep_direction(c):
                 continue
             items.append(c)
         if start is None:
             start = (dict(clefs), key, time)
-        bars.append(Bar(items, source, staves, start[0], start[1], start[2], multirest, start[1],
-                        frozenset(marks)))
+        bars.append(Bar(items, source, staves, {n: (*c[:2], "") for n, c in start[0].items()}, start[1], start[2],
+                        multirest, start[1], frozenset(marks), low=any(c[2] == "-1" for c in start[0].values())))
     return bars
 
 
@@ -423,11 +434,248 @@ def cut_long_bar(bar: Bar, length: int) -> bool:
     return True
 
 
+VALUES = {Fraction(b) * k: (t, d) for b, t in ((4, "whole"), (2, "half"), (1, "quarter"), (Fraction(1, 2), "eighth"),
+                                               (Fraction(1, 4), "16th"), (Fraction(1, 8), "32nd"), (Fraction(1, 16), "64th"))
+          for d, k in enumerate((1, Fraction(3, 2)))}
+_BASE = {t: v for v, (t, d) in VALUES.items() if not d}
+
+
+def _ratio(n: etree._Element) -> Fraction:
+    tm = n.find("time-modification")
+    return Fraction(1) if tm is None else Fraction(int(tm.findtext("normal-notes")), int(tm.findtext("actual-notes")))
+
+
+def _written(n: etree._Element) -> Fraction | None:
+    """The length in quarters a note's <type>, dots and tuplet stand for."""
+    base = _BASE.get(n.findtext("type", ""))
+    return None if base is None else base * (2 - Fraction(1, 2 ** len(n.findall("dot")))) * _ratio(n)
+
+
+def _set_value(n: etree._Element, dur: int, D: int, triplet: bool = False) -> None:
+    """Duration, <type> and dots of a note; without `triplet` it leaves its tuplet."""
+    n.find("duration").text = str(dur)
+    for old in n.findall("type") + n.findall("dot") + n.findall("time-modification"):
+        n.remove(old)
+    for old in n.findall("notations/tuplet"):
+        old.getparent().remove(old)
+    typ, dots = VALUES[Fraction(dur, D) * (Fraction(3, 2) if triplet else 1)]
+    i = max(k for k, e in enumerate(n) if e.tag in ("duration", "tie", "voice", "instrument")) + 1
+    new = [etree.Element("type")] + [etree.Element("dot") for _ in range(dots)]
+    new[0].text = typ
+    for k, e in enumerate(new):
+        n.insert(i + k, e)
+    if triplet:
+        tm = etree.Element("time-modification")
+        etree.SubElement(tm, "actual-notes").text = "3"
+        etree.SubElement(tm, "normal-notes").text = "2"
+        i += len(new)
+        n.insert(i + (i < len(n) and n[i].tag == "accidental"), tm)
+
+
+def _broken_tuplets(evs: list[dict], D: int) -> list[dict]:
+    """The events of tuplets that miss a note: a run whose rest never adds up to a note value."""
+    out, run, acc, end = [], [], Fraction(0), None
+    for e in evs + [None]:
+        if run and (e is None or e["on"] != end or _ratio(e["main"]) == 1):
+            out, run, acc = out + run, [], Fraction(0)
+        if e is None or _ratio(e["main"]) == 1:
+            continue
+        run, acc, end = run + [e], acc + Fraction(e["dur"], D), e["on"] + e["dur"]
+        # a triplet fills two of its notes, never a dotted value (Anastasia 16: a sixteenth and two quarters)
+        if len(run) > 1 and acc in VALUES and (_ratio(e["main"]) != Fraction(2, 3) or not acc.numerator & acc.numerator - 1):
+            run, acc = [], Fraction(0)
+    return out
+
+
+def _same_pitch(a: etree._Element, b: etree._Element) -> bool:
+    def key(n):
+        return [(x.tag, x.text) for x in n.iterfind("*/*") if x.tag in ("step", "alter", "octave", "display-step",
+                                                                        "display-octave")]
+    return key(a) == key(b)
+
+
+def settle_voices(bar: Bar, length: int | None, D: int) -> bool:
+    """Last check before writing. MuseScore calls a score corrupt (or crashes, Anastasia 12 bar 220) and
+    stretches the bar in every staff when, in one voice, notes overlap or stand out of time order, run past
+    the bar end, have a length no note value has, or form an incomplete tuplet. Only such a bar is laid out
+    again: notes keep their onsets where they fit, move left where they run past the bar end and give way to
+    the next note; notes on one onset are a chord; rests fill what is left. True when the bar was changed."""
+    if not length:
+        return False
+    voices: dict[tuple[int, str], list[dict]] = {}
+    head, mids, dirs = [], [], [(on, el) for on, el in onsets(bar) if el.tag == "direction"]
+    cur, last, jumps, joined, graces, bad = 0, None, 0, False, [], False
+    for el in bar.items:
+        if el.tag in ("backup", "forward"):
+            cur += int(el.findtext("duration", "0") or 0) * (1 if el.tag == "forward" else -1)
+            jumps, joined = jumps + 1, False
+        elif el.tag == "note":
+            if el.find("grace") is not None:
+                graces.append(el)
+            elif el.find("chord") is not None and joined and not graces:
+                last["chord"].append(el)
+            else:
+                e = {"on": cur, "dur": int(el.findtext("duration", "0") or 0), "main": el, "chord": [],
+                     "graces": graces, "rest": el.find("rest") is not None, "jumps": jumps}
+                graces = []
+                if e["rest"] and e["dur"] == length and el.find("rest").get("measure") == "yes":
+                    for old in el.findall("type") + el.findall("dot") + el.findall("time-modification"):
+                        el.remove(old)             # MuseScore believes a <type> more than the bar
+                    for old in el.findall("notations/tuplet"):
+                        old.getparent().remove(old)
+                voices.setdefault((_staff_of(el), el.findtext("voice", "1")), []).append(e)
+                if el.find("chord") is not None:   # a chord note with no note before it: a note of its own
+                    el.remove(el.find("chord"))
+                    bad = True
+                else:
+                    last, joined = e, True
+                    cur += e["dur"]
+        elif el.tag != "direction":
+            (mids if voices else head).append((cur, el))
+    if not voices:
+        return False
+    if last is not None:
+        last["tail"] = graces                      # graces at the end of the bar
+    top = max(e["on"] + e["dur"] for evs in voices.values() for e in evs)
+    for evs in voices.values():
+        bad |= any(b["on"] < a["on"] + a["dur"] for a, b in zip(evs, evs[1:])) or bool(_broken_tuplets(evs, D))
+        # a tuplet another voice interrupts
+        bad |= any(a["jumps"] != b["jumps"] and _ratio(a["main"]) != 1 != _ratio(b["main"]) for a, b in zip(evs, evs[1:]))
+        for e in evs:
+            full = e["rest"] and e["on"] == 0 and e["dur"] == length
+            typed = _written(e["main"])
+            bad |= e["on"] < 0 or e["on"] + e["dur"] > length or not full and (
+                Fraction(e["dur"], D) != typed if typed is not None else Fraction(e["dur"], D) not in VALUES)
+    if not bad:
+        return False
+
+    out, pos = [el for _, el in head], 0
+
+    def move(to: int) -> None:
+        nonlocal pos
+        if to != pos:
+            m = etree.Element("backup" if to < pos else "forward")
+            etree.SubElement(m, "duration").text = str(abs(to - pos))
+            out.append(m)
+            pos = to
+    first_of: dict[int, str] = {}
+    for (staff, voice), evs in sorted(voices.items(), key=lambda kv: (kv[0][0], int(kv[0][1]) if kv[0][1].isdigit() else 0)):
+        lead = first_of.setdefault(staff, voice) == voice
+        for e in _broken_tuplets(evs, D):
+            base = VALUES.get(_written(e["main"]) / _ratio(e["main"])) if _written(e["main"]) else None
+            if base:
+                e["plain"] = True           # cut to the next note, it must not become a lone triplet again (Ghost 9)
+                e["dur"] = max(1, int(_written(e["main"]) / _ratio(e["main"]) * D))
+                for n in [e["main"], *e["chord"]]:
+                    for t in n.findall("time-modification") + n.findall("notations/tuplet"):
+                        t.getparent().remove(t)
+        notes: list[dict] = []
+        for e in sorted((e for e in evs if not e["rest"]), key=lambda e: e["on"]):
+            if notes and notes[-1]["on"] == e["on"]:
+                a = notes[-1]
+                a["dur"] = max(a["dur"], e["dur"])
+                a["graces"] += e["graces"]
+                for n in [e["main"], *e["chord"]]:
+                    if not any(_same_pitch(n, x) for x in [a["main"], *a["chord"]]):
+                        if n.find("chord") is None:
+                            n.insert(0, etree.Element("chord"))
+                        a["chord"].append(n)
+            else:
+                notes.append(e)
+        limit = length
+        for e in reversed(notes):
+            limit = e["on"] = max(0, min(e["on"], limit - e["dur"]))
+        for e, nxt in zip(notes, [n["on"] for n in notes[1:]] + [length]):
+            e["dur"] = min(e["dur"], nxt - e["on"])
+        notes = [e for e in notes if e["dur"] > 0]
+        tuplet = any(_ratio(e["main"]) != 1 for e in notes)
+        for e in notes:
+            if _written(e["main"]) != Fraction(e["dur"], D):
+                q = Fraction(e["dur"], D)
+                triplet = q not in VALUES and tuplet and not e.get("plain") and q * Fraction(3, 2) in VALUES
+                if not triplet:
+                    e["dur"] = max((int(v * D) for v in VALUES if v <= q and (v * D).denominator == 1), default=0)
+                for n in [e["main"], *e["chord"]] if e["dur"] else ():
+                    _set_value(n, e["dur"], D, triplet)
+            for n in [e["main"], *e["chord"]]:
+                n.find("duration").text = str(e["dur"])
+        notes = [e for e in notes if e["dur"]]
+        # a rest stays where its place is still free, the lead voice of the staff gets rests in its other gaps
+        busy = [(e["on"], e["on"] + e["dur"]) for e in notes]
+        for e in evs:
+            q = Fraction(e["dur"], D)
+            if e["rest"] and e["on"] >= 0 and e["on"] + e["dur"] <= length and all(
+                    b <= e["on"] or a >= e["on"] + e["dur"] for a, b in busy) and (
+                    _written(e["main"]) == q or q in VALUES or e["dur"] == length):
+                e["main"].find("duration").text = str(e["dur"])
+                notes.append(e)
+                busy.append((e["on"], e["on"] + e["dur"]))
+        notes.sort(key=lambda e: e["on"])
+        end = min(length, top) if lead else 0
+        ref = evs[0]["main"]
+
+        def rests(to: int) -> None:
+            nonlocal pos
+            while lead and pos < to:
+                d = max((int(v * D) for v in VALUES if v * D <= to - pos and (v * D).denominator == 1), default=0)
+                if not d:
+                    break
+                r = etree.Element("note")
+                etree.SubElement(r, "rest")
+                etree.SubElement(r, "duration").text = str(d)
+                for tag in ("voice", "staff"):
+                    if ref.find(tag) is not None:
+                        etree.SubElement(r, tag).text = ref.findtext(tag)
+                _set_value(r, d, D)
+                out.append(r)
+                pos += d
+        move(0)
+        for e in notes:
+            rests(e["on"])
+            move(e["on"])
+            while lead and mids and mids[0][0] <= e["on"]:
+                out.append(mids.pop(0)[1])
+            out += [*e["graces"], e["main"], *e["chord"], *e.get("tail", ())]
+            pos += e["dur"]
+        rests(end)
+    out += [el for _, el in mids]
+    for el in out:
+        for b in el.findall("beam"):               # the caller beams the bar again
+            el.remove(b)
+    bar.items[:] = out
+    for on, el in dirs:
+        st = el.findtext("staff")
+        add_direction(bar, el, max(0, min(on, length)), int(st) if st and st.isdigit() else None)
+    return True
+
+
 SIM = re.compile(r"^\(?sim(ile)?\.?\)?$", re.I)
 
 
+TECHNICAL = ("up-bow", "down-bow", "stopped", "open")       # <technical>; every other mark is an <articulations>
+
+
+def put_marks(note: etree._Element, marks: list[str]) -> None:
+    """Write marks ("accent", "stopped", ...) onto a note; bowings / hi-hat marks replace the ones there."""
+    nt = note.find("notations")
+    if nt is None:
+        nt = etree.SubElement(note, "notations")
+    for tag, mine in (("technical", [m for m in marks if m in TECHNICAL]),
+                      ("articulations", [m for m in marks if m not in TECHNICAL])):
+        if mine:
+            for old in nt.findall(tag) if tag == "technical" else ():
+                nt.remove(old)
+            etree.SubElement(nt, tag).extend(etree.Element(m) for m in mine)
+
+
+def _marks(n: etree._Element) -> list[etree._Element]:
+    """The <articulations> and the bowing / hi-hat <technical> elements of a note."""
+    return n.findall("notations/articulations") + [t for t in n.findall("notations/technical")
+                                                   if any(x.tag in TECHNICAL for x in t)]
+
+
 def _marked(bar: Bar) -> list[etree._Element]:
-    return [n for n in bar.notes() if n.find("notations/articulations") is not None]
+    return [n for n in bar.notes() if _marks(n)]
 
 
 def _own_slurs(bar: Bar) -> bool:
@@ -441,14 +689,82 @@ def _rhythm(bar: Bar) -> list[tuple]:
             for n in bar.notes() if n.find("grace") is None]
 
 
+def _is_sim(bar: Bar) -> bool:
+    return any(SIM.match((w.text or "").strip()) for d in bar.items if d.tag == "direction" for w in d.iter("words"))
+
+
+GROOVE_END = re.compile(r"\b(ride|open|cym|crash|bell)", re.I)
+
+
+def _sim_hihat(bars: list[Bar]) -> int:
+    """Open / closed hi-hat marks go on over every bar with a hi-hat hit on that beat, over a "Fill" too
+    (user 2026-12-23), until a text names another sound ("ride (bell)", "Open H.H.")."""
+    pattern: dict[int, list[str]] = {}
+    changed = 0
+    for b in bars:
+        hits: dict[int, list] = {}
+        for on, n in onsets(b):
+            if n.tag == "note" and n.find("unpitched") is not None:
+                hits.setdefault(on, []).append(n)
+        own = {on: [x.tag for t in ns[0].findall("notations/technical") for x in t if x.tag in ("stopped", "open")]
+               for on, ns in hits.items()}
+        if any(own.values()):
+            pattern = own
+            continue
+        if any(GROOVE_END.search(w.text or "") for d in b.items if d.tag == "direction" for w in d.iter("words")):
+            pattern = {}
+        todo = [on for on in hits if pattern.get(on)
+                and any(n.findtext("unpitched/display-step") == "G" for n in hits[on])]
+        for on in todo:
+            put_marks(hits[on][0], pattern[on])
+        changed += bool(todo)
+    return changed
+
+
+def _sim_staves(bars: list[Bar]) -> int:
+    """`apply_sim` for two-staff bars: each staff on its own, so a rest in the other hand does not end it."""
+    def played(b, staff):
+        return [(on, n) for on, n in onsets(b) if n.tag == "note" and n.find("rest") is None and n.find("grace") is None
+                and n.find("chord") is None and int(n.findtext("staff", "1") or 1) == staff]
+
+    def rhythm(notes):
+        return [(on, n.findtext("duration")) for on, n in notes]
+    changed = 0
+    for g, bar in enumerate(bars):
+        if not _is_sim(bar):
+            continue
+        for staff in (1, 2):
+            marked = lambda b: any(_marks(n) for _, n in played(b, staff))      # noqa: E731
+            src = g if marked(bar) or g == 0 else g - 1
+            if not marked(bars[src]):
+                continue
+            pat = played(bars[src], staff)
+            alike = len({(n.findtext("duration"), tuple(m.tag for t in _marks(n) for m in t)) for _, n in pat}) == 1
+            for b in bars[src + 1:]:
+                mine = played(b, staff)
+                if not mine or marked(b):
+                    break
+                if rhythm(mine) == rhythm(pat):
+                    pairs = [(a, n) for (_, a), (_, n) in zip(pat, mine)]
+                elif alike and {n.findtext("duration") for _, n in mine} == {pat[0][1].findtext("duration")}:
+                    pairs = [(pat[0][1], n) for _, n in mine]
+                else:
+                    break
+                for a, n in pairs:
+                    put_marks(n, [m.tag for t in _marks(a) for m in t])
+                changed += 1
+    return changed
+
+
 def apply_sim(bars: list[Bar]) -> int:
     """After "sim." the pattern bar's articulations (and slurs inside it) go onto the following bars with the same
     rhythm and no marks of their own (the truths write them out, user 2026-10-16). Pattern = the
     bar before the "sim." bar, or the "sim." bar itself when it is marked. Returns bars changed."""
-    changed = 0
+    if any(b.staves > 1 for b in bars):
+        return _sim_staves(bars)
+    changed = _sim_hihat(bars)
     for g, bar in enumerate(bars):
-        if not any(SIM.match((w.text or "").strip()) for w in bar.items if w.tag == "direction"
-                   for w in w.iter("words")):
+        if not _is_sim(bar):
             continue
         src = g if _marked(bar) or g == 0 else g - 1
         pat = bars[src]
@@ -478,7 +794,7 @@ def apply_sim(bars: list[Bar]) -> int:
             own = slurs and not _own_slurs(b) and not any(n.find("notations/slur") is not None for n in b.notes())
             for a, n in zip([x for x in pat.notes() if x.find("grace") is None],
                             [x for x in b.notes() if x.find("grace") is None]):
-                marks = a.findall("notations/articulations") + (a.findall("notations/slur") if own else [])
+                marks = _marks(a) + (a.findall("notations/slur") if own else [])
                 if not marks or n.find("rest") is not None:
                     continue
                 nt = n.find("notations")
@@ -717,16 +1033,24 @@ def attach_wedges(bar: Bar) -> None:
             starts.add((next(o for o, e in onsets(bar) if e is el), staff))
 
 
+# staff steps from a pitch read in this clef to the treble-clef name of the same line, which is what a percussion
+# staff counts in (middle line: D3 in the bass clef, C4 in the alto clef, B4)
+CLEF_STEPS = {("F", "4"): 12, ("C", "1"): 2, ("C", "2"): 4, ("C", "3"): 6, ("C", "4"): 8}
+
+
 def to_unpitched(bar: Bar) -> Bar:
-    """homr has no percussion support: keep its rhythm, turn pitches into staff positions."""
+    """homr has no percussion support: keep its rhythm, turn pitches into staff positions. It takes the percussion
+    clef for one it knows, mostly the bass clef; the pitches are in that clef."""
     b = copy.deepcopy(bar)
     for n in b.notes():
         p = n.find("pitch")
         if p is None:
             continue
+        clef = bar.clefs.get(int(n.findtext("staff") or 1), ("", ""))[:2]
+        at = "CDEFGAB".index(p.findtext("step", "C")) + 7 * int(p.findtext("octave", "4")) + CLEF_STEPS.get(clef, 0)
         u = etree.Element("unpitched")
-        etree.SubElement(u, "display-step").text = p.findtext("step", "C")
-        etree.SubElement(u, "display-octave").text = p.findtext("octave", "4")
+        etree.SubElement(u, "display-step").text = "CDEFGAB"[at % 7]
+        etree.SubElement(u, "display-octave").text = str(at // 7)
         n.replace(p, u)
     b.clefs = {s: ("percussion", "", "") for s in (b.clefs or {1: None})}
     b.key = "0"
@@ -820,7 +1144,7 @@ def restaff(sources: list[tuple[Bar, list[int]]]) -> Bar:
     n = new_no
     out = Bar([], src_name, max(n, 1), clefs, key, time,
               max((b.multirest for b, _ in sources), default=0),
-              barlines=frozenset().union(*(b.barlines for b, _ in sources)))
+              barlines=frozenset().union(*(b.barlines for b, _ in sources)), low=any(b.low for b, _ in sources))
     per_staff: dict[int, int] = {}
     pos_total = 0
     for (staff, _), evs in sorted(voices.items(), key=lambda kv: kv[0][0]):
@@ -978,7 +1302,7 @@ def close_voice_gaps(bar: Bar, length: int | None) -> Bar:
     if not fix:
         return bar
     out = Bar([], bar.source, bar.staves, dict(bar.clefs), bar.key, bar.time, bar.multirest,
-              barlines=bar.barlines)
+              barlines=bar.barlines, low=bar.low)
     pos_total = 0
     for k, evs in sorted(voices.items(), key=lambda kv: (int(kv[0][0] or 1), kv[0][1])):
         if pos_total:

@@ -1,4 +1,4 @@
-"""Helpers for checking a transcribed song by hand or by an agent (docs/REVIEW_AGENT_PROMPT.md).
+"""Helpers for checking a transcribed song by hand or by an agent.
 
 python scripts/review_tool.py extract <score.mscz> <dir>          unzip; the score is <dir>/combined.mscx
 python scripts/review_tool.py pack <dir> <score.mscz>             zip <dir> back into a .mscz
@@ -12,6 +12,7 @@ python scripts/review_tool.py lint <file.mscx> [--staves 3,4] [--fix-safe 1] [--
                                                                     (scripts/review_lint.py); fix-safe edits in place
 python scripts/review_tool.py render <pdf> <page> <out.png> [--dpi 150] [--clip y0,y1[,x0,x1]]   page (1-based) to
                                                                     PNG; clip = band as page fractions, e.g. 0,0.33
+python scripts/review_tool.py uncolour <score.mscz> <new.mscz>    the red and orange check bars of a review black again
 """
 import shutil
 import subprocess
@@ -23,7 +24,7 @@ from pathlib import Path
 
 from lxml import etree
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1])]
 
 MS = "/mnt/c/Program Files/MuseScore 4/bin/MuseScore4.exe"
 
@@ -54,6 +55,17 @@ def pack(d, mscz):
                 z.write(f, f.relative_to(d).as_posix())
     shutil.move(tmp, mscz)
     print(mscz)
+
+
+def uncolour(mscz, out):
+    import review_edit as E
+    with tempfile.TemporaryDirectory() as t:
+        extract(mscz, t)
+        tree, score = E.load(str(Path(t) / "combined.mscx"))
+        n = E.uncolour(score, E.CHECK)
+        E.save(tree, str(Path(t) / "combined.mscx"))
+        pack(t, out)
+    print(f"{n} notes and rests black again")
 
 
 def _score(path):
@@ -237,32 +249,10 @@ def _lyrics(chord):
     return out
 
 
-def labels(letters):
-    """Workbook `letters` ('49A-B, 132A-C') -> {ordinal bar: printed label} for the bars after which lettered bars
-    follow: 49A-B makes ordinal 50 = 49A, 51 = 49B, 52 = 50, ..."""
-    extra = {}
-    for spec in (letters or "").replace(";", ",").split(","):
-        spec = spec.strip()
-        if not spec:
-            continue
-        n = int("".join(ch for ch in spec if ch.isdigit()))
-        a, _, z = spec[len(str(n)):].partition("-")
-        extra[n] = [chr(c) for c in range(ord(a), ord(z or a) + 1)]
-    out, printed, i = {}, 0, 0
-    while i < 10 ** 4:
-        printed += 1
-        i += 1
-        out[i] = str(printed)
-        for ch in extra.get(printed, []):
-            i += 1
-            out[i] = f"{printed}{ch}"
-        if printed > 2000:
-            break
-    return out
-
-
 def dump(path, ids, bars=None, letters=None):
+    """`letters`: the workbook's `letters` cell, or the song's settings (with `time`, which shows a pickup bar)."""
     import review_edit as E
+    from omrbench.project import bar_labels
     root = etree.parse(str(path)).getroot().find("Score")
     trans, drums, n = {}, {}, 0
     for p in root.findall("Part"):
@@ -272,7 +262,8 @@ def dump(path, ids, bars=None, letters=None):
             trans[str(n)] = int(p.findtext("Instrument/transposeChromatic") or 0)
             drums[str(n)] = kit
     ranges = _ranges(bars)
-    lab = labels(letters) if letters else {}
+    settings = letters if isinstance(letters, dict) else {"letters": letters}
+    lab = dict(enumerate(bar_labels(settings, max(len(s.findall("Measure")) for s in root.findall("Staff"))), 1))
     for sid in str(ids).split(","):
         staff = root.find(f"Staff[@id='{sid}']")
         print(f"== staff {sid} ({'drum set: instrument names' if drums[sid] else 'written pitch'}; "
@@ -309,7 +300,7 @@ def render(pdf, page, out, dpi=150, clip=None):
 
 
 def main(argv):
-    if not argv or argv[0] not in {"extract", "pack", "parts", "splice", "check", "render", "dump", "lint"}:
+    if not argv or argv[0] not in {"extract", "pack", "parts", "splice", "check", "render", "dump", "lint", "uncolour"}:
         raise SystemExit(__doc__)
     cmd, args = argv[0], argv[1:]
     opts = {}

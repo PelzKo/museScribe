@@ -16,7 +16,8 @@ def test_parse_whole_runs_only():
 def test_harmony_element():
     found = chords.parse("Ebm7/Bb")
     _, m = found[0]
-    root, acc, suffix, bass, bacc = m.groups()
+    root, acc, suffix, add, bass, bacc = m.groups()
+    assert add is None
     s = chords.Symbol(1, 0, 0, 1, 1, root, chords.ALTER[acc], chords.KINDS[suffix], suffix, bass, chords.ALTER[bacc])
     h = chords.harmony(s)
     assert h.findtext("root/root-step") == "E" and h.findtext("root/root-alter") == "-1"

@@ -27,7 +27,9 @@ Config (bench.yaml):
 """
 from __future__ import annotations
 
+import copy
 import json
+import math
 import re
 import shutil
 import time
@@ -47,6 +49,10 @@ from ..project import bar_map, letter_list
 from ..rasterize import rasterize
 from . import assemble as A
 from . import dynamics as DY
+from . import full_score as FS
+from . import tremolo as TR
+from . import vector_notes as VN
+from . import vector_place as VP
 from . import bars as B
 from . import chords as CH
 from . import vector as SL
@@ -272,6 +278,10 @@ class Pipeline(Engine):
         if self.vocal(sample):
             layout.regroup(pages, skip=skip, piano_bottom=2)
             return
+        systems = [sy for page in pages for sy in page.systems]
+        if keep is None and not self.split(sample) and {len(sy.staves) for sy in systems} == {2} \
+                and len(systems) / 2 < sum(len(sy.groups()) == 1 for sy in systems) < len(systems):
+            keep = 2        # a last line of one bar with a dashed end: nothing joins its two staves (Ghost 2, 6 Utility)
         layout.regroup(pages, keep_bottom=keep, singles=self.split(sample) and not keep, skip=skip)
 
     @staticmethod
@@ -344,17 +354,24 @@ class Pipeline(Engine):
         return out or None
 
     def assemble(self, sample: Sample, pages: list[layout.Page], books: list[Path],
-                 roots: dict, stats: A.Stats, workdir: Path | None = None):
-        """Steps after the engines ran; also usable on a finished work dir (see reassemble)."""
+                 roots: dict, stats: A.Stats, workdir: Path | None = None, recount: dict | None = None):
+        """Steps after the engines ran; also usable on a finished work dir (see reassemble). recount: bar counts
+        of a second round, after the printed bar numbers showed the first one with too many bars."""
+        fresh = copy.deepcopy((pages, roots, stats)) if recount is None else None      # what the first round changes
+        scan = is_scan(sample.pdf, sample.meta)
         a_roots = book_roots(books)
         systems = [sy for p in pages for sy in p.systems]
         ens = self.ensemble_roots(workdir, systems) if workdir else {}
         # the ensemble readers' divisions too (Clarity / SMT 10080, Zeus 3 or 56): no rounding
         D = B.common_divisions([r for r in a_roots if r is not None] + list(roots.values())
                                + [r for e in ens.values() for r in e.values()])
+        if sample.meta.get("full_score"):
+            D = math.lcm(D, 12)         # its triplets
         rec = self.recognizer.name
         crop_bars = {}
         for (k, gi), r in roots.items():
+            if gi >= len(systems[k].groups()):
+                continue        # a crop from before the line's staves were joined (`regroup`)
             part = r.find("part")
             if part is not None and r.findtext("identification/encoding/software") == "homr":
                 B.homr_as_printed(part)
@@ -383,7 +400,7 @@ class Pipeline(Engine):
         if prefer == "auto":
             # homr reads scans better; on born-digital PDFs Audiveris is near perfect
             # and has every tie (homr: only slurs between equal pitches)
-            prefer = ["crop", "audiveris"] if is_scan(sample.pdf) else ["audiveris", "crop"]
+            prefer = ["crop", "audiveris"] if scan else ["audiveris", "crop"]
         # the recognizer's name (e.g. "homr") stands for its crops
         prefer = ["crop" if s in rec.split("+") else s for s in prefer]
         self.last_prefer = prefer
@@ -392,26 +409,34 @@ class Pipeline(Engine):
         votes = self.measure_votes(sample, pages, workdir) if workdir else None
         alts = self.ensemble_bars(ens, systems, D)
         song_time = bar_map(sample.meta["song_time"]) if sample.meta.get("song_time") else None
+        letters = letter_list(sample.meta["song_letters"]) if sample.meta.get("song_letters") else None
         plans = A.plan_systems(pages, aud_bars, crop_bars, D, prefer, stats, raw=not repairs, extra_votes=votes,
                                  alts=alts, pick_mode=self.cfg.get("ensemble_pick", "agree"),
                                  weights=self.cfg.get("ensemble_weights"), song_time=song_time,
-                                 vector_bars=None if is_scan(sample.pdf) else SL.read_all_systems(sample.pdf, pages),
-                                 perc_crop=self.cfg.get("percussion_prefer", "crop") == "crop")
+                                 vector_bars=None if scan else SL.read_all_systems(sample.pdf, pages),
+                                 perc_crop=self.cfg.get("percussion_prefer", "crop") == "crop",
+                                 heads=None if scan else SL.read_heads(sample.pdf, pages),
+                                 letters=letters, recount=recount, song_bars=int(sample.meta.get("song_bars") or 0))
         A.tag_read_dynamics(plans)              # D9: the dynamics homr / the Audiveris export read
-        if not is_scan(sample.pdf) and sample.score_type != "piano_reduction":
+        if not scan and sample.score_type != "piano_reduction":
             drums = sample.score_type == "drums"
             # drum books: kit bars and the slash bars after a written groove (R44)
             A.place_slashes(plans, SL.read(sample.pdf, pages, drums=drums)
                             + (SL.read(sample.pdf, pages) if drums else []), D, stats)
-        if is_scan(sample.pdf) and sample.score_type == "drums":
+        if scan and sample.score_type == "drums":
             A.kit_bars(plans, pages, D, stats)      # R45f: kit bars from the .omr head chords
         if repairs:
             A.repeat_dots(plans, pages)             # R47: repeat signs from the .omr repeat dots
-        if repairs and is_scan(sample.pdf):
+        if repairs and scan:
             A.place_arts(plans, pages, stats)    # R51: .omr articulations onto homr's notes by imgpos
-        if not is_scan(sample.pdf) and sample.score_type != "drums":
-            A.place_marks(plans, SL.read(sample.pdf, pages, marks=True), stats)
-        if not is_scan(sample.pdf) and not vocal:
+        if not scan and sample.score_type != "drums":
+            stats.vector_pitches = VP.place_pitches(plans, pages, sample.pdf)
+            stats.vector_bars = VN.place_notes(plans, pages, sample.pdf, D)     # G11
+            if n := VP.clear_empty_bars(plans, pages, sample.pdf, D, sample.score_type != "piano_reduction"):
+                LOG.info(f"{n} bar(s) without a drawn note are rests")
+            marks = SL.read(sample.pdf, pages, marks=True)
+            columns = A.place_marks(plans, marks, pages, stats)
+        if not scan and not vocal:
             A.place_vector_dynamics(plans, pages, SL.read_dynamics(sample.pdf, pages), D, stats)   # D1
             # D1: the hairpins of the vector drawing replace the .omr ones and the readers'
             pins = SL.read_hairpins(sample.pdf, pages)
@@ -420,56 +445,71 @@ class Pipeline(Engine):
                     page.marks = [m for m in page.marks if m.kind != "wedge"] + [
                         layout.Mark("wedge", kind, x0, y0, x1 - x0, y1 - y0, 1.0) for x0, x1, y0, y1, kind in pins[page.number]]
             V.place_marks(plans, pages, D, stats, kinds=("wedge",))
-        if not is_scan(sample.pdf):         # drum books too (R44: Ghost 5 bass drum 3-7)
+        if not scan:         # drum books too (R44: Ghost 5 bass drum 3-7)
             A.place_sim(plans, SL.read_lines(sample.pdf, pages, B.SIM))
+        if vocal and not scan:
+            dyns, pins = SL.read_dynamics(sample.pdf, pages), SL.read_hairpins(sample.pdf, pages)
+            small = SL.read_dynamics(sample.pdf, pages, small=True)
+            for page in pages:
+                if page.number in dyns:
+                    dyns[page.number] += A.piano_cue_dynamics(plans, page, small[page.number])
+                    page.marks = [m for m in page.marks if m.kind not in ("dynamics", "wedge")] + [
+                        layout.Mark("dynamics", "DYNAMICS_" + tok, x, y, 0, 0, 1.0) for x, y, tok in dyns[page.number]] + [
+                        layout.Mark("wedge", kind, x0, y0, x1 - x0, y1 - y0, 1.0) for x0, x1, y0, y1, kind in pins.get(page.number, [])]
         if vocal:
             V.attach_lyrics(plans, pages, D, stats,
-                            None if is_scan(sample.pdf) else SL.read_lyric_marks(sample.pdf, pages))
+                            None if scan else SL.read_lyric_marks(sample.pdf, pages))
             V.place_marks(plans, pages, D, stats)
-        elif is_scan(sample.pdf) and sample.score_type not in ("piano", "drums"):
+        elif scan and sample.score_type not in ("piano", "drums"):
             # R40: the hairpins Audiveris finds but drops at its export, placed by x; its dynamics
             # stay as exported (the `.omr` ones cost more than they fix next to homr's)
             V.place_marks(plans, pages, D, stats, kinds=("wedge",))
             A.place_dynamics(plans, pages, stats)   # R54: .omr dynamics by imgpos where none
-        elif is_scan(sample.pdf):
+        elif scan:
             # D2: keyboards take the .omr hairpins between their two staves, drum books those below the staff
             V.place_marks(plans, pages, D, stats, kinds=("wedge",),
                           zone="between" if sample.score_type == "piano" else "below")
         if sample.meta.get("cues") == "drop":
             A.drop_cues(plans, pages, D, stats)
-            A.drop_play_cues(plans, pages, stats, None if is_scan(sample.pdf)
+            A.drop_play_cues(plans, pages, stats, None if scan
                              else SL.read_lines(sample.pdf, pages, A.PLAY_OR_LABEL))
         split = self.split(sample)
         # text_onset: bar = at the start of the bar it is printed in (the convention of the
         # ground truths here); estimated = beat estimated from its x position
         estimate = self.cfg.get("text_onset", "bar") == "estimated"
         # chord symbols of born-digital pages from the PDF text layer (Audiveris misses them)
-        symbols = [] if is_scan(sample.pdf) else CH.read(sample.pdf, pages)
-        if sample.score_type != "piano_reduction":     # the truths have no chord symbols there
-            A.place_chords(plans, pages, symbols, D, stats)
+        symbols = [] if scan else CH.read(sample.pdf, pages)
+        # piano reductions: the symbols at the piano, not those over the cue staff or the voices
+        A.place_chords(plans, pages, symbols, D, stats, piano_only=sample.score_type == "piano_reduction")
+        if not scan:
+            VP.place_doubles(plans, pages, sample.pdf)
+            VP.place_fermatas(plans, pages, sample.pdf, D)
+            VP.place_ornaments(plans, pages, sample.pdf, D)
         # "cont. in same style ... still fingerpicking": the written pattern goes on over the slashes
         # (after the chord symbols, which take their beat from the slashes)
         # drum books (R44): the groove written over the slash bars that follow it
-        if not is_scan(sample.pdf) and sample.score_type != "piano_reduction" and (sample.score_type == "drums" or
-                SL.read_lines(sample.pdf, pages, re.compile(r".*(same style|fingerpicking)", re.I))):
+        if not scan and sample.score_type != "piano_reduction" and (sample.score_type == "drums" or
+                SL.read_lines(sample.pdf, pages, re.compile(r".*(same style|(still|cont\.?) fingerpicking)", re.I))):
             A.continue_patterns(plans, D, stats)
-        elif is_scan(sample.pdf) and sample.score_type == "drums":
+        elif scan and sample.score_type == "drums":
             A.continue_patterns(plans, D, stats, scan=True)   # R29: the groove over the "etc." slash bars
         credits, instruments = A.place_text(
             plans, pages, D, stats, sample.meta, split, estimate, symbols,
-            SL.read_lines(sample.pdf, pages, re.compile(r"\(?[A-Z].*[:;]"), left=True)   # "(GLEB:)" too
-            if vocal and not is_scan(sample.pdf) else ())
-        if is_scan(sample.pdf) and sample.score_type in ("part", "drums"):
+            SL.read_lines(sample.pdf, pages, re.compile(r"\(?[\dA-Z].*[:;]"), left=True)   # "(GLEB:)", "2 SOPRANOS:" too
+            if vocal and not scan else (), exact=not scan)
+        if scan and sample.score_type in ("part", "drums"):
             A.place_text_dynamics(plans, pages, stats)   # D12: dynamics Audiveris filed as (lyric) text
-        if is_scan(sample.pdf) and sample.score_type in ("part", "drums") and workdir:
+        if scan and sample.score_type in ("part", "drums") and workdir:
             # D4: dynamics by template correlation below the staff (templates: scripts/derive_dyn_templates.py);
             # the show from the work dir id ("anastasia-4--Horn"): meta["show"] is set on drum books only
             dpi = int(self.cfg.get("dpi", self.bench.get("dpi", 300)))
             show = sample.meta.get("show") or sample.id.split("-", 1)[0]
             DY.place(plans, pages, sorted((workdir.parent.parent / "_pages" / sample.id / f"{dpi}dpi").glob("page*.png")),
                      DY.load(Path(self.bench.get("data_dir", "data")) / show), stats)
+            TR.place(plans, TR.read(workdir / "audiveris" / "out"), stats)
         A.reader_agreement(plans, pages)        # D9: R42 keeps a lone dynamic two readers agree on
-        A.patch_octaves(plans, stats)
+        if repairs and not scan:
+            A.exact_counts(plans, SL.read_counts(sample.pdf, pages), D)
         if repairs:
             A.expand_multirests(plans, crop_bars, D, stats)
         if repairs and self.cfg.get("align_bar_numbers", True):
@@ -477,30 +517,65 @@ class Pipeline(Engine):
             # "0A:" is a lettered bar before bar 1 (No. 19's printed A-D), not a pickup
             pickup = any(b == 0 and not ltr for b, ltr, _ in song_time) if song_time else None
             end = int(sample.meta["song_bars"]) - bool(pickup) if sample.meta.get("song_bars") else None
-            A.align_bars(plans, D, stats, LOG, letter_list(sample.meta["song_letters"])
-                         if sample.meta.get("song_letters") else None, end, pickup)
+            A.align_bars(plans, D, stats, LOG, letters, end, pickup)
+            # missing bars of a drum book: homr counts them, but Audiveris' bars and a rest are less work than its drums
+            if fresh and (fix := A.recounts(plans, [t for t in stats.surplus or [] if t[2] > 0 or sample.score_type != "drums"])):
+                again = self.assemble(sample, fresh[0], books, fresh[1], fresh[2], workdir, recount=fix)
+                shrinks = any(n < plans[k].counts[0] for k, n in fix.items())       # then the bars too many must get fewer
+                if all(sum(size(d) for *_, d in fresh[2].surplus or []) < sum(size(d) for *_, d in stats.surplus)
+                       for size in (abs, *([lambda d: max(d, 0)] if shrinks else []))):
+                    LOG.info("bar counts settled by the printed numbers: " + ", ".join(
+                        f"{where(systems, k)} {n} bars" for k, n in fix.items()))
+                    return again
         if repairs and sample.meta.get("song_bars"):
             A.trim_to_song_bars(plans, int(sample.meta["song_bars"]), stats, LOG)
+        score: dict = {}
+        if repairs and not scan and (fs := sample.meta.get("full_score")) and song_time:
+            n = sum(p.n for p in plans)
+            score = FS.read_score(fs["cfg"], sample.dir, fs["song"], A.song_positions(
+                song_time, stats.letters, stats.pickup, n), self.song_key(sample, stats, n), stats.pickup)
+            A.move_systems(plans, FS.offsets(plans, score.get(fs["book"], {}), FS.read_pages(plans, pages, sample.pdf, D)),
+                           D, LOG)
         if song_time:
             A.apply_song_time(plans, song_time, D, stats)
-        if repairs and not is_scan(sample.pdf):
+        doubt: set = set()
+        if repairs and not scan and sample.score_type != "drums":
+            stats.slurs = A.place_slurs(plans, marks, columns)
+        if repairs and not scan:
             A.apply_repeats(plans, SL.read_all_repeats(sample.pdf, pages), stats)
+            if score:
+                changed, doubt = FS.place_notes(plans, score.get(fs["book"], {}), FS.read_pages(plans, pages, sample.pdf, D), D,
+                                               sample.score_type == "drums")
+                A.set_letters(plans, score.get("letters"))
+                if changed and sample.score_type != "drums":        # the printed marks and curves of these bars onto the new notes
+                    columns |= A.place_marks(plans, marks, pages, stats, only=changed)
+                    stats.slurs = A.place_slurs(plans, marks, columns)
+                LOG.info(f"full score: {len(changed)} bar(s) take its notes, to check: {sorted(doubt) or 'none'}")
+        if repairs and not scan:
+            stats.tremolos = VP.place_rolls(plans, pages, sample.pdf, D, sample.score_type == "drums")
+            if sample.score_type != "drums" and (n := VP.place_heads(plans, pages, sample.pdf)):
+                LOG.info(f"{n} note(s) with a cross or a diamond as head")
+            A.place_slash_marks(plans, SL.read(sample.pdf, pages))
+        if repairs and not scan and sample.score_type != "drums":
+            A.low_octaves(plans, marks, columns)
+        A.patch_octaves(plans, stats)       # after everything that compares notes with the page
         beam = bool(self.cfg.get("auto_beam", True))
         max_wedge = int(self.cfg.get("max_wedge_bars", 2))
+        double_end = A.ends_double(plans, pages)
         files: dict[str, object] = {}
         if vocal:
             # male_voices: extra singer names written in treble-8vb ("Dmitry", "Vlad")
-            male = [A.MALE_VOICES] + [re.escape(str(n)) for n in sample.meta.get("male_voices") or []]
+            male = A.male_pattern(sample.meta.get("male_voices"))
             # singer_groups: {Both: [Vlad, Dmitry]}, a label naming several singers (U13)
             voices, piano, times = A.build_vocal_parts(
-                plans, D, stats, re.compile("|".join(male), re.I), sample.meta.get("singer_groups"))
+                plans, D, stats, male, sample.meta.get("singer_groups"))
             A.share_system_text([voices, [piano]], times, D)
             parts = voices + [piano]
             if max_wedge:
                 A.limit_wedges(parts, max_wedge, stats)
             sk = self.song_key(sample, stats, len(times))
-            files = {"Voices": A.write_score(voices, times, credits, D, beam, stats, sk),
-                     "Piano": A.write_score([piano], times, credits, D, beam, stats, sk)}
+            files = {"Voices": A.write_score(voices, times, credits, D, beam, stats, sk, double_end),
+                     "Piano": A.write_score([piano], times, credits, D, beam, stats, sk, double_end)}
             score = musicxml.merge_parts([files["Voices"], files["Piano"]])
         else:
             names = {}
@@ -512,11 +587,15 @@ class Pipeline(Engine):
             parts, times = A.build_parts(plans, split and bool(instruments), instruments, names,
                                          doubling=bool(sample.meta.get("doubling")),
                                          transpose=sample.meta.get("transpose"))
+            if split and (silent := [i["name"] for i in instruments if not any(
+                    p.name == i["name"] and any(b is not None and not b.rest_only for b in p.bars) for p in parts)]):
+                stats.notes.append(f"no notes found for {', '.join(silent)} (in the workbook for this part)")
             if max_wedge:
                 A.limit_wedges(parts, max_wedge, stats)
-            score = A.write_score(parts, times, credits, D, beam, stats, self.song_key(sample, stats, len(times)))
+            score = A.write_score(parts, times, credits, D, beam, stats, self.song_key(sample, stats, len(times)), double_end)
             if sample.score_type == "drums" and (kit := drumkit.kit_for(sample.meta.get("show"))):
-                LOG.info(f"drum legend: {drumkit.apply(score, kit)} notes snapped to a kit position")
+                one_line = {p.name for p in parts if A.one_line_position(p.changes)}
+                LOG.info(f"drum legend: {drumkit.apply(score, kit, one_line)} notes snapped to a kit position")
         # MuseScore instruments: split parts / singers by name, a one-part score by the book's `sound`
         sounds = {i["name"]: i for i in sample.meta.get("instruments") or []
                   if isinstance(i, dict) and i.get("sound")}
@@ -539,6 +618,9 @@ class Pipeline(Engine):
                 for p in root.findall("part"):
                     if plain is True or names.get(p.get("id")) in plain:
                         musicxml.strip_marks(p)
+        if scan:
+            n = sum(musicxml.slash_flams(r, pitched=True) for r in [score, *(files or {}).values()])
+            LOG.info(f"{n} single grace note(s) given a slash")
         n = sum(musicxml.drop_duplicate_directions(r) for r in [score, *(files or {}).values()])
         LOG.info(f"R25: {n} duplicate direction(s) removed")
         if sample.score_type == "part":
@@ -547,11 +629,10 @@ class Pipeline(Engine):
         if sample.meta.get("words") == "drop":
             # R12: a book whose truths carry no expression text (Anastasia keyboards: patches, cue labels)
             LOG.info(f"words: drop: {sum(musicxml.drop_words(r) for r in [score, *(files or {}).values()])} removed")
-        if plain_text := sample.meta.get("plain_text"):
-            # workbook `plainText`: lyrics sung together are printed in the first voice only
-            # the score and the Voices file hold the same voices: report the larger count, not the last file's
-            n = max(musicxml.dedup_lyrics(root, plain_text) for root in [score, *(files or {}).values()])
-            LOG.info(f"plainText: lyrics dropped in {n} bar(s) of later voices")
+        if not scan:
+            for root in [score, *(files or {}).values()]:
+                for p in root.findall("part"):
+                    p.set("omrbench-drawn", "1")        # R42 (`drop_lone_marks`) keeps its marks
         for note in stats.notes:
             if not note.startswith("bar numbers:"):     # those were logged as they happened
                 LOG.info(f"assemble: {note}")
@@ -561,7 +642,7 @@ class Pipeline(Engine):
         self.last_plans = plans
         if workdir:
             # shortcut: one bars.json per work dir, a later reassembly overwrites it; per-run copies if runs differ
-            (workdir / "bars.json").write_text(json.dumps(A.bar_index(plans, pages)))
+            (workdir / "bars.json").write_text(json.dumps(A.bar_index(plans, pages, doubt)))
         summary = {**stats.to_dict(), "divisions": D,
                    "systems_bars": [p.n for p in plans],
                    "instruments": [i["name"] for i in instruments],
@@ -601,7 +682,7 @@ class Pipeline(Engine):
         overrides options per book (per-book reader choice, e.g. drums: {crop_source: crops-legato})."""
         over = {}
         for key, opts in (self.cfg.get("by_type") or {}).items():
-            if key == sample.score_type or key == ("scan" if is_scan(sample.pdf) else "vector"):
+            if key == sample.score_type or key == ("scan" if is_scan(sample.pdf, sample.meta) else "vector"):
                 over.update(opts)
         if not over:
             return self._reassemble(sample, workdir)

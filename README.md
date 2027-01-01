@@ -43,6 +43,7 @@ data/<show>/                 a show (docs/shows.md)
   truth/                     ground-truth MuseScore full scores
 data/samples/<sample>/       single-PDF samples for the engine benchmark
 results/<show>/<song>/       latest transcription of every part + combined.mscz + manifest.json
+results/<show>/all_musescore/  the newest combined.mscz of every song as <number>_<title>.mscz; _aireview = after a review
 results/<show>/runs/<ts>/    one transcribe run: its outputs, work dirs, run.log
 results/<show>/bench/<ts>/   omrbench bench: report.md, scores.json, metrics.csv
 results/samples/...          the same for samples; bench/<ts>/ = omrbench run
@@ -58,7 +59,7 @@ omrbench bench anastasia                       # note F1 of the latest outputs v
 omrbench bench anastasia --songs 1 --transcribe --force   # after changing the pipeline
 ```
 
-Open `results/<show>/<song>/combined.mscz` in MuseScore to see a whole song. A part is only
+Open `results/<show>/all_musescore/<number>_<title>.mscz` in MuseScore to see a whole song. A part is only
 transcribed again when its PDF, workbook row or engine settings changed; use `--force` after
 changing the code. `--keep-awake` keeps Windows from sleeping during long runs.
 

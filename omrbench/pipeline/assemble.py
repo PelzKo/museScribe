@@ -19,16 +19,18 @@ import copy
 import re
 from collections import Counter
 from fractions import Fraction
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from itertools import combinations, count
 
 from lxml import etree
 
-from ..musicxml import PLAY_WORDS, _add_tie, close_ties, drop_duplicate_curves, drop_long_curves, play_techniques, slurs_to_ties, tie_held_chords
+from ..musicxml import PLAY_WORDS, _add_tie, close_ties, drop_duplicate_curves, drop_long_curves, join_sextuplets, play_techniques, slash_flams, slash_style, slurs_to_ties, tie_held_chords
 from .ocr import DYNAMIC
 from . import bars as B
 from . import chords as CH
 from . import vector as SL
 from . import text as T
+from . import vector_place as VP
 from .layout import Page, System, where
 
 
@@ -50,12 +52,13 @@ class SysPlan:
     mr: dict[int, tuple[str, int, int]] = field(default_factory=dict) # bar -> multi-rest evidence
     evidence: list[tuple[float, str, int, int]] = field(default_factory=list)  # x, kind, a, b
     aud: list[B.Bar] | None = None       # Audiveris bars of the system, if their count is n
+    counts: tuple | None = None     # (bars planned, the counts the readers gave)
     beats: dict[tuple[int, int], list[tuple[float, int]]] = field(default_factory=dict)  # (group, bar) -> [(x, onset)]
     # vocal score: (group, bar) -> [(onset, singer)] from "DMITRY:" labels; bar -> text
     # of the voices not on a vocal staff (dialogue, stage directions)
     singers: dict[tuple[int, int], list[tuple[int, str]]] = field(default_factory=dict)
     voice_text: dict[int, list[etree._Element]] = field(default_factory=dict)
-    cue_groups: set[int] = field(default_factory=set)   # vocal groups with an instrument cue text ("Vc. (pizz)")
+    drawn: bool = False     # the bar count is that of the drawn barlines (vector pages)
 
 
 @dataclass
@@ -92,11 +95,16 @@ class Stats:
     arts_by_x: int = 0             # .omr articulations placed on homr notes by image x (imgpos)
     chord_marks_deduped: int = 0   # repeated staccatos etc. on the notes of one chord
     dynamics_text: int = 0         # dynamics read as text (OCR) written as <dynamics>
+    tremolos: int = 0              # three strokes found across a stem of a scanned page
+    vector_pitches: int = 0        # pitches corrected from the head glyphs (vector pages)
+    vector_bars: int = 0           # staff bars rebuilt from the drawing (vector pages, two staves)
+    slurs: int = 0                 # slurs from the drawn curves (vector pages)
     slurs_to_ties: int = 0         # slurs between two equal pitches written as ties
     chord_ties: int = 0            # ties added to the other notes of a tied, held chord
     graces_retyped: int = 0        # flagless graces given the piece's grace type
     graces_dropped: int = 0        # half/whole "graces" (misreads)
     wedges_dropped: int = 0        # hairpins longer than max_wedge_bars / unpaired
+    surplus: list | None = None    # (first system, last system, bars read too many (too few: negative) between two printed numbers)
 
     def to_dict(self) -> dict:
         return {"bars": dict(self.bars), "systems": dict(self.systems),
@@ -110,7 +118,7 @@ class Stats:
                 "spoken": self.spoken, "beamed": self.beamed, "dynamics": self.dynamics,
                 "wedges": self.wedges, "marks_unplaced": self.marks_unplaced,
                 "chord_marks_deduped": self.chord_marks_deduped,
-                "slurs_to_ties": self.slurs_to_ties, "ties_curves": self.ties_curves, "chord_ties": self.chord_ties, "dynamics_text": self.dynamics_text,
+                "slurs_to_ties": self.slurs_to_ties, "slurs": self.slurs, "vector_pitches": self.vector_pitches, "vector_bars": self.vector_bars, "tremolos": self.tremolos, "ties_curves": self.ties_curves, "chord_ties": self.chord_ties, "dynamics_text": self.dynamics_text,
                 "graces_retyped": self.graces_retyped, "graces_dropped": self.graces_dropped,
                 "wedges_dropped": self.wedges_dropped,
                 "notes": self.notes}
@@ -224,6 +232,23 @@ def _numbered_stacks(sy: System, labels: list[T.Placed]) -> int:
                if any(abs((pl.line.x + pl.line.right) / 2 - st.left) <= 2 * il for pl in labels))
 
 
+def _counted(k: int, starts: list[tuple[int, bool] | None], letters: list | None) -> int | None:
+    """Bars of system k by the numbers printed at its first bar and at the next system's (53 and 57: four bars).
+    None: a number was not read, or a cut in the system skips bars."""
+    if k + 1 >= len(starts) or starts[k] is None or starts[k + 1] is None or starts[k][1]:
+        return None
+    a, b = starts[k][0], starts[k + 1][0]
+    return b - a + sum(1 for n, _ in letters or () if a <= n < b)
+
+
+def _number_bar(plan: SysPlan, pl: T.Placed) -> int:
+    """The bar a printed bar number belongs to: the one whose barline is within 3 staff spaces of its centre (98 % of
+    the numbers in the part books; some end left of it, which made them collide with the bar before), else by x."""
+    c = (pl.line.x + pl.line.right) / 2
+    i = min(range(plan.n), key=lambda i: abs(plan.xs[i][0] - c))
+    return i if abs(plan.xs[i][0] - c) <= 3 * pl.staff.interline else _bar_at(plan, _number_x(pl.line))
+
+
 def _number_x(line: T.Line) -> float:
     """x that falls into the bar a printed bar number belongs to: numbers start at the
     barline or are centred on it ("244" under the barline, its left half in the bar before)."""
@@ -241,10 +266,10 @@ def _onset_at(plan: SysPlan, bar: B.Bar, i: int, x: float, length: int | None) -
     return min(ons, key=lambda o: abs(o - raw))
 
 
-def _main_time(song_time: list[tuple[int, str, str]]) -> tuple[str, str]:
-    """The time signature that covers most bars of the song (entries in bar order)."""
+def _main_time(song_time: list[tuple[int, str, str]], song_bars: int | None = None) -> tuple[str, str]:
+    """The time signature that covers most bars of the song (entries in bar order; the last one up to the song's end)."""
     span: Counter = Counter()
-    for (n, _, v), nxt in zip(song_time, song_time[1:] + [(song_time[-1][0] + 1, "", "")]):
+    for (n, _, v), nxt in zip(song_time, song_time[1:] + [((song_bars or song_time[-1][0]) + 1, "", "")]):
         span[v] += max(nxt[0] - n, 1)
     return tuple(span.most_common(1)[0][0].split("/"))
 
@@ -284,11 +309,17 @@ def apply_song_time(plans: list[SysPlan], spec: list[tuple[int, str, str]], D: i
                     bars[i].clefs, bars[i].key, bars[i].source = old.clefs, old.key, old.source
 
 
+def _head_count(bar: B.Bar) -> int:
+    return sum(1 for n in bar.notes() if n.find("rest") is None and n.find("grace") is None)
+
+
 def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[str],
                  stats: Stats, raw: bool = False, extra_votes: dict | None = None,
                  alts: dict | None = None, pick_mode: str = "agree",
                  weights: dict | None = None, song_time: list | None = None,
-                 vector_bars: dict | None = None, perc_crop: bool = False) -> list[SysPlan]:
+                 vector_bars: dict | None = None, perc_crop: bool = False,
+                 heads: dict | None = None, letters: list | None = None,
+                 recount: dict[int, int] | None = None, song_bars: int | None = None) -> list[SysPlan]:
     """raw: the crop reader's bars as read (no vote with Audiveris, no repairs); Audiveris
     bars only for groups whose crop failed. For comparing readers without homr tuning.
     extra_votes: {system index: bar count} of another layout provider (OLA), one more vote.
@@ -299,13 +330,17 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
     `percussion_prefer: crop` since 2026-12-07: -102 on the 13 truth songs; R49's +180 predates the repairs).
     pick_mode "agree": score = own weight + sum of other readings' weight x agreement (weights per
     source: crop, audiveris, alt:<name>; default 1); "fallback": alts only where neither crop nor
-    Audiveris fills the bar; "agree-keep": like agree, the crop reading always takes part."""
+    Audiveris fills the bar; "agree-keep": like agree, the crop reading always takes part.
+    letters: the song's lettered bars (workbook row), for the bar count from the printed numbers.
+    recount: {system index: bar count} that settles a system (see `recounts`).
+    heads: vector.read_heads. On two-staff groups the reading with the printed number of heads goes first: a bar
+    that lost notes is filled up with rests, so it adds up and would win by the reader's rank."""
     systems = [sy for p in pages for sy in p.systems]
     chords = {p.number: [c for c in p.chords if not c.small] for p in pages}
     plans: list[SysPlan] = []
     cur_time = None
     allowed = {tuple(v.split("/")) for _, _, v in song_time or ()}
-    main_time = _main_time(song_time) if song_time else None
+    main_time = _main_time(song_time, song_bars) if song_time else None
     # the longest run of each time in the song: a misread carried past it falls back to the main time
     max_run: dict = {}
     for (n0, _, v), (n1, _, _) in zip(song_time or [], (song_time or [])[1:]):
@@ -313,11 +348,31 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
     run = 0
     # bar numbers printed below each system (one per bar in parts that number every bar)
     labels: dict[int, list[T.Placed]] = {}
+    firsts: dict[int, tuple[float, int]] = {}      # system -> (x, number) of its first bar number
+    cuts: set[int] = set()
     for p in pages:
         pt = T.classify(p)
+        cuts |= {id(pl.system) for pl, _ in pt.jumps}
+        # below the system's start, or boxed above it (scores)
+        for pl, v in [(pl, v) for pl, v in pt.numbers if not pl.above] + \
+                [(pl, int(t)) for pl, t in pt.rehearsals if t.isdecimal()]:
+            sy = pl.system
+            if pl.line.x < pl.staff.left + 4 * pl.staff.interline:      # further right: the number of bar 2
+                firsts[id(sy)] = min(firsts.get(id(sy), (float("inf"), 0)), (pl.line.x, v))
         for pl, _ in pt.numbers + pt.lettered + pt.jumps:
             if not pl.above:
                 labels.setdefault(id(pl.system), []).append(pl)
+    starts = [(firsts[id(sy)][1], id(sy) in cuts) if id(sy) in firsts and not sy.skip else None for sy in systems]
+
+    def drawn_bars(sy) -> list:         # the barlines of each staff as drawn, [] unless every staff has as many
+        found = [next((xs for t, xs, _ in (vector_bars or {}).get(sy.page, ()) if abs(t - st.top) < st.interline), [])
+                 for st in sy.staves]
+        return found if len({len(xs) for xs in found}) == 1 and found[0] else []
+    # a book whose barlines are drawn in another way (Anastasia's PianoReduction: one bar per line found) shows it by
+    # never agreeing with a reader; in Ghost 98 % of the systems do
+    agree = [any(len(d[0]) == len(v) for gi in range(len(sy.groups())) for v in (aud.get((k, gi)), crop.get((k, gi))) if v)
+             for k, sy in enumerate(systems) if not sy.skip and len(sy.staves) > 1 and (d := drawn_bars(sy))]
+    trust_drawn = not raw and sum(agree) > len(agree) / 2
     for k, sy in enumerate(systems):
         plan = SysPlan(sy, k)
         if sy.skip:
@@ -349,10 +404,19 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                 if any(v is t for t in tails):
                     h_bars[gi] = v[:-1]
         h_ns = [len(v) for v in h_bars.values() if v]
+        if recount and k in recount and recount[k] not in (a_n, *h_ns):     # the narrow last bar (recounts)
+            for d in (a_bars, h_bars):
+                for gi, v in d.items():
+                    d[gi] = v and v[:recount[k]]
+            sy.stacks = sy.stacks[:recount[k]]
+            a_n, h_ns = a_n and recount[k], [min(n, recount[k]) for n in h_ns]
         if raw:
             n, how = (Counter(h_ns).most_common(1)[0][0], "crop") if h_ns else (a_n or 0, "audiveris")
         else:
             n, how = _vote(a_n, h_ns + ([extra_votes[k]] if extra_votes and extra_votes.get(k) else []))
+            if (c := _counted(k, starts, letters)) and c != n and c in {a_n, *h_ns} \
+                    and not any(st.special == "MULTI_REST" for st in sy.stacks):
+                n, how = c, "numbers"       # the readers differ: the printed bar numbers decide
         sy_labels = labels.get(id(sy), [])
         if not raw and a_n and how == "crop" and Counter(h_ns)[n] == 1 and a_n not in h_ns \
                 and a_n == len(sy.stacks) >= 2 and len(sy_labels) <= a_n \
@@ -376,19 +440,29 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                 bar = B.rest_bar(len(group), B.bar_length(cur_time, D), D)
                 h_bars[gi] = [bar]
         vx, vt, v_times = None, [], False
-        if not raw and vector_bars and len(sy.staves) == 1:
+        if not raw and vector_bars and sy.staves:
             # born-digital part: the printed barlines are the bar count and the bar x ranges
-            # (multi-staff systems: piano and vocal staves are barred apart, not handled)
-            top = sy.staves[0].top
-            vx, vt = next(((xs, ts) for t, xs, ts in vector_bars.get(sy.page, ()) if abs(t - top) < il), (None, []))
-            if vx:
+            # (multi-staff systems: piano and vocal staves are barred apart, only the times are taken, from the
+            # staff with most of them: small digits are not read)
+            vx, vt = max(((xs, ts) for t, xs, ts in vector_bars.get(sy.page, ()) if any(abs(t - s.top) < il for s in sy.staves)),
+                         key=lambda v: len(v[1]), default=(None, []))
+            # the page's time signatures are read from its glyphs; the one behind the last barline announces the next line's
+            v_times = bool(vx) and any(ts for *_, ts in vector_bars.get(sy.page, ()))
+            # one between two barlines ("|2/4|:") belongs to the bar behind them
+            vt = [(max(x, a), t) for x, t in vt for a in [next((a for a, b in vx or () if x < b), None)] if a is not None]
+            if vx and len(sy.staves) == 1:
                 n, how = len(vx), "vector"
-                # the page's time signatures are read from its glyphs
-                v_times = any(ts for *_, ts in vector_bars.get(sy.page, ()))
             else:
                 vx = None
+        drawn = drawn_bars(sy) if trust_drawn else []
+        if vx is None and drawn:
+            n, how = len(drawn[0]), "vector"
         stats.systems[how] += 1
-        plan.n = n
+        if recount and k in recount:
+            n, how = recount[k], "recount"
+            h_bars = {gi: _without_surplus(v, n) for gi, v in h_bars.items()}
+        plan.drawn = how == "vector"
+        plan.n, plan.counts = n, None if vx else (n, frozenset(c for c in (a_n, *h_ns) if c))
         if n == 0:
             plans.append(plan)
             continue
@@ -396,6 +470,8 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
         staff_right = max(s.right for s in sy.staves) if sy.staves else 0
         if vx:
             plan.xs = vx
+        elif drawn and all(len(xs) == n for xs in drawn):       # Audiveris may miss one barline and see one too many
+            plan.xs = drawn[0]
         elif len(sy.stacks) == n:
             plan.xs = [(s.left, s.right) for s in sy.stacks]
         elif sy.stacks and len(sy.stacks) < n and staff_right - sy.stacks[-1].right >= 8 * il:
@@ -418,7 +494,7 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
             t = h_src[i].time if h_src and h_src[i].time else None
             # born-digital: the time signature printed in the bar (homr and Audiveris miss
             # some changes, Ghost 5 2/4 -> 4/4, and the bars of the missed time win the vote)
-            printed_t = next((tt for x, tt in vt if plan.xs[i][0] <= x < plan.xs[i][1]), None) if vx else None
+            printed_t = next((tt for x, tt in vt if plan.xs[i][0] <= x < plan.xs[i][1]), None)
             if v_times and cur_time:
                 t = None        # homr's Bar.time is the time it carries, not one printed here
             t = printed_t or t
@@ -482,6 +558,11 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                     with_notes = [(s, b) for s, b in cands if not b.rest_only]
                     cands = with_notes + [c for c in cands if c not in with_notes]
                 ok = [(s, b) for s, b in cands if B.bar_ok(b, length, side_voices=s == "crop")]
+                ranked = ok[0][1] if ok else None       # the choice by the reader's rank alone
+                if len(ok) > 1 and len(group) == 2 and not perc and (heads or {}).get(sy.page):
+                    want = sum(1 for x, y in heads[sy.page] if l <= x < r and any(
+                        min(sy.staves, key=lambda t: max(t.top - y, y - t.bottom, 0)) is t for t in group))
+                    ok.sort(key=lambda c: abs(_head_count(c[1]) - want))
                 st_i = sy.stacks[i] if i < len(sy.stacks) else None
                 if vx:      # printed bars: the Audiveris stack in this bar
                     st_i = next((st for st in sy.stacks if l <= (st.left + st.right) / 2 < r), None)
@@ -521,7 +602,9 @@ def plan_systems(pages: list[Page], aud: dict, crop: dict, D: int, prefer: list[
                 s, bar = pick
                 stats.bars[s] += 1
                 bar = copy.deepcopy(bar)
+                bar.ranked_rest = heads is not None and len(group) == 2 and ranked is not None and ranked.rest_only
                 bar.staves = max(bar.staves, len(group))
+                bar.low = any(b.low for b in a_bars.get(gi) or ())      # homr does not read the 8
                 if clef_src is not None:
                     bar.clefs = dict(clef_src[i].clefs) or bar.clefs
                     bar.key = clef_src[i].key if clef_src[i].key is not None else bar.key
@@ -905,7 +988,7 @@ def drop_play_cues(plans: list[SysPlan], pages: list[Page], stats: Stats,
             start = None
 
 
-TYPES = {Fraction(4): ("whole", 0), Fraction(3): ("half", 1), Fraction(2): ("half", 0),
+TYPES = {Fraction(6): ("whole", 1), Fraction(4): ("whole", 0), Fraction(3): ("half", 1), Fraction(2): ("half", 0),
          Fraction(3, 2): ("quarter", 1), Fraction(1): ("quarter", 0), Fraction(3, 4): ("eighth", 1),
          Fraction(1, 2): ("eighth", 0), Fraction(1, 4): ("16th", 0)}
 
@@ -915,6 +998,7 @@ def slash_bar(sb: SL.SlashBar, old: B.Bar, D: int) -> B.Bar | None:
     Drum events (`pos`) give unpitched chords in voice 1 (stems up) / 2 (down) after a <backup>."""
     items = [e for e in old.items if e.tag in ("direction", "harmony")]
     voice, on = 1, 0
+    perc = old.clefs.get(1, ("",))[0] == "percussion"       # a pitch would switch the drum legend off (Ghost 12)
     for ev in sb.events:
         if ev.dur not in TYPES:
             return None
@@ -931,9 +1015,10 @@ def slash_bar(sb: SL.SlashBar, old: B.Bar, D: int) -> B.Bar | None:
             if ev.kind == "rest":
                 etree.SubElement(n, "rest")
             else:
-                pitch = etree.SubElement(n, "unpitched" if ev.pos else "pitch")
-                etree.SubElement(pitch, "display-step" if ev.pos else "step").text = pos[0]
-                etree.SubElement(pitch, "display-octave" if ev.pos else "octave").text = pos[1:]
+                un = bool(ev.pos) or perc
+                pitch = etree.SubElement(n, "unpitched" if un else "pitch")
+                etree.SubElement(pitch, "display-step" if un else "step").text = pos[0]
+                etree.SubElement(pitch, "display-octave" if un else "octave").text = pos[1:]
             etree.SubElement(n, "duration").text = str(int(ev.dur * D))
             for kind, on_ in (("stop", ev.tie_stop), ("start", ev.tie_start)):
                 if on_:
@@ -945,16 +1030,14 @@ def slash_bar(sb: SL.SlashBar, old: B.Bar, D: int) -> B.Bar | None:
             if ev.kind != "rest":
                 etree.SubElement(n, "stem").text = "up" if ev.pos and ev.voice == 1 else "down"
                 if not ev.pos:
-                    etree.SubElement(n, "notehead").text = "slash"
+                    etree.SubElement(n, "notehead").text = "diamond" if ev.hollow else "slash"      # as in the truths
                 if ev.tie_start or ev.tie_stop or (ev.marks and not k):
                     nt = etree.SubElement(n, "notations")
                     for kind, on_ in (("stop", ev.tie_stop), ("start", ev.tie_start)):
                         if on_:
                             etree.SubElement(nt, "tied", type=kind)
                     if ev.marks and not k:
-                        arts = etree.SubElement(nt, "articulations")
-                        for m in dict.fromkeys(ev.marks):
-                            etree.SubElement(arts, m)
+                        B.put_marks(n, list(dict.fromkeys(ev.marks)))
             items.append(n)
     return B.Bar(items, "drums" if any(e.pos for e in sb.events) else "slash", old.staves, dict(old.clefs),
                  old.key, old.time)
@@ -1073,6 +1156,13 @@ def kit_bars(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats) -> N
                     stats.notes.append(f"kit bar rebuilt from the .omr chords: system {plan.index + 1} bar {i + 1}")
 
 
+def ends_double(plans: list[SysPlan], pages: list[Page]) -> bool:
+    """The song ends with two thin barlines ("Attacca"), not with a final barline."""
+    last = next((p.system for p in reversed(plans) if p.n and not p.system.skip), None)
+    thin = {(p.number, s) for p in pages for s in p.thin_ends}
+    return last is not None and any((last.page, st.id) in thin for st in last.staves)
+
+
 def repeat_dots(plans: list[SysPlan], pages: list[Page]) -> None:
     """R47: repeat signs from the `.omr` repeat dots (Audiveris exports far fewer than it detects),
     added to the bar's read marks of every group of the system before the song vote."""
@@ -1119,6 +1209,8 @@ def continue_patterns(plans: list[SysPlan], D: int, stats: Stats, scan: bool = F
                                                       if el.tag == "note" and el.find("rest") is None}) >= 2:
                         last[L] = (bar, length)
                     continue
+                if not scan and any(n.findtext("notehead") == "diamond" for n in bar.notes()):
+                    continue        # hollow slashes: a held chord, no strumming (Ghost 4 guitar 39-40)
                 pat = last.get(L)
                 if pat is None or not length or length % pat[1]:
                     continue
@@ -1143,6 +1235,8 @@ def place_slashes(plans: list[SysPlan], slash_bars: list[SL.SlashBar], D: int, s
             if gi not in plan.chosen or len(plan.system.groups()[gi]) != 1:
                 break
             i = _bar_at(plan, (sb.x0 + sb.x1) / 2)
+            if plan.times[i] == ("2", "2") and sb.length == 2 and all(e.kind == "slash" and e.dur == 1 for e in sb.events):
+                sb = replace(sb, events=[replace(e, dur=e.dur * 2) for e in sb.events])       # halves in 2/2 (9 Guitar 112)
             if sb.length * D != B.bar_length(plan.times[i], D):
                 # a bar the readers left without notes in a misread time (Ghost 5 drums 14-21: 4/4 slashes
                 # planned 2/4): the printed slashes give the length
@@ -1161,11 +1255,52 @@ def place_slashes(plans: list[SysPlan], slash_bars: list[SL.SlashBar], D: int, s
             break
 
 
-def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], stats: Stats) -> None:
-    """Articulations read from the vector glyphs replace the readers' ones in a bar whose staff
-    has as many note onsets as the page has head columns there (onset k <-> column k)."""
-    for mb in mark_bars:
+def place_slash_marks(plans: list[SysPlan], slash_bars: list[SL.SlashBar]) -> int:
+    """Ties and articulations of the slashes on two-staff parts, whose bars `place_notes` writes; the readers' articulations
+    go (Ghost 22 PianoReduction 23: accents nobody printed). Returns the number of bars."""
+    done = 0
+    for sb in slash_bars:
         for plan in plans:
+            st = next((st for st in plan.system.staves if plan.system.page == sb.page and abs(st.top - sb.top) < st.interline), None)
+            if st is None or not plan.n:
+                continue
+            gi, si = _group_of(plan.system, st.id)
+            if gi in plan.chosen and len(plan.system.groups()[gi]) == 2:
+                cols: dict[int, list] = {}
+                for on, n in B.onsets(plan.chosen[gi][_bar_at(plan, (sb.x0 + sb.x1) / 2)]):
+                    if n.tag == "note" and n.findtext("staff", "1") == str(si) and n.findtext("notehead") in ("slash", "diamond"):
+                        cols.setdefault(on, []).append(n)
+                evs = [e for e in sb.events if e.kind == "slash"]
+                if len(evs) == len(cols):
+                    done += 1
+                    for ev, on in zip(evs, sorted(cols)):
+                        for n in cols[on]:
+                            for art in n.findall("notations/articulations"):
+                                art.getparent().remove(art)
+                        B.put_marks(cols[on][0], list(dict.fromkeys(ev.marks)))
+                        for kind, there in (("stop", ev.tie_stop), ("start", ev.tie_start)):
+                            if there and cols[on][0].find(f"tie[@type='{kind}']") is None:
+                                _add_tie(cols[on][0], kind)
+                            for slur in cols[on][0].findall(f"notations/slur[@type='{kind}']") if there else ():
+                                slur.getparent().remove(slur)       # the same curve, read as a slur
+            break
+    return done
+
+
+def _side(notes: list, over: bool):
+    """The first note of the chord a mark over / under these notes of one onset belongs to: with two voices the outer one."""
+    n = (max if over else min)(notes, key=_staff_step)
+    return next(m for m in notes if m.findtext("voice", "1") == n.findtext("voice", "1"))
+
+
+def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], pages: list[Page], stats: Stats,
+                only: set | None = None) -> dict[tuple, list]:
+    """Articulations read from the vector glyphs replace the readers' ones: onset k <-> head column k in a
+    bar whose staff has as many note onsets as the page has head columns there, else by x.
+    `only`: just these bars, (plan index, group, bar). Returns (page, staff top, column x) -> its notes."""
+    columns: dict[tuple, list] = {}         # (page, staff top, column x) -> its notes
+    for mb in mark_bars:
+        for k, plan in enumerate(plans):
             if plan.system.page != mb.page or not plan.n:
                 continue
             st = next((st for st in plan.system.staves if abs(st.top - mb.top) < st.interline), None)
@@ -1174,33 +1309,90 @@ def place_marks(plans: list[SysPlan], mark_bars: list[SL.SlashBar], stats: Stats
             gi, si = _group_of(plan.system, st.id)
             if gi not in plan.chosen:
                 break
-            bar = plan.chosen[gi][_bar_at(plan, (mb.x0 + mb.x1) / 2)]
+            i = _bar_at(plan, (mb.x0 + mb.x1) / 2)
+            if only is not None and (k, gi, i) not in only:
+                break
+            bar = plan.chosen[gi][i]
             cols: dict[int, list] = {}
             for on, n in B.onsets(bar):
                 if n.tag == "note" and n.find("rest") is None and n.find("grace") is None \
                         and int(n.findtext("staff", "1") or 1) == si:
                     cols.setdefault(on, []).append(n)
+            pairs = list(zip(mb.events, sorted(cols)))
             if len(cols) != len(mb.events):
-                break
-            for ev, on in zip(mb.events, sorted(cols)):
+                pairs = VP.match_columns(plan, gi, i, si, mb.events, cols, next(p for p in pages if p.number == mb.page))
+            for ev, on in pairs:
+                columns[(mb.page, mb.top, ev.x)] = cols[on]
                 for n in cols[on]:
                     for art in n.findall("notations/articulations"):
                         art.getparent().remove(art)
-                if ev.marks:
-                    nt = cols[on][0].find("notations")
-                    if nt is None:
-                        nt = etree.SubElement(cols[on][0], "notations")
-                    etree.SubElement(nt, "articulations").extend(etree.Element(m) for m in ev.marks)
-                if not ev.curved:       # no curve starts at the column: a slur start there is made up
-                    for n in cols[on]:
-                        for sl in n.findall("notations/slur[@type='start']"):
-                            sl.getparent().remove(sl)
+                high, low = _side(cols[on], True), _side(cols[on], False)
+                if high is low:
+                    B.put_marks(high, [*ev.marks, *(m for m in ev.under if m not in ev.marks)])
+                else:               # two voices: the marks over the notes are the upper one's
+                    B.put_marks(high, ev.marks)
+                    B.put_marks(low, ev.under)
                 if ev.ties and len(cols[on]) == ev.heads:   # tie curves: head k from the top = k-th highest note
                     high = sorted(cols[on], key=_staff_step, reverse=True)
-                    for k in ev.ties:
-                        stats.ties_curves += high[k].find("notations/tied[@type='start']") is None
-                        _add_tie(high[k], "start")
+                    k = next(k for k, e in enumerate(mb.events) if e is ev) + 1
+                    later = min((o for o in cols if o > on), default=None)
+                    for h in ev.ties:
+                        if k < len(mb.events) and any(_staff_step(m) == _staff_step(high[h]) and m.findtext("pitch/alter", "0")
+                                                      != high[h].findtext("pitch/alter", "0") for m in cols.get(later, ())):
+                            ev.slurs.append((mb.events[k].x, True))         # from G# to G: no tie (16 Reed 94)
+                            continue
+                        stats.ties_curves += high[h].find("notations/tied[@type='start']") is None
+                        _add_tie(high[h], "start")
             break
+    return columns
+
+
+def place_slurs(plans: list[SysPlan], mark_bars: list[SL.SlashBar], columns: dict[tuple, list]) -> int:
+    """S6: on vector pages the drawn curves are the slurs: in every bar whose columns are known they replace the
+    readers' ones. A slur over a system break goes from the last system's open end to the next one's. Returns the count."""
+    lines: dict[tuple, list] = {}
+    for mb in mark_bars:
+        lines.setdefault((mb.page, mb.top), []).extend(mb.events)
+    pairs, open_ = [], {}
+    for plan in plans:
+        for gi, group in enumerate(plan.system.groups()):
+            for si, st in enumerate(group, 1):
+                top = next((t for p, t in lines if p == plan.system.page and abs(t - st.top) < st.interline), None)
+                if top is None or gi not in plan.chosen:
+                    continue
+                page, waiting = plan.system.page, open_.pop((plan.system.logical[gi], si), [])
+                for ev in lines[page, top]:
+                    at = (page, top, ev.x)
+                    for over in ev.slurs_in:
+                        if waiting:
+                            pairs.append((*waiting.pop(0), at, over, si))
+                    for x, over in ev.slurs:
+                        if x is None:
+                            open_.setdefault((plan.system.logical[gi], si), []).append((at, over))
+                        else:
+                            pairs.append((at, over, (page, top, x), over, si))
+    pairs = [p for p in pairs if columns.get(p[0]) and columns.get(p[2])]
+    drawn = {("start", n) for a, *_ in pairs for n in columns[a]} | {("stop", n) for _, _, b, *_ in pairs for n in columns[b]}
+    # a slur with an end outside the known columns (a grace note, a bar not read) stays the reader's
+    known, keep = {n for notes in columns.values() for n in notes}, set()
+    for gi in {gi for plan in plans for gi in plan.chosen}:
+        begun: dict = {}
+        for n in (n for plan in plans for bar in plan.chosen.get(gi, ()) for n in bar.notes()):
+            for sl in n.findall("notations/slur"):
+                if sl.get("type") == "start":
+                    begun[sl.get("number", "1")] = n, sl
+                elif (first := begun.pop(sl.get("number", "1"), None)) and not (
+                        n in known and first[0] in known or ("stop", n) in drawn or ("start", first[0]) in drawn):
+                    keep |= {sl, first[1]}
+    for n in known:
+        for sl in n.findall("notations/slur"):
+            if sl not in keep:
+                sl.getparent().remove(sl)
+    for i, (a, over, b, over_b, si) in enumerate(pairs):
+        number = str(i % 3 + (1 if si == 1 else 4))
+        VP._notations(_side(columns[a], over)).append(etree.Element("slur", type="start", number=number))
+        VP._notations(_side(columns[b], over_b)).append(etree.Element("slur", type="stop", number=number))
+    return len(pairs)
 
 
 def place_vector_dynamics(plans: list[SysPlan], pages: list[Page], dyns: dict[int, list], D: int,
@@ -1234,6 +1426,20 @@ def place_vector_dynamics(plans: list[SysPlan], pages: list[Page], dyns: dict[in
     return n
 
 
+def piano_cue_dynamics(plans: list[SysPlan], page: Page, dyns: list[tuple]) -> list[tuple]:
+    """The cue-size dynamics of a piano reduction that stand at the piano itself, in a bar it plays (Ghost 1 bar 1: the harp)."""
+    from . import vocal as V
+    out = []
+    for x, y, tok in dyns:
+        plan = V._system_of(page, [p for p in plans if p.system.page == page.number and p.n and p.chosen], y)
+        if plan is None or plan.system.piano_group not in plan.chosen:
+            continue
+        st = min(plan.system.all_staves, key=lambda s: max(s.top - y, y - s.bottom, 0))
+        if st in plan.system.groups()[plan.system.piano_group] and V._bar_index(plan, x) is not None:
+            out.append((x, y, tok))
+    return out
+
+
 def _staff_step(n) -> int:
     return int(n.findtext("pitch/octave") or 4) * 7 + "CDEFGAB".index((n.findtext("pitch/step") or "C").strip())
 
@@ -1261,38 +1467,97 @@ def place_sim(plans: list[SysPlan], lines: list[tuple]) -> None:
             break
 
 
-OTTAVA_ON = re.compile(r"\(.*\b8va\)", re.I)       # "STR. ENS. (loco & 8va)": a patch an octave up
+# "STR. ENS. (loco & 8va)", "STR. ENS. (8vb)": a patch an octave up / down; "+Vc. (8va)", "Vc. (loco), Util: (8va)":
+# only who plays along
+OTTAVA_ON = re.compile(r"^[^+,:]*(?:\((?:loco *& *|sounding )|ENS\.? *\()8v([ab])\.?\)", re.I)
 OTTAVA_OFF = re.compile(r"\(loco\)", re.I)
+# what to do at the end of a bar, dialogue: not for the bar that follows
+THIS_BAR = re.compile(r"\bto\b|segue|vamp|hold|[\"“”:+]", re.I)
+PATCH = re.compile(r"(?!SFX|GUN ?SHOT|REVERSE|TRIANGLE|TACET|VAMP|FILL|CUE|CUT OFF|POINT)[A-Z][A-Z.&/ ]{2,}(\(.*\)|on cue)?")     # "VIBES", no effect
 
 
-def _octave_shift(kind: str) -> etree._Element:
-    d = etree.Element("direction", placement="above")
+def _octave_shift(kind: str, below: bool = False) -> etree._Element:
+    d = etree.Element("direction", placement="below" if below else "above")
     etree.SubElement(etree.SubElement(d, "direction-type"), "octave-shift", type=kind, size="8")
     return d
 
 
+def set_letters(plans: list[SysPlan], letters: dict[int, str] | None) -> None:
+    """The rehearsal letters of the full score, {output bar from 1: letter}, instead of the ones read in the part."""
+    if not letters:
+        return
+    bars = [plan.chosen[min(plan.chosen)][i] for plan in plans if plan.chosen for i in range(plan.n)]
+    for bar in (b for plan in plans for g in plan.chosen.values() for b in g):
+        bar.items = [e for e in bar.items if e.tag != "direction" or e.find("direction-type/rehearsal") is None]
+    for n, letter in letters.items():
+        if n <= len(bars):
+            d = etree.Element("direction", placement="above")
+            etree.SubElement(etree.SubElement(d, "direction-type"), "rehearsal").text = letter
+            B.add_direction(bars[n - 1], d, 0, 1)
+
+
+def low_octaves(plans: list[SysPlan], mark_bars: list[SL.SlashBar], columns: dict[tuple, list]) -> None:
+    """The notes over a drawn "8vb" line sound an octave lower than written; one line per run of them."""
+    low = {n for mb in mark_bars for ev in mb.events if ev.low for n in columns.get((mb.page, mb.top, ev.x), ())}
+    known = {n for notes in columns.values() for n in notes}
+    if not low:
+        return
+    for gi in {gi for plan in plans for gi in plan.chosen}:
+        for si in (1, 2):
+            runs, inside = [], False
+            for bar in (bar for plan in plans for bar in plan.chosen.get(gi, ())):
+                for on, n in sorted(((on, n) for on, n in B.onsets(bar) if n.tag == "note" and n.find("rest") is None
+                                     and int(n.findtext("staff", "1") or 1) == si), key=lambda x: x[0]):
+                    was, inside = inside, n in low if n in known else inside
+                    end = bar, on + int(n.findtext("duration", "0"))
+                    if inside:
+                        o = n.find("pitch/octave")
+                        if o is not None:
+                            o.text = str(int(o.text) - 1)
+                        runs[-1:] = [(*runs[-1][:2], *end)] if was else [*runs[-1:], (bar, on, *end)]
+            for first, a, last, z in runs:
+                B.add_direction(first, _octave_shift("up", below=True), a, si)
+                B.add_direction(last, _octave_shift("stop", below=True), z, si)
+
+
 def patch_octaves(plans: list[SysPlan], stats: Stats) -> None:
-    """Keyboard patch labels "(loco & 8va)" .. "(loco)": staff 1 an octave up with an 8va line
-    (the truths' convention, user 2026-10-15)."""
-    on: dict[int, bool] = {}
+    """Keyboard patch labels "(loco & 8va)" / "(loco & 8vb)": the staff they stand over an octave up / down with an 8va /
+    8vb line (the truths' convention, user 2026-10-15), from its next note to the next patch name over that staff."""
+    now: dict[tuple[int, int], int] = {}        # what the last label says
+    drawn: dict[tuple[int, int], int] = {}      # the line that is open
+    last: dict[tuple[int, int], B.Bar] = {}     # its last bar with notes
     for plan in plans:
         for gi, bars in plan.chosen.items():
             for bar in bars:
-                texts = [w.text or "" for d in bar.items if d.tag == "direction" for w in d.iter("words")]
-                was = on.setdefault(gi, False)
-                if any(OTTAVA_ON.search(t) for t in texts):
-                    on[gi] = True
-                elif any(OTTAVA_OFF.search(t) for t in texts):
-                    on[gi] = False
-                if on.get(gi) != was:
-                    B.add_direction(bar, _octave_shift("down" if on[gi] else "stop"), 0, 1)
-                if not on.get(gi):
-                    continue
-                stats.octave_bars += 1
-                for n in bar.notes():
-                    o = n.find("pitch/octave")
-                    if o is not None and (n.findtext("staff") or "1") == "1":
-                        o.text = str(int(o.text) + 1)
+                for si in range(1, bar.staves + 1):
+                    texts = [(w.text or "").strip() for d in bar.items if d.tag == "direction"
+                             and int(d.findtext("staff") or 1) == si for w in d.iter("words")]
+                    key = gi, si
+                    if label := next(filter(None, map(OTTAVA_ON.search, texts)), None):
+                        now[key] = 1 if label[1] in "aA" else -1
+                    elif any(OTTAVA_OFF.search(t) or PATCH.fullmatch(t) for t in texts):
+                        now[key] = 0
+                    notes = [o for n in bar.notes() if int(n.findtext("staff") or 1) == si and (o := n.find("pitch/octave")) is not None]
+                    by, was = now.get(key, 0), drawn.get(key, 0)
+                    if by != was and (notes or not by):
+                        if was:
+                            B.add_direction(bar, _octave_shift("stop", below=was < 0), 0, si)
+                        if by:
+                            B.add_direction(bar, _octave_shift("down" if by > 0 else "up", below=by < 0), 0, si)
+                        drawn[key] = by
+                    if not by:
+                        continue
+                    stats.octave_bars += 1
+                    if notes:
+                        last[key] = bar
+                    for o in notes:
+                        o.text = str(int(o.text) + by)
+    for (gi, si), was in drawn.items():         # no other patch follows: the line ends with the last note
+        if was:
+            bar = last[gi, si]
+            end = max(on + int(n.findtext("duration", "0")) for on, n in B.onsets(bar) if n.tag == "note"
+                      and int(n.findtext("staff") or 1) == si and n.find("pitch") is not None)
+            B.add_direction(bar, _octave_shift("stop", below=was < 0), end, si)
 
 
 def apply_repeats(plans: list[SysPlan], repeats: list[SL.Repeat], stats: Stats) -> None:
@@ -1335,12 +1600,13 @@ def apply_repeats(plans: list[SysPlan], repeats: list[SL.Repeat], stats: Stats) 
             bar = copy.deepcopy(src)
             bar.items = [e for e in bar.items if e.tag not in ("direction", "harmony")] + \
                 [e for e in old.items if e.tag in ("direction", "harmony")]
+            bar.barlines = old.barlines
             dp.chosen[gi][di] = bar
             stats.repeat_bars += 1
 
 
 def place_chords(plans: list[SysPlan], pages: list[Page], symbols: list[CH.Symbol], D: int,
-                 stats: Stats) -> None:
+                 stats: Stats, piano_only: bool = False) -> None:
     """Chord symbols onto the bar and beat under them: the staff right below (within 5 staff
     spaces), the beat by x. Bars that get one lose any chords Audiveris read there."""
     lyrics = {p.number: [t for t in p.texts if t.role == "Lyrics" or t.kind == "syllable"] for p in pages}
@@ -1362,9 +1628,10 @@ def place_chords(plans: list[SysPlan], pages: list[Page], symbols: list[CH.Symbo
             continue
         _, plan, st = best
         gi, staff_no = _group_of(plan.system, st.id)
-        if gi not in plan.chosen:
+        if gi not in plan.chosen or (piano_only and len(plan.system.groups()[gi]) != 2):
             continue
-        i = _bar_at(plan, sym.x + 1)
+        # a symbol over the first beat starts left of the barline (measured: 1.0 to 3.0 staff spaces do the same)
+        i = _bar_at(plan, sym.x + 1.5 * st.interline)
         bar = plan.chosen[gi][i]
         if id(bar) not in cleared:
             bar.items = [e for e in bar.items if e.tag != "harmony"]
@@ -1377,6 +1644,9 @@ def place_chords(plans: list[SysPlan], pages: list[Page], symbols: list[CH.Symbo
         on = min(round(max(0.0, (sym.x - l) / (r - l)) * length / step) * step, length - step) if r > l else 0
         if plan.beats.get((gi, i)):     # a slash bar: the slash / rest the symbol stands over
             on = min(plan.beats[(gi, i)], key=lambda b: abs(b[0] - sym.x))[1]
+        else:
+            at = VP.chord_onset(plan, gi, i, staff_no, sym.x, next(p for p in pages if p.number == sym.page), D)
+            on = on if at is None else at
         if on:
             etree.SubElement(h, "offset").text = str(on)
         if bar.staves > 1:
@@ -1420,7 +1690,10 @@ def _label_onset(plan: SysPlan, page: Page, staff_id: int, x: float, D: int) -> 
         return i, 10 ** 9           # right of the bar's last note: from the next bar on
     if len(xs) == len(ons) and after:
         return i, ons[after[0]]
-    return i, _onset_at(plan, bar, i, x, length) if ons else 0
+    on = _onset_at(plan, bar, i, x, length) if ons else 0
+    if after and after[0] == 0 and len(ons) == 1:
+        on = 0                      # left of the bar's only chord ("(MEN:)" Anastasia 23 bar 210)
+    return i, on
 
 
 def _place_vocal_text(classified: list[T.PageText], pages: list[Page], by_sys: dict, D: int,
@@ -1451,17 +1724,6 @@ def _place_vocal_text(classified: list[T.PageText], pages: list[Page], by_sys: d
             i, on = _label_onset(plan, page, staff.id, x, D)
             plan.singers.setdefault((gi, i), []).append((on, label))
             stats.singer_labels += 1
-        # an instrument cue on a vocal staff ("Vc. (pizz)", "Fl."): the line is no singer's (Ghost 4 bars 3-9)
-        cues = [(t.x, t.y, t.value) for t in page.texts] + [(x, y, t) for pn, x, y, t in vector_lines if pn == page.number]
-        for x, y, t in cues:
-            if not INSTR_CUE.search(t):
-                continue
-            for system in systems:
-                st = min(system.staves, key=lambda st: max(st.top - y, y - st.bottom, 0))
-                if st.top - 4 * il <= y <= st.bottom + 4 * il and (plan := by_sys.get(id(system))):
-                    gi, _ = _group_of(system, st.id)
-                    if gi != system.piano_group:
-                        plan.cue_groups.add(gi)
         texts = [(pl, t, True) for pl, t in pt.spoken] + [(pl, pl.line.text, False) for pl in pt.stage]
         for pl, t, spoken in texts:
             stats.spoken += spoken
@@ -1472,7 +1734,6 @@ def _place_vocal_text(classified: list[T.PageText], pages: list[Page], by_sys: d
             plan.voice_text.setdefault(i, []).append(B.words_direction(t, "above"))
 
 
-INSTR_CUE = re.compile(r"^\(?(Vc|Vcl|Vln|Vla|Cb|Fl|Picc|Ob|Cl|Bsn|Hn|Tpt|Tbn|Gtr|Bs|Kbd|Pno|Perc)\.|\bpizz\b")
 SINGER_LABEL = re.compile(r"^[A-Z][A-Z0-9 .#'&+-]*:")              # "DMITRY:", "BLACK MARKETEER #3:"
 SHOW_FLOW = re.compile(r"\b(attacca|segue|applause|safety|jump on cue)\b", re.I)    # stage-management notes
 ORCH_CUE = re.compile(r"^(\+\s*\w|w/)|\b[A-Z][a-z]{0,3}\.? ?\d? ?/ ?[A-Z][a-z]{1,3}\b")   # "+ Kbd", "w/ Hn", "Cl 2/Bsn"
@@ -1492,7 +1753,7 @@ def _cue_text(text: str, pl: T.Placed) -> bool:
 
 def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
                meta: dict, split: bool, estimate_onset: bool = False,
-               symbols: list[CH.Symbol] = (), vector_lines=()) -> tuple[list[T.Line], list[dict]]:
+               symbols: list[CH.Symbol] = (), vector_lines=(), exact: bool = False) -> tuple[list[T.Line], list[dict]]:
     by_sys = {id(p.system): p for p in plans}
     vocal = any(p.system.piano_group is not None for p in plans)
     running = T.running_headers(pages)
@@ -1522,6 +1783,10 @@ def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
             if gi not in plan.chosen:
                 continue
             i = _bar_at(plan, pl.line.x + 1)
+            l, r = plan.xs[i]
+            if i + 1 < plan.n and (pl.line.x + pl.line.right) / 2 > r and pl.line.x > l + .6 * (r - l) \
+                    and exact and not THIS_BAR.search(pl.line.text):
+                i += 1              # begins just before the barline (a scan's words stay: Anastasia's truths)
             bar = plan.chosen[gi][i]
             if DYNAMIC.fullmatch(pl.line.text.strip()):
                 # a dynamic read as text (OCR, or Audiveris' text): a real dynamic at its beat
@@ -1552,7 +1817,7 @@ def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
                 stats.words_dropped += 1
                 continue
             top = split or (pl.above and pl.staff is min(pl.system.staves, key=lambda s: s.top))
-            if top and not name and not vocal and _loose_text(text):
+            if top and not name and not vocal and _loose_text(text) and not (bar.staves == 2 and PATCH.fullmatch(text)):
                 stats.words_dropped += 1
                 continue            # "Regal, ghostly", "kbd (cel)": not in the truths
             on = _onset_at(plan, bar, i, pl.line.x, B.bar_length(plan.times[i], D)) \
@@ -1571,12 +1836,12 @@ def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
             plan = by_sys.get(id(pl.system))
             if not plan or not plan.n or 0 not in plan.chosen:
                 continue
-            i = _bar_at(plan, pl.line.x + 1)
             if value.isdecimal():
                 # a bar number printed (or boxed) at the system start: evidence for the bar
                 # count; the truth scores keep letter rehearsal marks only
-                plan.printed.setdefault(i, int(value))
+                plan.printed.setdefault(_number_bar(plan, pl), int(value))
                 continue
+            i = _bar_at(plan, pl.line.x + 1)
             d = etree.Element("direction", placement="above")
             etree.SubElement(etree.SubElement(d, "direction-type"), "rehearsal").text = value
             B.add_direction(plan.chosen[0][i], d, 0, 1)
@@ -1584,7 +1849,7 @@ def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
             plan = by_sys.get(id(pl.system))
             if not plan or not plan.n:
                 continue
-            i = _bar_at(plan, _number_x(pl.line))
+            i = _number_bar(plan, pl)
             il = pl.staff.interline
             if not pl.above:
                 # bar numbers are printed below the start of their bar (parts)
@@ -1604,7 +1869,7 @@ def place_text(plans: list[SysPlan], pages: list[Page], D: int, stats: Stats,
         for pl, n in pt.lettered:
             plan = by_sys.get(id(pl.system))
             if plan and plan.n:
-                plan.lettered.setdefault(_bar_at(plan, _number_x(pl.line)), n)
+                plan.lettered.setdefault(_number_bar(plan, pl), n)
         _multirest_evidence(pt, by_sys)
     return credits, instruments
 
@@ -1638,6 +1903,33 @@ def _multirest_evidence(pt: T.PageText, by_sys: dict) -> None:
                 if old[0] == "range" and old[2] - old[1] + 1 != n and old[2] >= n:
                     # "81-84" read as "1-84" (OCR lost a digit): the count wins, the end stays
                     plan.mr[i] = ("range", old[2] - n + 1, old[2])
+
+
+def exact_counts(plans: list[SysPlan], counts: dict[int, list], D: int) -> None:
+    """Vector pages: the counts over multi-bar rests as drawn (vector.read_counts) replace the OCR's
+    ("16" read as "10" put Ghost 13 Trumpet 14 bars too early). A page without a drawn count keeps the OCR's (another music
+    font: Anastasia's PianoReduction); beside drawn ones a "3" is a triplet's (Ghost 16 Violin 38)."""
+    for plan in plans:
+        sy = plan.system
+        drawn = [(x, n) for top, x, n, _ in counts.get(sy.page, ()) if any(abs(top - st.top) < st.interline for st in sy.staves)]
+        if not counts.get(sy.page) or not plan.n:
+            continue
+        plan.evidence = [e for e in plan.evidence if e[1] != "count"]
+        plan.mr = {i: v for i, v in plan.mr.items() if v[0] != "count"}
+        for x, n in drawn:
+            i = _bar_at(plan, x)
+            l, r = plan.xs[i]
+            for gi, g in plan.chosen.items():
+                # the thick line on every staff of the group: what a reader saw there are no notes (7 Utility, 1 Trumpet)
+                if not g[i].rest_only and all(any(thick and abs(top - st.top) < st.interline and abs(x - q) < st.interline
+                                                  for top, q, _, thick in counts[sy.page]) for st in sy.groups()[gi]):
+                    rest = B.rest_bar(g[i].staves, B.bar_length(plan.times[i], D), D)
+                    rest.items[0:0] = [e for e in g[i].items if e.tag == "direction"]
+                    rest.clefs, rest.key, rest.barlines = g[i].clefs, g[i].key, g[i].barlines
+                    g[i] = rest
+            if l + 0.2 * (r - l) <= x <= r - 0.2 * (r - l):     # "2" over a barline: a two-bar repeat
+                plan.evidence.append((x, "count", n, n))
+                plan.mr.setdefault(i, ("count", n, n))
 
 
 def _multirest_counts(plans: list[SysPlan], crop: dict, stats: Stats) -> dict[tuple[int, int], int]:
@@ -1799,6 +2091,8 @@ def resegment_rest_systems(plans: list[SysPlan], D: int, stats: Stats) -> None:
     for k, plan in enumerate(plans):
         if not plan.n or not plan.chosen or not all(b.rest_only for g in plan.chosen.values() for b in g):
             continue
+        if plan.drawn:
+            continue        # the barlines are drawn: nothing to rebuild
         ev = sorted(plan.evidence)
         if not ev:
             continue
@@ -1887,6 +2181,8 @@ def expand_multirests(plans: list[SysPlan], crop: dict, D: int, stats: Stats) ->
                 first.items = [e for e in g[i].items if e.tag == "direction"] + first.items
                 first.clefs, first.key = g[i].clefs, g[i].key
                 extra = [B.rest_bar(g[i].staves, length, D) for _ in range(count - 1)]
+                first.barlines = g[i].barlines & {"repeat-start"}       # the others stand at the rest's end
+                extra[-1].barlines = g[i].barlines - {"repeat-start"}
                 g[i:i + 1] = [first] + extra
             plan.times[i:i + 1] = [plan.times[i]] * count
             plan.xs[i:i + 1] = [plan.xs[i]] * count
@@ -1985,6 +2281,38 @@ def _drop_bar(plans: list[SysPlan], k: int, i: int) -> None:
         _clamp_vocal(plan)
 
 
+def move_systems(plans: list[SysPlan], offsets: dict[int, tuple[int, int, int]], D: int, log=None) -> int:
+    """Put passages that stand a bar beside their place in the full score (`full_score.offsets`) right: rest bars go in on
+    one side and empty bars out on the other, so that everything else stays. Returns the number of moved systems."""
+    def empty(k, i) -> bool:
+        return all(n.find("rest") is not None for g in plans[k].chosen.values() for n in g[i].notes())
+
+    def between(a, b) -> list:          # the empty bars after bar a and before bar b, (plan index, bar)
+        return [(k, i) for k, plan in enumerate(plans) for i in range(plan.n) if a < (k, i) < b and empty(k, i)]
+    runs, moved = [], 0
+    for k in sorted(offsets):
+        if runs and runs[-1][0] == offsets[k][0]:
+            runs[-1][2] = k
+        else:
+            runs.append([offsets[k][0], k, k])
+    ends = [((a, offsets[a][1]), (z, offsets[z][2])) for _, a, z in runs]
+    for r in range(len(runs) - 1, -1, -1):          # from the end: the bars before keep their place
+        d, a, z = runs[r]
+        before = ends[r - 1][1] if r else (-1, 0)
+        after = ends[r + 1][0] if r + 1 < len(runs) else (len(plans), 0)
+        gap = between(ends[r][1], after) if d > 0 else between(before, ends[r][0])
+        if not d or len(gap) < abs(d) or r + 1 < len(runs) and runs[r + 1][0] or r and runs[r - 1][0]:
+            continue
+        into = (a, 0) if d > 0 else (after[0], 0) if after[0] < len(plans) else (len(plans) - 1, plans[-1].n)
+        jobs = [(q, "drop") for q in gap[-abs(d):]] + [(into, "rest")]
+        for (k, i), what in sorted(jobs, reverse=True):
+            _drop_bar(plans, k, i) if what == "drop" else _insert_rests(plans[k], i, abs(d), D)
+        moved += z - a + 1
+        if log:
+            log.info(f"full score: systems #{plans[a].index + 1} to #{plans[z].index + 1} moved by {d:+d} bar(s)")
+    return moved
+
+
 def trim_to_song_bars(plans: list[SysPlan], bars: int, stats: Stats, log=None) -> None:
     """More bars than the song has (workbook `bars`): rest-only bars at the end go."""
     flat = [(k, i) for k, p in enumerate(plans) for i in range(p.n)]
@@ -2000,6 +2328,43 @@ def trim_to_song_bars(plans: list[SysPlan], bars: int, stats: Stats, log=None) -
         stats.notes.append(msg)
         if log:
             log.warning(msg)
+
+
+def _without_surplus(bars: list[B.Bar] | None, n: int) -> list[B.Bar] | None:
+    """A reading that has exactly as many empty bars as it has too many, without them; else as it was."""
+    full = [b for b in bars or [] if not b.rest_only]
+    return full if bars and len(full) == n < len(bars) else bars
+
+
+def recounts(plans: list[SysPlan], surplus: list[tuple[int, int, int]]) -> dict[int, int]:
+    """{system: bar count} for the surplus `align_bars` found: between two printed numbers d bars too many (negative:
+    too few) were read, and exactly one system there has a reader that counted d fewer; else, for one bar, exactly one system
+    ends with a narrow bar: the key / time signature that announces the next line, read as a bar by both readers."""
+    def narrow(p: SysPlan) -> bool:
+        w = [st.right - st.left for st in p.system.stacks]
+        return len(w) == p.counts[0] >= 3 and w[-1] < 0.35 * sorted(w[:-1])[len(w) // 2 - 1]
+
+    def missed(p: SysPlan) -> bool:
+        """Audiveris' bars leave room for one more: one is far wider than the others, or they stop before the line's end."""
+        w = [st.right - st.left for st in p.system.stacks]
+        usual = sorted(w[1:] or w)[(len(w[1:] or w) - 1) // 2] if w else 0
+        return usual > 0 and (max(w) >= 1.5 * usual
+                              or max(s.right for s in p.system.staves) - p.system.stacks[-1].right >= 0.5 * usual)
+
+    out = {}
+    for first, last, d in surplus:
+        open_ = [k for k in range(first, last + 1) if k not in out and plans[k].counts and (d > 0 or missed(plans[k]))]
+        hits = [k for k in open_ if plans[k].counts[0] - d in plans[k].counts[1]] or \
+            [k for k in open_ if d == 1 and narrow(plans[k])]
+        if len(hits) == 1:
+            out[hits[0]] = plans[hits[0]].counts[0] - d
+    return out
+
+
+def _courtesy(plan: SysPlan, i: int) -> bool:
+    """The narrow last "bar" of a system: the key or time of the next one, printed after the last barline."""
+    widths = [r - l for l, r in plan.xs]
+    return i == plan.n - 1 > 0 and 0 < widths[i] < 0.6 * sorted(widths[:-1])[(plan.n - 1) // 2]
 
 
 def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: list | None = None,
@@ -2044,7 +2409,8 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
     bogus: set[tuple[int, int]] = set()
     for k, p in enumerate(plans):
         for i, (n, letter) in list(p.lettered.items()) + list(p.jumps.items()):
-            if letter and not plausible(start[k] + i, n):
+            # the song's lettered bars are known: another one is a misreading ("20A" for 29A, Anastasia 26)
+            if letter and (not plausible(start[k] + i, n) or letters and (n, letter) not in letters):
                 bogus.add((k, i))
     first = {}      # bar -> first lettered bar that exists after it ("[to] 132C" -> "C")
     for k, p in enumerate(plans):
@@ -2080,6 +2446,9 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
         k, i = flat[j]
         return f"{where(systems, k)} bar {i + 1}"
 
+    def restart(o: _Obs) -> bool:
+        return o.label == "1" and o.value == 1      # not after lettered bars A-D (Anastasia 19)
+
     # the step function: a chain of agreeing evidence; between links the offset may
     # change (each change costs ALIGN_PENALTY)
     score = [0.0] * len(obs)
@@ -2106,10 +2475,21 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
             chain.append(t)
             t = back[t]
         chain.reverse()
-    if chain and obs[chain[0]].offset < 0 and obs[chain[0]].kind != "end":
+    numbers = [obs[t].offset for t in chain if obs[t].kind == "number"]
+    if pickup is False and len(numbers) > 2 and set(numbers) == {-1} and obs[chain[-1]].kind == "end" and not obs[chain[-1]].offset:
+        # a book that leaves the pickup bar out of its count, in a song whose other books count it (Ghost 16
+        # PianoReduction): every number is one behind and the song's last bar is right
+        msg = "bar numbers: the pickup bar is not counted here; every printed number is taken one higher"
+        stats.notes.append(msg)
+        if log:
+            log.info(msg)
+        for p in plans:
+            p.printed = {i: v + 1 for i, v in p.printed.items()}
+        return align_bars(plans, D, stats, log, letters, song_end, pickup)
+    if chain and obs[chain[0]].offset < -bool(pickup) and obs[chain[0]].kind != "end":
         # more bars before the first number than it allows: empty ones are no music (a
         # stack before a start repeat, a misread rest count); a pickup bar has notes
-        n_extra = -obs[chain[0]].offset
+        n_extra = -obs[chain[0]].offset - bool(pickup)
         lead = flat[:n_extra]
         if len(lead) == n_extra and all(all(g[i].rest_only for g in plans[k].chosen.values())
                                       for k, i in lead):
@@ -2150,6 +2530,15 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
     chain = refined
     on_chain = set(chain)
 
+    # a line with more or fewer bars than Audiveris has barlines only guesses where its bars are: its numbers do not
+    # count when they contradict the lines before and after it by the same amount (Anastasia 17 Trombone 37-40)
+    for k, p in enumerate(plans):
+        own = [t for t in chain if flat[min(obs[t].j, len(flat) - 1)][0] == k and obs[t].kind != "end"]
+        i = chain.index(own[0]) if own else 0
+        after = chain[i + len(own):i + len(own) + 1]
+        if own and after and p.counts and p.counts[0] != len(p.system.stacks) and len({obs[t].offset for t in own}) == 1 \
+                and obs[own[0]].offset != (obs[chain[i - 1]].offset if i else base) == obs[after[0]].offset:
+            chain = [t for t in chain if t not in own]
     steps = []          # (anchor obs, previous offset, previous anchor j)
     prev_off, prev_j = base, -1
     for t in chain:
@@ -2157,6 +2546,12 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
         if o.offset != prev_off:
             steps.append((o, prev_off, prev_j))
         prev_off, prev_j = o.offset, o.j
+    if stats.surplus is None:       # the first round, before rest bars are dropped
+        # not where the bar too many is one only homr read at the line's end: it goes below, both readers' counts are right
+        beyond = lambda o, pj: sum(_courtesy(plans[k], i) and 0 < (plans[k].counts or (0,))[0] <= i for k, i in flat[pj + 1:o.j])
+        stats.surplus = [(flat[max(pj, 0)][0], flat[max(o.j - (o.kind != "end"), 0)][0], before - o.offset)
+                         for o, before, pj in steps if o.offset < before and not restart(o) and beyond(o, pj) < before - o.offset
+                         or o.offset > before and o.kind == "number"]
 
     def offset_at(j: int) -> int:
         off = base
@@ -2192,7 +2587,7 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
     if log and rejected > 25:
         log.warning(f"bar numbers: {rejected - 25} more ignored numbers (see pipeline.json notes)")
     for o, before, pj in steps:
-        if o.offset < before and o.label == "1":
+        if o.offset < before and restart(o):
             msg = (f"bar numbers: numbering restarts at 1 at {at(o.j)}: the next piece? "
                    "(check pages / skip_systems)")
             stats.notes.append(msg)
@@ -2208,7 +2603,8 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
             if log:
                 log.warning(msg)
 
-    rest_only = {j: all(g[i].rest_only for g in plans[k].chosen.values()) if plans[k].chosen else False
+    rest_only = {j: all(g[i].rest_only or g[i].ranked_rest for g in plans[k].chosen.values())
+                 if plans[k].chosen else False
                  for j, (k, i) in enumerate(flat)}
     # output ahead: the extra bars are most likely rest bars of an over-counted multi-rest; drop
     # the last rest bars before the number (user 2026-10-18: bar count and lengths must match)
@@ -2218,11 +2614,16 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
         rests = [j for j in range(pj + 1, o.j) if rest_only[j]]
         # bars past their system's Audiveris stacks (a courtesy key read as a bar by homr)
         beyond = [j for j in range(pj + 1, o.j) if 0 < len(plans[flat[j][0]].system.stacks) <= flat[j][1]]
-        if d > 0 and o.label != "1" and len(rests) >= d:
+        if d > 0 and not restart(o) and len(notice := [j for j in range(pj + 1, o.j + (o.kind == "end"))
+                                                       if _courtesy(plans[flat[j][0]], flat[j][1])]) >= d:
+            drops += notice[-d:]
+        elif d > 0 and not restart(o) and len(rests) >= d:
             drops += rests[-d:]
-        elif d > 0 and o.label != "1" and len(set(rests) | set(beyond)) >= d:
+        elif d > 0 and not restart(o) and len(set(rests) | set(beyond)) >= d:
             drops += (beyond + [j for j in reversed(rests) if j not in beyond])[:d]
-        elif d > 0 and o.label != "1" and o.kind != "end":
+        elif d > 0 and not restart(o) and o.kind == "number" and o.j - pj - 1 == d and pj >= 0:
+            drops += range(pj + 1, o.j)     # nothing else stands between two printed numbers (Anastasia 26 Timpani)
+        elif d > 0 and not restart(o) and o.kind != "end":
             # nothing to drop after the anchor: the anchor's number may only agree by chance;
             # the last rest bars before it, back to the previous change of offset (not for the
             # song end: extra bars there are trimmed at the end)
@@ -2270,12 +2671,6 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
             # between systems: at the end of the previous one (where the cut is printed)
             k, i = flat[j - 1][0], flat[j - 1][1] + 1
         _insert_rests(plans[k], i, d, D)
-        if why.startswith("cut mark") and i > 0:
-            # R27: the double barline printed before the cut goes to the last skipped bar (the truths)
-            for g in plans[k].chosen.values():
-                if "double" in g[i - 1].barlines:
-                    g[i - 1].barlines -= {"double"}
-                    g[i + d - 1].barlines |= {"double"}
         stats.alignment_bars_added += d
         msg = f"bar numbers: {d} rest bar(s) inserted before {at(min(j, len(flat) - 1))} ({why})"
         stats.notes.append(msg)
@@ -2288,7 +2683,7 @@ def align_bars(plans: list[SysPlan], D: int, stats: Stats, log=None, letters: li
 TEMPO_TERMS = re.compile(
     r"\b(rall|rit|ritard|riten|accel|tempo|poco|mosso|meno|pi[uù]|attacca|segue|maestoso|"
     r"lento|largo|adagio|andante|moderato|allegro|allegretto|presto|vivace|rubato|"
-    r"fermata|colla|freely|slowly|broadly|tacet|cresc|dim|decresc|morendo|dolce)\b", re.I)
+    r"fermata|colla|freely|slowly|broadly|driving|tacet|cresc|dim|decresc|morendo|dolce)\b", re.I)
 TO_LABEL = re.compile(r"^\W*to\s", re.I)     # "to Flute - fast", "[to Drum Set]"
 STAFF_TERMS = re.compile(r"\b(loco|8va|8vb|15ma|pizz|arco|div|unis|solo|tutti|rh|lh|mute|"
                          r"senza|con|sord|ped|pedal)\b", re.I)
@@ -2309,7 +2704,7 @@ def _loose_text(text: str) -> bool:
     t = text.strip()
     words = t.split()
     return not is_system_text(t) and not STAFF_TERMS.search(t) and not PLAY_WORDS.search(t) \
-        and not re.search(r"\b(mute|open|fill|sim)\b", t, re.I) and len(words) <= 3 \
+        and not re.search(r"\b(mute|open|fill|sim|subito|fade out|brushes|rods|strumming)\b", t, re.I) and len(words) <= 3 \
         and not (len(words) > 1 and t[-1] in ".?!;,")
 
 
@@ -2405,19 +2800,24 @@ def parse_transpose(spec) -> tuple[int, int, int]:
     return d, c, o
 
 
-def bar_index(plans: list[SysPlan], pages: list[Page]) -> list[dict]:
+def bar_index(plans: list[SysPlan], pages: list[Page], check: set = frozenset()) -> list[dict]:
     """Where each output bar is printed: sheet (page of the book's subset PDF, 1-based), system, x range and the
-    staves' y ranges as fractions of the page (review_tool render --clip takes them as they are)."""
+    staves' y ranges as fractions of the page (review_tool render --clip takes them as they are).
+    `check`: the bars the full score contradicts (full_score.place_notes)."""
     size = {p.number: (p.width or 1, p.height or 1) for p in pages}
     out, pos = [], 0
     for p in plans:
         sy = p.system
         w, h = size.get(sy.page, (1, 1))
+        # vocal score: how many of the staves, counted from the top, are the singers' (not the orchestra cue, the piano)
+        sung = None if sy.piano_group is None else sum(
+            len(g) for gi, g in enumerate(sy.groups()[:sy.piano_group]) if gi not in sy.cue_groups)
         for i in range(p.n):
             x0, x1 = p.xs[i] if i < len(p.xs) else (None, None)
             out.append({"bar": pos + i + 1, "printed": p.printed.get(i), "sheet": sy.page, "system": sy.id,
                         "x": None if x0 is None else [round(x0 / w, 4), round(x1 / w, 4)],
-                        "staves": [[round(st.top / h, 4), round(st.bottom / h, 4)] for st in sy.staves]})
+                        "staves": [[round(st.top / h, 4), round(st.bottom / h, 4)] for st in sy.staves],
+                        "sung": sung, "check": pos + i + 1 in check})
         pos += p.n
     return out
 
@@ -2465,6 +2865,7 @@ def build_parts(plans: list[SysPlan], split: bool, instruments: list[dict],
     lower = next((x["name"] for x in instruments if x.get("lower_staff")), None)
     kit = next((x["name"] for x in instruments if x.get("kit")), None)
     hits: dict[tuple[int, int], tuple[str, int]] = {}    # (track, bar) -> (instrument, onset)
+    last_perc: str | None = None     # the percussion instrument of the last bar that had one, on any track
 
     def unused(cls: str | None = None) -> str | None:
         return next((x["name"] for x in instruments if x["name"] not in used
@@ -2503,9 +2904,13 @@ def build_parts(plans: list[SysPlan], split: bool, instruments: list[dict],
                 elif cls and track_cls.get(L) and cls != track_cls[L] and cur.get(L):
                     back = max((n for (t, n) in played if t == L and klass.get(n) == cls),
                                key=lambda n: played[(L, n)], default=None)
-                    cur[L] = ((back or unused(cls)) if declared else unused()) or cur[L]
+                    cur[L] = ((back or unused(cls)) if declared else unused()) \
+                        or (last_perc if cls == "perc" else None) or cur[L]     # played on the other staff (26, 29)
                 if cur.get(L) is None:
-                    cur[L] = (lower if L > 1 else None) or unused() or instruments[0]["name"]
+                    # a new percussion staff under a pitched one goes on with what the drummer just played
+                    # (Triangle, Anastasia 6), else with the next percussion instrument, never with the Timpani
+                    cur[L] = (lower if L > 1 else None) or (last_perc or unused(cls) if cls == "perc" else None) \
+                        or unused() or instruments[0]["name"]
                 if (gi, i) in p.pending:
                     pend[L] = p.pending[(gi, i)]
                 name = cur[L]
@@ -2516,6 +2921,8 @@ def build_parts(plans: list[SysPlan], split: bool, instruments: list[dict],
                 owner[L][pos + i] = name
                 if name not in used:
                     used.append(name)
+                if klass.get(name) == "perc":
+                    last_perc = name
                 if not bar.rest_only:
                     played[(L, name)] += 1
                     if cls:
@@ -2582,6 +2989,16 @@ def _canonical_singers(plans: list[SysPlan]) -> dict[str, str]:
         # "ALL MEN" is no spelling of "ALL WOMEN" (ratio 0.875, Anastasia 3: the men's line was lost)
         out[name] = next((c for c in out.values() if c == out.get(c) and _spelling(c, name)
                           and bool(male.search(c)) == bool(male.search(name))), name)
+    for name in counts:
+        # "THREE" whose second row "CHILDREN:" was not read, "THE TSARINA" beside "TSARINA" (Anastasia 20)
+        longer = {out[c] for c in counts if re.fullmatch(rf"{re.escape(name)} [A-Z]+", c)} - {out[name]}
+        numbered = re.fullmatch(r"\d+ (.+ \d+)", name)       # a bar number read into the label: "6 GROUP 2" (Anastasia 25)
+        if name.startswith("THE ") and name[4:] in counts:
+            out[name] = out[name[4:]]
+        elif numbered and numbered[1] in counts:
+            out[name] = out[numbered[1]]
+        elif len(longer) == 1 and name in ("TWO", "THREE", "FOUR", "FIVE"):
+            out[name] = longer.pop()
     return out
 
 
@@ -2596,7 +3013,13 @@ def _spelling(a: str, b: str) -> bool:
 MALE_VOICES = r"\b(men|male|tenors?|bass(es)?|baritones?)\b"
 
 
-_DUET = re.compile(r"\s*(?:\+|&|\bAND\b)\s*")
+def male_pattern(names=()) -> re.Pattern:
+    """Singer names written in treble-8vb: MALE_VOICES and the workbook's `male_voices`, as whole
+    words ("Men" is not in "Women", "Tsar" not in "Tsarina")."""
+    return re.compile("|".join([MALE_VOICES] + [rf"\b{re.escape(str(n))}\b" for n in names or ()]), re.I)
+
+
+_DUET = re.compile(r"\s*(?:\+|&|,|\bAND\b)\s*")
 
 
 def _known(name: str, known: set[str]) -> str:
@@ -2625,11 +3048,12 @@ def _singers_of(label: str, known: set[str], groups: dict | None = None) -> list
     return out
 
 
-def _octave_treble(part: OutPart) -> None:
+def _octave_treble(part: OutPart, all_bars: bool = True) -> None:
     """A male voice printed in treble clef sounds an octave lower: treble-8vb clef with the
-    pitches an octave down (the convention of the ground truths here)."""
+    pitches an octave down (the convention of the ground truths here). all_bars False: only where the
+    printed clef has the 8 (Bar.low)."""
     for bar in part.bars:
-        if bar is None or bar.clefs.get(1, ("G", "2", ""))[:2] != ("G", "2") \
+        if bar is None or not (all_bars or bar.low) or bar.clefs.get(1, ("G", "2", ""))[:2] != ("G", "2") \
                 or bar.clefs.get(1, ("", "", ""))[2]:
             continue
         bar.clefs = {**bar.clefs, 1: ("G", "2", "-1")}
@@ -2637,6 +3061,90 @@ def _octave_treble(part: OutPart) -> None:
             o = n.find("pitch/octave")
             if o is not None and o.text:
                 o.text = str(int(o.text) - 1)
+
+
+def _match_staves(plans: list[SysPlan]) -> None:
+    """A system that leaves out empty singers' staves: its staves are those of the system before with the same clefs
+    (treble, treble-8), else those of the last full system (Ghost 6 bars 38-47), of several choices the one that sang
+    last (Ghost 14 bar 56), the uppermost if a name is printed; the readers number them from the top."""
+    full: list[tuple[int, bool]] = []
+    last: tuple[list[bool], list[int]] = ([], [])
+    sang: set[int] = set()
+    for p in plans:
+        gis = [gi for gi in p.chosen if gi != p.system.piano_group and gi not in p.system.cue_groups and p.chosen[gi]]
+        if not gis:
+            continue
+        clefs, lines = [p.chosen[gi][0].low for gi in gis], [p.system.logical[gi] for gi in gis]
+        if len(gis) >= len(full):
+            full = list(zip(lines, clefs))
+        elif clefs == last[0]:
+            lines = last[1]
+        else:
+            fits = [[line for line, _ in c] for c in combinations(full, len(gis)) if [low for _, low in c] == clefs]
+            named = any(p.singers.get((gi, 0)) for gi in gis)
+            lines = max(fits, key=lambda c: 0 if named else len(sang & set(c)), default=lines)
+        for gi, line in zip(gis, lines):
+            p.system.logical[gi] = line
+        last = clefs, lines
+        sang = {line for gi, line in zip(gis, lines) if not p.chosen[gi][-1].rest_only}
+
+
+def _sung(bar: B.Bar) -> list[tuple]:
+    """(onset, staff step, duration, treble-8?) of the notes: the men an octave below the women are a line of their own."""
+    return [(on, _staff_step(n), int(n.findtext("duration") or 0), bar.low) for on, n in B.onsets(bar)
+            if n.tag == "note" and n.find("rest") is None]
+
+
+def _joined(a: B.Bar, b: B.Bar, D: int) -> B.Bar | None:
+    """One bar of two that sing one after the other (a phrase that starts on another staff: Anastasia 25 bar 7), None if
+    they overlap or have several voices."""
+    if _sung(b) < _sung(a):
+        a, b = b, a
+    end, start = max(on + d for on, _, d, _ in _sung(a)), _sung(b)[0][0]
+    if end > start or any(el.tag in ("backup", "forward") for el in a.items + b.items):
+        return None
+    gap = _rests(Fraction(start - end, D))
+    if sum(gap) != Fraction(start - end, D):
+        return None
+    rests = []
+    for q in gap:
+        rests.append(etree.Element("note"))
+        etree.SubElement(rests[-1], "rest")
+        etree.SubElement(rests[-1], "duration").text = str(int(q * D))
+        etree.SubElement(rests[-1], "voice").text = "1"
+        etree.SubElement(rests[-1], "type").text = TYPES[q][0]
+        for _ in range(TYPES[q][1]):
+            etree.SubElement(rests[-1], "dot")
+    out = copy.deepcopy(a)
+    out.items = [el for on, el in B.onsets(out) if on < end] + rests + copy.deepcopy([el for on, el in B.onsets(b) if on >= start])
+    return out
+
+
+def _lines_per_singer(plans: list[SysPlan], canon: dict) -> dict[tuple, int]:
+    """(plan, singer, group) -> 1, 2 ... for the staves of a system on which one label ("ENS.") sings different notes at the
+    same time: all but the first (with the name printed on it) become parts of their own ("Ens 2"; Ghost 6 lost 82 bars)."""
+    out, cur = {}, {}
+    for p in plans:
+        staves: dict[str, set] = {}
+        printed = {(gi, canon.get(name, name)) for (gi, _), labels in p.singers.items() for _, name in labels}
+        for i in range(p.n):
+            sung: dict[str, list] = {}
+            for gi in p.chosen:
+                if gi == p.system.piano_group or gi in p.system.cue_groups:
+                    continue
+                L, labels = p.system.logical[gi], sorted(p.singers.get((gi, i), []))
+                if labels:
+                    cur[L] = canon.get(labels[-1][1], labels[-1][1])
+                bar = p.chosen[gi][i]
+                if L not in cur or bar.rest_only or labels and labels[-1][0] > 0:      # a new singer within the bar
+                    continue
+                sung.setdefault(cur[L], []).append((gi, _sung(bar)))
+            for name, lines in sung.items():
+                if any(notes != lines[0][1] for _, notes in lines):
+                    staves.setdefault(name, set()).update(gi for gi, _ in lines)
+        out.update({(id(p), name, gi): k for name, gis in staves.items()
+                    for k, gi in enumerate(sorted(gis, key=lambda gi: ((gi, name) not in printed, gi)), 1)})
+    return out
 
 
 def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Pattern | None = None,
@@ -2653,6 +3161,7 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
     times: list = []
     for p in plans:
         times += p.times
+    _match_staves(plans)
     canon = _canonical_singers(plans)
     known = {c for c in canon.values() if len(_DUET.split(c)) == 1}
     piano = OutPart("Piano", 2, [None] * total)
@@ -2661,22 +3170,35 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
     first: dict[int, str] = {}
     for p in plans:
         for (gi, i), labels in sorted(p.singers.items(), key=lambda t: t[0][1]):
-            if labels and gi in p.chosen and gi != p.system.piano_group:
+            if labels and gi in p.chosen and gi != p.system.piano_group and gi not in p.system.cue_groups:
                 name = min(labels, key=lambda t: t[0])[1]
                 first.setdefault(p.system.logical[gi], canon.get(name, name))
-    cue_lines = {p.system.logical[gi] for p in plans for gi in p.cue_groups}
-    voices: dict[str, OutPart] = {}
+    voices: dict[tuple[str, int], OutPart] = {}
+    lines = _lines_per_singer(plans, canon)
     cur: dict[int, str] = {}
-    texts: dict[int, list[etree._Element]] = {}
-    clashes = 0
+    texts: dict[int, list[tuple[int, etree._Element]]] = {}      # bar -> (onset, direction) for the top voice
+    clashes = cues = 0
     pos = 0
     for p in plans:
         for i, els in p.voice_text.items():
             g = pos + min(i, p.n - 1) if p.n else pos - 1     # system left empty: previous bar
             if 0 <= g < total:
-                texts.setdefault(g, []).extend(els)
+                texts.setdefault(g, []).extend((0, el) for el in els)
         for gi, g in enumerate(p.system.groups()):
             if gi not in p.chosen:
+                continue
+            notes = [n for bar in p.chosen[gi] for n in bar.notes()]
+            if gi in p.system.cue_groups or gi != p.system.piano_group and (
+                    any(n.find("unpitched") is not None for n in notes)
+                    or any(n.find("notehead") is not None for n in notes) and not any(n.find("lyric") is not None for n in notes)):
+                # a small staff, or drums (Ghost 16; Ghost 19 in a treble clef: crosses without words): nobody sings
+                # it, the truths leave it out; tempo and letters stay
+                cues += sum(not bar.rest_only for bar in p.chosen[gi])
+                for i, bar in enumerate(p.chosen[gi]):
+                    texts.setdefault(pos + i, []).extend(
+                        (on, el) for on, el in B.onsets(bar) if el.tag == "direction" and (
+                            el.get("system-text") or el.find("direction-type/rehearsal") is not None
+                            or el.find("direction-type/metronome") is not None))
                 continue
             if gi == p.system.piano_group:
                 for i, bar in enumerate(p.chosen[gi]):
@@ -2702,33 +3224,47 @@ def build_vocal_parts(plans: list[SysPlan], D: int, stats: Stats, male: re.Patte
                     if name is None:
                         if piece.rest_only:
                             continue
-                        name = f"Voice {L}" if L in cue_lines else first.get(L, f"Voice {L}")
-                    # a duet label ("DOWAGER+ANASTASIA") puts the line into each singer's part
-                    for k, single in enumerate(_singers_of(name, known, groups)):
-                        part = voices.setdefault(single, OutPart(T.singer_name(single), 1,
-                                                                 [None] * total))
-                        old = part.bars[pos + i]
-                        if old is None or old.rest_only:
-                            part.bars[pos + i] = piece if k == 0 else copy.deepcopy(piece)
-                        elif not piece.rest_only:
-                            clashes += 1    # two staves with one singer: the first is kept
+                        name = first.get(L, f"Voice {L}")
+                    # a duet label ("DOWAGER+ANASTASIA") puts the line into each singer's part; of two staves with
+                    # different notes under one group label ("ALL:" = Women, Men) each singer gets one. A label that names
+                    # its singers stands for its own staff; the one below is somebody else's (Ghost 9): one part more
+                    singers, line = _singers_of(name, known, groups), lines.get((id(p), name, gi), 0)
+                    if line and len(singers) > 1 and not _DUET.search(name):
+                        singers, line = [singers[min(line, len(singers)) - 1]], 1
+                    elif line > 1:
+                        singers = singers[:1]
+                    for k, single in enumerate(singers):
+                        for nth in count(line or 1):
+                            part = voices.setdefault((single, nth), OutPart(
+                                T.singer_name(single) + (f" {nth}" if nth > 1 else ""), 1, [None] * total))
+                            old = part.bars[pos + i]
+                            if old is None or old.rest_only:
+                                part.bars[pos + i] = piece if k == 0 else copy.deepcopy(piece)
+                            elif not piece.rest_only and _sung(piece) != _sung(old):
+                                if whole := _joined(old, piece, D):
+                                    part.bars[pos + i] = whole
+                                    break
+                                clashes += 1    # another line of the same singer: it goes to the next free part
+                                continue
+                            break
         pos += p.n
-    parts = list(voices.values()) or [OutPart("Voice", 1, [None] * total)]
+    order = list(dict.fromkeys(single for single, _ in voices))
+    parts = [voices[key] for key in sorted(voices, key=lambda q: (order.index(q[0]), q[1]))] or [OutPart("Voice", 1, [None] * total)]
     for part in parts:
         for bar in part.bars:
             if bar is not None:
                 B.dedupe_unison(bar)
-        if male and male.search(part.name):
-            _octave_treble(part)
+        _octave_treble(part, all_bars=bool(male and male.search(part.name)))
     for g, els in texts.items():
         top = parts[0]
         if top.bars[g] is None:
             top.bars[g] = B.rest_bar(1, B.bar_length(times[g], D), D)
-        for el in els:
-            B.add_direction(top.bars[g], el, 0, None)
+        for on, el in els:
+            B.add_direction(top.bars[g], el, on, None)
+    if cues:
+        stats.notes.append(f"vocal: {cues} bar(s) of the small orchestra cue staff left out")
     if clashes:
-        stats.notes.append(f"vocal: {clashes} bar(s) where two staves had the same singer "
-                           "(the upper one kept)")
+        stats.notes.append(f"vocal: {clashes} bar(s) of a second line of the same singer in a part of its own")
     return parts, piano, times
 
 
@@ -2813,12 +3349,14 @@ def written_key(concert: int, chromatic: int) -> int:
     """Key signature of a part whose written pitch is `chromatic` semitones above sounding."""
     shift = (-chromatic * 7) % 12
     f = concert + (shift - 12 if shift > 6 else shift)
-    return f - 12 if f > 7 else f + 12 if f < -7 else f
+    # a transposed part is never printed with 7 accidentals: 5 of the other kind (B major: clarinet in D flat)
+    most = 6 if shift else 7
+    return f - 12 if f > most else f + 12 if f < -most else f
 
 
 def write_score(parts: list[OutPart], times: list, credits: list[T.Line], D: int,
                 beam: bool = True, stats: Stats | None = None,
-                song_key: list[str | None] | None = None) -> etree._Element:
+                song_key: list[str | None] | None = None, double_end: bool = False) -> etree._Element:
     """song_key: the concert key (fifths) of every bar from the song's `key` row, written into
     every pitched part in its own transposition."""
     root = etree.Element("score-partwise", version="4.0")
@@ -2929,6 +3467,12 @@ def write_score(parts: list[OutPart], times: list, credits: list[T.Line], D: int
                 B.rewind_voices(bar, length)
                 while B.cut_long_bar(bar, length):     # each voice segment that ends past the bar
                     pass
+                if B.settle_voices(bar, length, D):
+                    B.settle_voices(bar, length, D)        # a cut note can leave another tuplet incomplete
+                    if beam:
+                        B.auto_beam(bar, t, D)
+                    if stats is not None:
+                        stats.notes.append(f"{p.name}: bar {g + 1} laid out again (voices overlapped or did not fit)")
             B.attach_wedges(bar)
             if bar.source == "crop" and bar.read_key is not None and key is not None and not perc \
                     and bar.read_key != key and abs(int(bar.read_key) - int(key)) < 7:
@@ -2954,9 +3498,9 @@ def write_score(parts: list[OutPart], times: list, credits: list[T.Line], D: int
                 etree.SubElement(bl, "bar-style").text = "light-heavy"
                 etree.SubElement(bl, "repeat", direction="backward")
             elif g == len(p.bars) - 1:
-                # final barline, as in the truth scores (MuseScore adds none on import)
+                # the end of the song as printed (MuseScore adds none on import)
                 bl = etree.SubElement(m, "barline", location="right")
-                etree.SubElement(bl, "bar-style").text = "light-heavy"
+                etree.SubElement(bl, "bar-style").text = "light-light" if double_end else "light-heavy"
             elif "double" in bar.barlines:
                 bl = etree.SubElement(m, "barline", location="right")
                 etree.SubElement(bl, "bar-style").text = "light-light"
@@ -2967,7 +3511,10 @@ def write_score(parts: list[OutPart], times: list, credits: list[T.Line], D: int
                     (u.find(tag) if u.find(tag) is not None else etree.SubElement(u, tag)).text = v
     n = slurs_to_ties(root)      # a curve between two equal pitches is a tie
     k = tie_held_chords(root)
+    slash_flams(root)
+    join_sextuplets(root)
     close_ties(root)             # a tie start whose stop the reader lost (system breaks, vector curves)
+    slash_style(root)            # strummed slashes are silent in MuseScore, the chord symbols play
     play_techniques(root)        # pizz. / arco / gedämpft / offen play back in MuseScore
     drop_duplicate_curves(root)  # the same slur / tie twice (merged readers)
     drop_long_curves(root)       # a tie over > 2 bars, a slur over > 6 bars (user 2026-11-09)

@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from itertools import groupby
 from pathlib import Path
 
 from PIL import Image
@@ -238,6 +239,68 @@ def _text_layer(page: Page, pdf_page) -> list[dict]:
     return words
 
 
+MUSIC_FONT = re.compile(r"Engraver|Maestro|Opus|Petrucci|Sonata", re.I)
+
+
+CHORD = re.compile(r"(\(?[A-G] ?[#b]?( ?(m|maj|sus|add|dim|aug|alt|no|\d+))*\.?\d*( ?/ ?[A-G]?)?[ )]*)+", re.I)
+
+
+def exact_words(page: Page, pdf_page) -> int:
+    """The words Audiveris read on a vector page, as the PDF writes them ("Then ON to 111.127" is "m.127"), and the
+    playing hints it missed ("rit.", "to TENOR SAX"). Lyrics and chord symbols have readers of their own. Returns the
+    number of words that changed."""
+    sx = page.width / pdf_page.rect.width if pdf_page.rect.width else 1.0
+    staves = [(st, sy) for sy in page.systems for st in sy.all_staves]
+    words, hints = [], []      # [x, right, middle, height, text]; the lines that may be a hint, as such words
+    for block in pdf_page.get_text("rawdict")["blocks"]:
+        for line in block.get("lines", []):
+            spans = [sp for sp in line["spans"] if not MUSIC_FONT.search(sp["font"])]
+            chars = [(ch, sp["size"] * sx) for sp in spans for ch in sp["chars"]]
+            first = len(words)
+            for space, run in groupby(chars, key=lambda c: c[0]["c"].isspace()):
+                run = list(run)
+                if not space:
+                    h = .7 * run[0][1]
+                    words.append([run[0][0]["bbox"][0] * sx, run[-1][0]["bbox"][2] * sx, run[0][0]["origin"][1] * sx - h / 2, h,
+                                  "".join(c["c"] for c, _ in run)])
+            text = " ".join(w[4] for w in words[first:])
+            if staves and re.search(r"[^\W\d_]{3}|^to |H\.", text) and not CHORD.fullmatch(text):
+                size, font = spans[0]["size"], spans[0]["font"]
+                st, sy = min(staves, key=lambda q: abs((q[0].top + q[0].bottom) / 2 - words[first][2]))
+                strong = "Bold" in font or "Italic" in font
+                if "Times" in font and words[first][0] > st.left - st.interline and size < 13 \
+                        and (size > 9.5 and strong if sy.piano_group is not None else size > 7.5):
+                    hints.append((words[first:], ("B" if "Bold" in font else "") + ("I" if "Italic" in font else "") + "S-0"))
+    sets: list[tuple[list, list]] = []      # words and atoms that lie on each other
+    for a in sorted((t for t in page.texts if t.role != "Lyrics" and t.kind != "syllable"), key=lambda t: t.x):
+        on = [w for w in words if abs(w[2] - a.y - a.h / 2) < .6 * max(w[3], a.h)
+              and (w[0] <= a.x + a.w / 2 <= w[1] or a.x <= (w[0] + w[1]) / 2 <= a.x + a.w)]
+        if on:
+            old = next((s for s in sets if any(w is v for w in on for v in s[0])), None)
+            if old is None:
+                sets.append((on, [a]))
+            else:
+                old[0].extend(w for w in on if not any(w is v for v in old[0]))
+                old[1].append(a)
+    changed, old = 0, list(page.texts)
+    for line, font in hints:
+        if not any(_overlaps(a, w[0], w[2] - w[3] / 2, w[1] - w[0], w[3]) for a in old for w in line):
+            page.texts += [Text(page.number, 0, x, y - h / 2, r - x, h, t, "word", "Direction", 0, font) for x, r, y, h, t in line]
+            changed += len(line)
+    for on, atoms in sets:
+        on.sort(key=lambda w: w[0])
+        if len(on) != len(atoms):
+            on = [[on[0][0], max(w[1] for w in on), on[0][2], on[0][3], " ".join(w[4] for w in on)]]
+            for a in atoms[1:]:
+                page.texts.remove(a)
+        for w, a in zip(on, atoms):
+            if a.value != w[4]:
+                changed += 1
+                a.x, a.w, a.value = w[0], w[1] - w[0], w[4]
+                a.kind = "number" if w[4].isdigit() else "word" if a.kind == "number" else a.kind
+    return changed
+
+
 def text_layer_pages(pages: list[Page], pdf: Path) -> dict[int, list[dict]]:
     """0-based page index -> text-layer words, for the vector pages of `pdf` (pages[i] is PDF page i)."""
     import pymupdf as fitz
@@ -245,9 +308,12 @@ def text_layer_pages(pages: list[Page], pdf: Path) -> dict[int, list[dict]]:
     from ..pdfkind import classify_page
     from ..rasterize import FITZ_LOCK
     with FITZ_LOCK, fitz.open(pdf) as doc:
-        return {i: _text_layer(pages[i], p) for i, p in enumerate(doc)
-                # no fonts = no text layer (scans): skips the costly classification
-                if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"}
+        vector = {i: p for i, p in enumerate(doc)
+                  # no fonts = no text layer (scans): skips the costly classification
+                  if i < len(pages) and p.get_fonts() and classify_page(p, i + 1).kind == "vector"}
+        if n := sum(exact_words(pages[i], p) for i, p in vector.items()):
+            LOG.info(f"text: {n} words as the PDF writes them")
+        return {i: _text_layer(pages[i], p) for i, p in vector.items()}
 
 
 # OCR engines other than Tesseract (component benchmark, PLAN.md section 7): image key, `ocr-words` engine
@@ -342,14 +408,19 @@ def _covers(a: Text, x: float, y: float, w: float, h: float) -> bool:
     return ix > 0 and iy > 0 and ix * iy >= 0.5 * w * h
 
 
+# small italics Audiveris often misses ("plzz", "p1zz": the i of pizz.)
+PLAYING = re.compile(r"p[il1]zz|arco|mute|open", re.I)
+
+
 def supplement(page: Page, words: list[dict]) -> int:
-    """Add the bar-evidence words that no Audiveris text covers. Returns the number added."""
+    """Add the bar-evidence words, dynamics and playing words that no Audiveris text covers. Returns the number added."""
     added = 0
     old = list(page.texts)
     for wd in words:
         t = _EDGE.sub("", wd["text"].strip())
         dyn = DYNAMIC.fullmatch(t) and wd["conf"] >= 50
-        if not dyn and (not t or not KEEP.match(t) or not re.search(r"\d|to", t, re.I)):
+        play = PLAYING.fullmatch(t) and wd["conf"] >= 50
+        if not dyn and not play and (not t or not KEEP.match(t) or not re.search(r"\d|to", t, re.I)):
             continue
         x, y, w, h = wd["x"], wd["y"], wd["w"], wd["h"]
         st = min((s for sy in page.systems for s in sy.all_staves),
@@ -364,8 +435,10 @@ def supplement(page: Page, words: list[dict]) -> int:
         # Audiveris read it already. A multi-rest count: an overlapping text with the same number,
         # or one that mostly covers it; a tempo text ("c. 130)") just above it touches its box (Ghost)
         digits = re.sub(r"\D", "", t)
+        # a playing word is only covered by a text that reads the same way, not by a garbled one
+        cover = [a for a in old if PLAYING.fullmatch(_EDGE.sub("", a.value))] if play else old
         if any(_overlaps(a, x, y, w, h) and (not wd.get("multirest") or re.sub(r"\D", "", a.value) == digits
-                                             or _covers(a, x, y, w, h)) for a in old):
+                                             or _covers(a, x, y, w, h)) for a in cover):
             continue
         kind = "number" if t.isdigit() else "word"
         page.texts.append(Text(page.number, 0, x, y, w, h, t, kind, role="", font="ocr"))

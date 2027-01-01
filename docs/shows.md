@@ -82,6 +82,11 @@ off; a parallel run that exports nothing is redone serially.
   if parts differ in bar count, MuseScore calls the score corrupted and fills the gaps; it is then
   saved with `-f`. The `.mscz` needs the MuseScore CLI (`musescore_cli` in `bench.yaml`, `mscore` on
   PATH, or the default Windows MuseScore 4 install when running in WSL)
+- the same `combined.mscz` is copied to `results/<show>/all_musescore/<number>_<title>.mscz` (title = B1 of the song's
+  sheet; two-digit number, letter in lower case: `04a_Underscore_after_...`). Every run overwrites it. With `--parts` the
+  other books keep their latest output. `scripts/review_song.py` reads there and writes `..._aireview.mscz` next to it.
+- Lettered bars (15a, 15b) and a pickup get MuseScore's "exclude from bar count", so MuseScore's bar numbers are the
+  printed ones
 - `manifest.json`: per PDF the run, engine, code version and input key of its latest output
 
 and `results/<show>/runs/<timestamp>/` the run itself:

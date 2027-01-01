@@ -3,7 +3,7 @@
 State, rules and how things are built. Rewritten 2026-11-14; the long version with every baseline and round up to
 this date is `docs/archive/PLAN-2026-11-14.md`.
 
-Other docs: `docs/IMPROVEMENTS.md` (**what to do next**, what worked, what failed), `docs/ERRORS.md` (what is still
+Other docs: `docs/STRATEGY_2026-12-25.md` (**newest plan**: Ghost full score as second witness, bars to check), `docs/REVIEW.md` (**review a song against the print**, `scripts/review_song.py`), `docs/IMPROVEMENTS.md` (**what to do next**, what worked, what failed), `docs/ERRORS.md` (what is still
 wrong, by kind and cost), `docs/TRUTH_DEVIATIONS.md` (truth vs printed page), `docs/CORRECTION_INFORMATION.md`
 (conventions of the corrected scores), `docs/shows.md` (workbook, transcribe, bench), `docs/pipeline.md` (engine,
 meta keys), `docs/engine-benchmark.md` (samples, `run`), `docs/sheet_reader_requests.md`.
@@ -52,10 +52,14 @@ omrbench check anastasia                           # validate the workbook
 omrbench transcribe anastasia --songs 1,2 [--run-id ID] [--jobs 2]
 omrbench bench anastasia [--songs 1] [--run ID] [--bench-id ID] [--full]
 python scripts/reassemble.py <show> --from h71 --to NEW [--songs 20] [--combine]   # assembly only, no re-reading
+python scripts/reassemble.py <show> --from h71 --to NEW --publish      # and copy it to results/<show>/<song>/ and all_musescore/
 python scripts/compare_bench.py BASE NEW           # total delta + acceptance rule
+python scripts/error_classes.py ask|table <show> <songs> --run NEW     # truth wrong / not decidable / our error (docs/ERRORS.md)
 python scripts/error_report.py anastasia,ghost --run NEW    # every difference by kind -> results/errors/NEW/
 python scripts/derive_drumkit.py [show]            # drum legend from the truth drum parts; re-run after a new drum truth
 python scripts/pdf_truth_check.py <show> <song> <part>      # vector PDF pitches vs truth
+python scripts/review_song.py <show> <songs> | --open       # compare with the pages, write all_musescore/..._aireview.mscz (docs/REVIEW.md)
+python scripts/review_score.py <show> <song>                # hand edits before / after a review, songs with a truth
 omrbench sweep anastasia,ghost --id ID [--engines a,b] [--grid "k=v1,v2"] [--resume | --rebench | --report-only]
 omrbench components layout|ocr <show> --run <run>
 bash scripts/smoke_docker.sh
@@ -69,7 +73,9 @@ Gotcha: `omrbench transcribe --engine X` overwrites `results/<show>/<song>/`.
 ```
 data/<show>/{show.yaml, songs.xlsx, pdfs/, truth/}   workbook sheet per song, B2 = truth file, column `truth`
                                                      maps output part -> truth part(s)
-results/<show>/<song>/                               latest outputs + combined.mscz (the user reviews these)
+results/<show>/<song>/                               latest outputs + combined.mscz
+results/<show>/all_musescore/                        <number>_<title>.mscz: the newest combined.mscz of every song (the user
+                                                     works here); <number>_<title>_aireview.mscz: the same after review_song.py
 results/<show>/runs/<id>/                            outputs per song, pipeline/<sid>/ work dirs, run.log
 results/<show>/bench/<id>/                           report.md, scores.json, metrics.csv; trend.csv
 results/errors/<id>/                                 errors.md, errors.json
@@ -98,7 +104,7 @@ ocr (EasyOCR / docTR), paddle, llama.cpp + Qwen2.5-VL-7B (table in the archive f
 - Anastasia: 14 full-book PDFs, all scans except the vector `PianoReduction`. Lettered bars count; a cut to a plain
   number keeps the bars between as empty bars; a cut to a lettered bar skips the earlier letters.
 - Ghost: 9 PDFs, born-digital vector pages (fonts `Maestro`, `EngraverFontSet`, `MaestroPercussion`).
-- Workbook rows per song: `time`, `key`, `bars`, `letters`; columns `truth`, `plainArticulation`, `plainText`,
+- Workbook rows per song: `time`, `key`, `bars`, `letters`; columns `truth`, `plainArticulation`, `plainText` (not read any more),
   `unfinished`, `extra`.
 
 Truth songs (12, 174 scored parts, 40 301 notes):
@@ -110,7 +116,11 @@ Truth songs (12, 174 scored parts, 40 301 notes):
 
 No truth yet: Anastasia 5A, 6 (sheets made; outputs in `results/anastasia/`), all later songs.
 
-**Reference: `r69-a` = 9 111 actions** (Anastasia 6 762, Ghost 2 349; 14 % of typing everything in; 2026-11-13).
+**Current reference (2026-12-25): 7 194 actions, 13 songs: Anastasia 6 254, Ghost 940 (run `r101`, bench ids
+`r101-<song>`)**. Measure both shows before every commit, Ghost rules can break Anastasia; `docs/IMPROVEMENTS.md` sections 4 and 5. The Ghost full score (`pdfs/Partitur_Akt_I_en.pdf`, `_II_en`) is the
+second witness of every Ghost song. All 31 Ghost songs are transcribed; 25 have no truth.
+
+Older reference: `r69-a` = 9 111 actions (Anastasia 6 762, Ghost 2 349; 14 % of typing everything in; 2026-11-13).
 Outputs `results/<show>/runs/r69-a`, bench id `r69-a`, work dirs `results/<show>/runs/h71/pipeline/` (homr 0.7.1
 crops of the 12 truth songs). History of the reference: `docs/IMPROVEMENTS.md` section 4.
 
@@ -124,8 +134,8 @@ bar of the wrong length = 1 (`barlen`). A whole part transposed = 1 (`shift`); a
 (`octave`). Playing techniques (`playtech`) and the part's instrument (`instrument`) = 1 each. Rehearsal marks,
 tempi and system text once per song. Slash noteheads: rhythm only; drums: by staff position.
 
-Not scored yet (the user wants them in, 2026-11-14; IMPROVEMENTS M1-M4): grace notes, curve end points, lyric
-hyphens / melisma lines, ornaments and technique marks, chord degrees. Counts: ERRORS section 4.
+Grace notes, curve end points, lyric hyphens / melisma lines, ornaments and technique marks and chord degrees are
+scored since 2026-11-15 (IMPROVEMENTS M1-M4). Where the remaining errors come from, per song: `docs/ERRORS.md`.
 
 `omrbench bench` also reports note F1 (by bar index and bar-aligned), element F1 per category, bars to fix,
 runtime, and the "Percussion instruments" check after the MuseScore round trip.
@@ -155,7 +165,8 @@ Pipeline
 More learnings and every rejected experiment: `docs/IMPROVEMENTS.md` sections 6 and 7.
 
 Open workbook / data items
-- Keyboard 2 scan lacks printed p. 11 of No. 3 (bars 218-229) and p. 12 of No. 4 (about 196-206).
+- Keyboard 2 was scanned again on 2026-10-28 and now has printed p. 11 of No. 3 (bars 218-229) and p. 12 of No. 4
+  (196-206), but the work dirs in `h71` (songs 1-4A) still hold the old scan: read them again.
   `Keyboard 1.pdf` ends at No. 14 (Act Two book missing).
 - Later songs: Violin 2 plays Viola (alto clef) in No. 11 and 26; Bass "Acoustic Bass" in No. 26; No. 24A not in
   the PianoReduction TOC.

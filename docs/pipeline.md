@@ -83,6 +83,26 @@ One engine that combines the others (`omrbench/pipeline/`); its runtime is the s
    also appear as labels. A clef change without a readable label switches to the next listed
    instrument.
 
+11. **Full score as second witness** (`pdf: vector`, `full_score:` in `show.yaml`; `pipeline/full_score.py`): a direct
+   reader of the drawing (glyphs, stems, beams, curves) reads the conductor's score and, the same way, the part book.
+   - **Place:** a run of systems whose page equals the score one or two bars further on is moved there by rest bars
+     (`offsets`, `assemble.move_systems`). The log says "moved by +1 bar(s)".
+   - **Notes:** where a bar differs from the score, the book's page decides: if it confirms our notes they stay, else
+     the reading the page and the score share is taken, with ties, marks and lyrics kept. The bars that stay in doubt
+     are written to `bars.json` (`check`) and coloured by `review_song.py`.
+   - **Letters:** rehearsal letters are the score's, in every part.
+   - `staves:` maps the printed labels to `[book, semitones from written to sounding, staves]`. A staff without a label keeps
+     the book it had on the systems before.
+   - **Marks from the drawing** (`vector.py`, `assemble.place_marks`, `place_slurs`, `low_octaves`): articulations at the
+     voice they are drawn at, slurs and ties from the curves, notes under an 8vb line an octave lower.
+     Dynamics, hairpins, fermatas, caesuras, trills and arpeggios replace the readers' ones; a syllable goes to the note
+     drawn over it. This holds for every vector book with the font `EngraverFontSet` (Ghost) or `Petrucci` (Anastasia
+     piano reduction), also without a full score.
+   - Finale glyph codes: heads `œ` `˙` `w`, cross `¿`, diamonds `·` `|` `O`, slashes `Û` (stem) `’` (none), flags `j J r R K`,
+     repeats `‘ «`, staccatissimo `' Æ`, sfz `ß`, fp `Í`, ppp `∏`, caesura `"`, strong accent and staccato `¨`, trill `Ÿ`,
+     32nd rest `®`, turned `~` = arpeggio. Not read: 8va `√` (6 places: Ghost 8 Bass, 12 piano), flat runs of `~`
+     (shakes, slides: 6 Trumpet, 2 Guitar, 19 Utility, 15 Drums).
+
 `<run>/pipeline/<sample>/pipeline.json` records what was taken from where (bars per source,
 multi-rest expansions, alignment rest bars, crops that failed); `<run>/run.log` has the details.
 
@@ -104,6 +124,7 @@ examples in `meta.example.yaml`):
 | `instruments` | `[{name: Clarinet, transpose: Bb}, Flute]` | Instruments the part plays. Each entry: `name`, optional `aliases`, `transpose`, `clef` (`pitched` / `percussion`), `lower_staff`. Printed labels in the score select the instrument. A label matches an instrument when it starts with its name or an alias ("Glock - soft mallets"), or else contains a word of 4+ letters that belongs to only one listed instrument ("Sus Cymbal" -> Cymbal; "Tree" alone matches nothing when Bell Tree and Mark Tree are both listed). `lower_staff: true` names the instrument of an unlabeled lower staff: when a system has two single-line staves (e.g. Timpani above, cymbal below) and the lower one has no label yet, it starts as this instrument instead of the next unused one in the list. It has no effect on the top staff, so it is harmless on songs where the instrument shares one staff with the others. |
 | `split_instruments` | `true` | One MusicXML part per instrument (each with its own transposition). Use for Reed 1/2 and percussion. Default: on for `type: drums`. |
 | `doubling` | `true` | Alternative to `split_instruments`: one part that changes instrument at the labels. MuseScore 4 ignores the change on import, so add the Instrument Change by hand. Show-wide: `doublings: one_part` in show.yaml (Ghost) gives every part with several instruments `doubling` instead of `split_instruments`. |
+| `pdf` | `scan` / `vector` | What the PDF is: scanned pages, or born digital (engraved, `vector`). Set it for the show under `meta` and for a single book under `parts`. Without it every page is checked, which is slow on scans. |
 | `small_heads` | `true` | Tell Audiveris to read small note heads (cue notes). Needed for `cues: drop`. |
 | `cues` | `keep` (default) / `drop` | `drop` turns cue-size notes into rests and removes the `(Clar)` label above them. Notes over a whole-bar rest in another voice of the staff are cues too (printed full size in these parts). |
 | `male_voices` | `[Dmitry, Vlad]` | Vocal scores: singer parts written in treble-8vb besides Men / Male / Tenor / Bass / Baritone. |

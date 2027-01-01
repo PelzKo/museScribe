@@ -12,12 +12,14 @@ def test_bar_map_and_positions():
     assert cut == ["4/4", "4/4", "3/4", "2/4"]      # a cut to 2C: 1, 2, 2C, 3 (no 2A, 2B)
     assert A.song_positions(spec, [], True, 3) == ["4/4", "4/4", "4/4"]     # pickup = position 0
     assert A._main_time(spec) == ("4", "4")
+    assert A._main_time([(0, "", "3/8"), (1, "", "4/4")], 63) == ("4", "4")       # the pickup is one bar (Ghost 24)
 
 
 def test_written_key():
     assert A.written_key(0, 0) == 0 and A.written_key(-3, -2) == -1      # Eb concert: F for a Bb clarinet
     assert A.written_key(0, -9) == 3 and A.written_key(-5, -2) == -3     # A for an Eb alto sax; Db -> Eb
     assert A.written_key(0, -12) == 0 and A.written_key(6, -2) == -4     # octave only; F# + 2 -> Ab (not G#)
+    assert A.written_key(5, -2) == -5 and A.written_key(-7, 0) == -7     # B for a Bb clarinet: Db (not C#)
 
 
 def test_apply_song_time_fixes_rest_bars_of_a_misread_time():
@@ -259,6 +261,9 @@ def test_german_names_take_the_book_number():
     ins = part_meta(row, show, {})["instruments"]
     assert [i["german"] for i in ins] == ["Klarinette in B 2", "Oboe"]
     assert part_meta({**row, "instruments": "Clarinet"}, show, {})["german"] == "Klarinette in B 2"
+    show["parts"] = {"Reed 2": {"german": "Reed", "sound": "r"}}        # the book's name gives way to a song's only instrument
+    assert part_meta({**row, "instruments": "Oboe"}, show, {})["german"] == "Oboe"
+    assert part_meta(row, show, {})["german"] == "Reed"
     root = etree.fromstring("<score-partwise><part-list><score-part id='P1'><part-name>Clarinet</part-name>"
                             "</score-part></part-list><part id='P1'/></score-partwise>")
     set_sounds(root, {"Clarinet": ins[0]})
@@ -297,6 +302,44 @@ def test_gap_closed_by_a_mid_system_number_fills_at_the_system_break():
     assert plans[0].n == 15 and plans[1].n == 6
 
 
+def test_a_bar_too_many_is_found_by_the_printed_numbers():
+    from types import SimpleNamespace as NS
+    from lxml import etree
+    from omrbench.pipeline import bars as B
+
+    def plan(k, widths, printed, rests=(), lettered=()):
+        n, xs, x = len(widths), [], 0
+        for w in widths:
+            xs.append((x, x := x + w))
+        p = A.SysPlan(NS(page=1, stacks=[]), k, n=n, times=[("4", "4")] * n, xs=xs, printed=printed, lettered=dict(lettered))
+        note = "<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration><voice>1</voice></note>"
+        p.chosen = {0: [B.rest_bar(1, 4, 1) if i in rests else B.Bar([etree.fromstring(note)], "crop") for i in range(n)]}
+        return p
+
+    # Anastasia 19A Violin 1: the courtesy key at the line's end goes, not the rest bar before it
+    plans = [plan(0, [9, 9, 9, 2], {0: 1, 1: 2}, rests=[2]), plan(1, [9, 9], {0: 4, 1: 5})]
+    A.align_bars(plans, 1, A.Stats())
+    assert plans[0].n == 3 and plans[0].chosen[0][2].rest_only
+    # 19 Reed 1: the same before bar 1, after lettered bars
+    plans = [plan(0, [9, 9, 2], {}, lettered={0: (0, "A"), 1: (0, "B")}), plan(1, [9, 9], {0: 1, 1: 2})]
+    A.align_bars(plans, 1, A.Stats(), letters=[(0, "A"), (0, "B")], pickup=False)
+    assert plans[0].n == 2 and plans[1].n == 2
+    # 17 Trombone: five bars on Audiveris' four, so the line's numbers sit at the wrong bars; the lines around it agree
+    plans = [plan(0, [9, 9], {0: 1, 1: 2}), plan(1, [9] * 5, {2: 4, 3: 5, 4: 6}, rests=[0]), plan(2, [9, 9], {0: 8, 1: 9})]
+    plans[1].counts, plans[1].system.stacks = (5, frozenset({4, 5})), [NS(left=x, right=x + 9) for x in range(0, 36, 9)]
+    A.align_bars(plans, 1, A.Stats())
+    assert [p.n for p in plans] == [2, 5, 2]
+    assert [b.rest_only for b in plans[1].chosen[0]] == [True] + [False] * 4      # none dropped here, none added after it
+    # 26 Drums: one bar more than two printed numbers leave room for
+    plans = [plan(0, [9] * 5, {0: 1, 1: 2, 3: 3, 4: 4})]
+    A.align_bars(plans, 1, A.Stats())
+    assert plans[0].n == 4 and plans[0].printed == {0: 1, 1: 2, 2: 3, 3: 4}
+    # 26 Keyboard 2: "20A" is a misread 29A when the song's lettered bars are known
+    plans = [plan(0, [9] * 5, {0: 28, 1: 29, 3: 30, 4: 31}, lettered={2: (20, "A")})]
+    A.align_bars(plans, 1, A.Stats(), letters=[(29, "A")])
+    assert plans[0].n == 32
+
+
 def test_duet_and_group_labels_go_to_the_known_singers():
     known = {"VLAD", "DMITRY", "ANYA"}
     assert A._singers_of("VLAD & DIMITRY", known) == ["VLAD", "DMITRY"]
@@ -305,6 +348,12 @@ def test_duet_and_group_labels_go_to_the_known_singers():
     from omrbench.pipeline import text as T
     assert T.parse_label("VLAD & DIMITRY:", False) == ("VLAD & DIMITRY", "")
     assert T.parse_label("DRUNKS 2 & 4:", False) == ("DRUNKS 2 & 4", "")     # Anastasia 8
+    for text, name in {"(WOMEN:)": "WOMEN", "ANYA, DMITRY:": "ANYA, DMITRY", "2 SOPRANOS:": "2 SOPRANOS",
+                       "(3 CHILDREN:)": "3 CHILDREN", "LILY +ALL:": "LILY +ALL"}.items():
+        assert T.parse_label(text, False) == (name, "")
+    assert T.parse_label("2 WOMEN:", False) is None and T.parse_label("12 ANYA", True) is None
+    assert T.parse_label("DOWAGER, LILY, YOUNG ANYA, 1 Alto:", True) is None
+    assert A._singers_of("ANYA, DMITRY", known) == ["ANYA", "DMITRY"]
 
 
 def test_canonical_singers_keeps_men_apart_from_women():
@@ -323,7 +372,8 @@ def test_unlabelled_vocal_staff_takes_its_first_later_label():
     from omrbench.pipeline import bars as B
 
     note = "<note><pitch><step>C</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice></note>"
-    system = NS(page=1, stacks=[], piano_group=None, logical={0: 1, 1: 2}, groups=lambda: [0, 1])
+    system = NS(page=1, stacks=[], piano_group=None, logical={0: 1, 1: 2}, groups=lambda: [0, 1],
+                cue_groups=set())
 
     def plan(k, singers):
         p = A.SysPlan(system, k, n=1, times=[("4", "4")])
@@ -336,12 +386,128 @@ def test_unlabelled_vocal_staff_takes_its_first_later_label():
     names = {p.name: p for p in parts}
     assert "Voice 1" not in names and "Voice 2" not in names
     assert all(b is not None and not b.rest_only for p in parts for b in p.bars)
-    # R67: a staff with an instrument cue text ("Vc. (pizz)", Ghost 4 bars 3-9) stays out of the singer
-    plans = [plan(0, {}), plan(1, {(0, 0): [(0, "ALL WOMEN")], (1, 0): [(0, "ALL MEN")]})]
-    plans[0].cue_groups = {0}
-    names = {p.name for p in A.build_vocal_parts(plans, 1, A.Stats())[0]}
-    assert "Voice 1" in names and "Voice 2" not in names
-    assert A.INSTR_CUE.search("Vc. (pizz)") and A.INSTR_CUE.search("Fl.") and not A.INSTR_CUE.search("ALL MEN:")
+    # the small orchestra cue staff above the piano is nobody's line; a rehearsal letter on it stays (Ghost 12)
+    letter = etree.fromstring("<direction><direction-type><rehearsal>E</rehearsal></direction-type></direction>")
+    plans = [plan(0, {(1, 0): [(0, "ALL MEN")]})]
+    plans[0].chosen[0][0].items.append(letter)
+    system.cue_groups = {0}
+    (men,), _, _ = A.build_vocal_parts(plans, 1, A.Stats())
+    assert men.name == "All Men" and men.bars[0].items[0].findtext("direction-type/rehearsal") == "E"
+
+
+def test_two_staves_of_one_label_and_a_drum_staff_among_the_singers():
+    from types import SimpleNamespace as NS
+    from lxml import etree
+    from omrbench.pipeline import bars as B
+
+    def note(step, more=""):
+        return etree.fromstring(f"<note><pitch><step>{step}</step><octave>5</octave></pitch><duration>4</duration><voice>1</voice>{more}</note>")
+
+    system = NS(page=1, stacks=[], piano_group=None, logical={0: 1, 1: 2, 2: 3}, groups=lambda: [0, 1, 2], cue_groups=set())
+
+    def parts(lower, labels):
+        p = A.SysPlan(system, 0, n=2, times=[("4", "4")] * 2)
+        p.chosen = {0: [B.Bar([note("C")], "crop") for _ in range(2)], 1: [B.Bar([note(s)], "crop") for s in lower],
+                    2: [B.Bar([note("G", "<notehead>x</notehead>")], "crop") for _ in range(2)]}
+        p.singers = labels
+        return {q.name: [n.findtext("pitch/step") for b in q.bars if b for n in b.notes()] for q in A.build_vocal_parts([p], 1, A.Stats())[0]}
+
+    ens = {(0, 0): [(0, "ENS.")], (1, 0): [(0, "ENS.")]}
+    assert parts("EC", ens) == {"Ens.": ["C", "C"], "Ens. 2": ["E", "C"]}        # crosses without words: drums, no singer
+    assert parts("CC", ens) == {"Ens.": ["C", "C"]}                              # in unison: one part
+    assert list(parts("EC", {(0, 0): [(0, "SAM")], (1, 0): [(0, "SAM")], (0, 1): [(2, "MOLLY")]})) == ["Sam", "Sam 2", "Molly"]
+    duet = {(0, 0): [(0, "SAM")], (1, 0): [(0, "SAM & MOLLY")], (0, 1): [(0, "MOLLY")]}
+    assert parts("EC", duet) == {"Sam": ["C", "C"], "Sam 2": ["E"], "Molly": ["E", "C"]}     # his own line and the duet's
+
+
+def test_a_group_label_on_two_staves_gives_each_singer_one_of_them():
+    from types import SimpleNamespace as NS
+    from lxml import etree
+    from omrbench.pipeline import bars as B
+    system = NS(page=1, stacks=[], piano_group=None, logical={0: 1, 1: 2}, groups=lambda: [0, 1], cue_groups=set())
+    p = A.SysPlan(system, 0, n=1, times=[("4", "4")])
+    p.chosen = {i: [B.Bar([etree.fromstring(f"<note><pitch><step>{s}</step><octave>5</octave></pitch><duration>4</duration>"
+                                            "<voice>1</voice></note>")], "crop")] for i, s in enumerate("CE")}
+    p.singers = {(0, 0): [(0, "ALL")], (1, 0): [(0, "ALL")]}
+    parts, _, _ = A.build_vocal_parts([p], 1, A.Stats(), groups={"All": ["Women", "Men"]})
+    assert {q.name: q.bars[0].notes()[0].findtext("pitch/step") for q in parts} == {"Women": "C", "Men": "E"}
+    # a label that names its singers stands for its own staff only: the choir below is one part more (Ghost 9)
+    p.singers = {(0, 0): [(0, "CLARA & LOUISE")]}
+    system.logical = {0: 1, 1: 1}
+    parts, _, _ = A.build_vocal_parts([p], 1, A.Stats())
+    assert {q.name: q.bars[0].notes()[0].findtext("pitch/step") for q in parts} == {"Clara": "C", "Louise": "C", "Clara 2": "E"}
+
+
+def test_printed_bar_labels():
+    from omrbench.project import bar_labels
+    assert bar_labels({"letters": "2A-B, 4C"}, 8) == ["1", "2", "2A", "2B", "3", "4", "4C", "5"]
+    assert bar_labels({"letters": "0A-B", "time": "0A: 3/4, 2: 2/2"}, 4) == ["0A", "0B", "1", "2"]
+    assert bar_labels({"time": "0: 1/4, 1: 4/4"}, 3) == ["0", "1", "2"]
+
+
+def test_singers_keep_their_staff_when_empty_staves_are_hidden():
+    from types import SimpleNamespace as NS
+    from omrbench.pipeline import bars as B
+
+    def lines(*systems, singers=None):
+        """systems: per staff (treble-8?, sings?) -> the line numbers of the last one."""
+        plans = []
+        for staves in systems:
+            p = A.SysPlan(NS(piano_group=None, cue_groups=set(), logical=list(range(1, len(staves) + 1))), 0, n=1)
+            p.chosen = {gi: [B.Bar([], "crop", low=low)] for gi, (low, _) in enumerate(staves)}
+            for gi, (_, sings) in enumerate(staves):
+                p.chosen[gi][0].items = [A.etree.fromstring("<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration></note>")] * sings
+            plans.append(p)
+        plans[-1].singers = singers or {}
+        A._match_staves(plans)
+        return plans[-1].system.logical
+
+    full = [(True, 0), (False, 0), (True, 1)]
+    assert lines(full, [(False, 1), (True, 1)]) == [2, 3]
+    assert lines(full, [(True, 1)]) == [3]                                      # the one that sang last
+    assert lines(full, [(True, 1)], singers={(0, 0): [(0, "SAM")]}) == [1]      # a new singer: from the top as before
+    assert lines(full, [(False, 1), (False, 1)]) == [1, 2]                      # other clefs: nothing fits
+    two = [(False, 1), (True, 1)]
+    assert lines([(False, 0), *full], two, two) == [1, 4]                       # not unique: with the one that sang last
+
+
+def test_two_pieces_of_one_singer_become_one_bar():
+    from lxml import etree
+    from omrbench.pipeline import bars as B
+
+    def bar(*notes, low=False):
+        """notes: (step or None for a rest, quarters)."""
+        return B.Bar([etree.fromstring(f"<note>{f'<pitch><step>{s}</step><octave>4</octave></pitch>' if s else '<rest/>'}"
+                                       f"<duration>{d}</duration><voice>1</voice></note>") for s, d in notes], "crop", low=low)
+
+    whole = A._joined(bar((None, 3), ("C", 1)), bar(("A", 1), (None, 3)), 1)        # the pickup on another staff
+    assert [(n.findtext("pitch/step"), n.findtext("duration")) for n in whole.items] == [("A", "1"), (None, "2"), ("C", "1")]
+    assert A._joined(bar(("A", 2), (None, 2)), bar((None, 1), ("C", 3)), 1) is None         # both sing at once
+    assert A._sung(bar(("A", 4))) != A._sung(bar(("A", 4), low=True))                       # men and women in octaves
+
+
+def test_labels_with_a_count_a_bar_number_or_a_missing_row():
+    from types import SimpleNamespace as NS
+    from omrbench.pipeline import text as T
+    assert T.parse_label("DIMITRY.. 37", True) == ("DIMITRY", "")          # a boxed 37 beside it (Anastasia 6)
+    assert T.parse_label("DRUNK 1:", False) == ("DRUNK 1", "")
+    plans = [NS(singers={(0, 0): [(0, "THREE CHILDREN"), (0, "THREE")], (0, 1): [(0, "THE TSARINA"), (0, "TSARINA")],
+                         (0, 2): [(0, "ALL"), (0, "ALL WOMEN")]})]
+    canon = A._canonical_singers(plans)
+    assert canon["THREE"] == "THREE CHILDREN" and canon["THE TSARINA"] == "TSARINA" and canon["ALL"] == "ALL"
+
+
+def test_small_staff_above_the_piano_is_a_cue_staff():
+    from omrbench.pipeline.layout import Staff, System
+
+    def staff(i, top, h, part, pstaff=1):
+        return Staff(i, part, top, top + h, 0, 1000, pstaff=pstaff)
+
+    sy = System(1, 1, [staff(1, 0, 80, 0), staff(2, 200, 60, 1), staff(3, 400, 80, 2), staff(4, 550, 80, 2, 2)], [],
+                piano_group=2)
+    assert sy.cue_groups == {1}
+    sy.piano_group = None
+    assert sy.cue_groups == set()
 
 
 def test_numbered_singers_are_no_spellings_of_each_other():
@@ -357,3 +523,31 @@ def test_lettered_bars_before_bar_one():
     spec = bar_map("0A: 4/4, 1: 3/4")
     pos = A.song_positions(spec, [(0, c) for c in "ABCD"], False, 6)
     assert pos == ["4/4"] * 4 + ["3/4"] * 2
+
+
+def test_male_voices_match_whole_names_only():
+    from omrbench.pipeline.assemble import male_pattern
+
+    male = male_pattern(["Men", "Tsar", "Drunk"])
+    assert [n for n in ("Men", "All Men", "Women", "Tsar", "Tsarina", "Drunk 1", "Baritone") if male.search(n)] == \
+        ["Men", "All Men", "Tsar", "Drunk 1", "Baritone"]
+    assert not male_pattern(None).search("Women")
+
+
+def test_the_two_staves_of_a_last_line_without_a_barline_stay_one_part():
+    """Ghost 2 / 6 Utility: a dashed end barline joins nothing, Audiveris makes two parts of the last line."""
+    from types import SimpleNamespace as NS
+
+    from omrbench.pipeline.engine import Pipeline
+    from omrbench.pipeline.layout import Page, Staff, System
+
+    def book(*parts):
+        return [Page(1, 1000, 1000, [System(1, k, [Staff(2 * k, a, 0, 40, 0, 900), Staff(2 * k + 1, b, 90, 130, 0, 900)], [], [1])
+                                     for k, (a, b) in enumerate(parts)])]
+    me = NS(vocal=lambda _: False, split=lambda _: False)
+    pages = book((0, 0), (0, 0), (0, 1))
+    Pipeline.regroup(me, NS(meta={}), pages)
+    assert [len(sy.groups()) for sy in pages[0].systems] == [1, 1, 1]
+    pages = book((0, 1), (0, 1), (0, 0))        # two instruments on most lines: left alone
+    Pipeline.regroup(me, NS(meta={}), pages)
+    assert [len(sy.groups()) for sy in pages[0].systems] == [2, 2, 1]

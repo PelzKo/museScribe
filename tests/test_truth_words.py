@@ -192,6 +192,10 @@ def test_dynamic_only_one_book_has_goes():
     assert musicxml.drop_lone_marks(books, "dynamics", 4) == 0
     musicxml.strip_internal_attrs(books[0][0])
     assert not books[0][0].find(".//direction").attrib
+    books[0][0].set("omrbench-drawn", "1")      # a glyph of a vector PDF is printed
+    assert musicxml.drop_lone_marks(books, "dynamics", 4) == 0
+    musicxml.strip_internal_attrs(books[0][0])
+    assert musicxml.drop_lone_marks(books, "dynamics", 4) == 1
 
 
 def test_word_only_one_book_has_goes_playing_words_stay():
@@ -266,9 +270,28 @@ def test_dedup_lyrics_keeps_first_voice_only():
         '<score-part id="P2"><part-name>Men</part-name></score-part>'
         '<score-part id="P3"><part-name>Anya</part-name></score-part></part-list>'
         + part("P1", ["la", "di"]) + part("P2", ["La", "di"]) + part("P3", ["la", "di"]) + "</score-partwise>")
-    assert dedup_lyrics(root, ["Women", "Men"]) == 1
-    counts = [len(p.findall(".//lyric")) for p in root.findall("part")]
-    assert counts == [2, 0, 2]      # Anya is not listed: keeps hers
+    women, men, anya = root.findall("part")
+    anya.findall(".//lyric/text")[1].text = "dum"
+    assert dedup_lyrics([women, men, anya]) == 3
+    assert [[t.text for t in p.findall(".//lyric/text")] for p in (women, men, anya)] == [["la", "di"], [], ["dum"]]
+
+
+def test_men_get_marks_only_where_they_differ_from_the_women():
+    from lxml import etree
+    from omrbench.musicxml import dedup_sung_marks
+
+    def part(dyn, stop):
+        wedge = "<direction><direction-type><wedge type='{}'/></direction-type></direction>"
+        note = "<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>"
+        return etree.fromstring(
+            f"<part><measure><attributes><divisions>1</divisions></attributes><direction><direction-type><dynamics><{dyn}/>"
+            f"</dynamics></direction-type></direction>{wedge.format('crescendo')}{note}{note}"
+            f"{wedge.format('stop') + note if stop == 2 else note + wedge.format('stop')}</measure></part>")
+    women, men = part("p", 2), part("p", 2)
+    assert dedup_sung_marks([women], men) == 2 and men.find(".//direction") is None
+    assert women.find(".//dynamics/p") is not None and len(women.findall(".//wedge")) == 2
+    men = part("f", 3)      # another dynamic, a hairpin with another end
+    assert dedup_sung_marks([women], men) == 0 and len(men.findall(".//direction")) == 3
 
 
 def test_barline_vote_needs_two_books():
@@ -294,6 +317,28 @@ def test_barline_vote_needs_two_books():
     books = [[marks(4, 0, 1)], [marks(4, 0, 2)], [marks(4, 9, 9)], [marks(4, 9, 9)]]
     musicxml.share_barlines(books, 4)
     assert [i for i, m in enumerate(books[2][0]) if m.find("barline/repeat[@direction='backward']") is not None] == [1]
+
+
+def test_one_double_barline_at_a_cut_is_one_vote():
+    # Anastasia 5B: printed after bar 1, the cut's empty bars 2-3 stand before it in some books and after it in others
+    from lxml import etree
+    from omrbench import musicxml
+    double = '<barline location="right"><bar-style>light-light</bar-style></barline>'
+
+    def part(at):
+        return etree.fromstring('<part>' + ''.join(
+            f'<measure><note>{"<rest/>" if i in (1, 2) else "<pitch/>"}</note>{double if i == at else ""}</measure>'
+            for i in range(5)) + '</part>')
+    books = [[part(at)] for at in (0, 2, 2, 9, 9)]
+    musicxml.share_barlines(books, 5)
+    # it belongs to the bar before the cut (user 2026-12-25), also when most books read it after the empty bars
+    assert all([i for i, m in enumerate(b[0]) if m.findtext("barline/bar-style") == "light-light"] == [0] for b in books)
+    # a silent bar between two printed double barlines (Ghost 8 bars 125, 126): both stay
+    both = part(0)
+    etree.SubElement(both[2], "barline", location="right").append(etree.fromstring("<bar-style>light-light</bar-style>"))
+    books = [[both], [part(0)], [part(2)]]
+    musicxml.share_barlines(books, 5)
+    assert all([i for i, m in enumerate(b[0]) if m.findtext("barline/bar-style") == "light-light"] == [0, 2] for b in books)
 
 
 def test_tie_over_three_bars_and_slur_over_seven_are_dropped():
@@ -387,3 +432,110 @@ def test_text_layer_words_become_the_staffs_syllables():
     words = [(50, 160, 40, 20, "with"), (120, 161, 30, 20, "me"), (50, 190, 40, 20, "two"), (50, 290, 40, 20, "Fl.")]
     _layer_syllables(page, st, words)
     assert [(t.value, t.verse) for t in page.texts] == [("with", 1), ("me", 1), ("two", 2)]
+
+
+def test_syllables_of_the_next_staffs_upper_voice_are_left_out():
+    """Ghost 3 bar 31: a held note over "Mehr und mehr", which the staff below sings; 16 Oda Mae's own stand as low."""
+    from types import SimpleNamespace as NS
+
+    from lxml import etree
+
+    from omrbench.pipeline import assemble as A, bars as B
+    from omrbench.pipeline.layout import Page, Staff, System
+    from omrbench.pipeline.vocal import _attach_staff, _layer_syllables
+    st, low = Staff(1, 0, 100, 140, 0, 1000), Staff(2, 1, 300, 340, 0, 1000)
+
+    def sung(notes, words):
+        page = Page(1, 1000, 1000, [System(1, 1, [st, low], [])], [])
+        note = "<note><pitch><step>C</step><octave>4</octave></pitch><duration>{}</duration><voice>1</voice></note>"
+        bar = B.Bar([etree.fromstring(note.format(4 // notes)) for _ in range(notes)], "crop")
+        plan = NS(n=1, xs=[(0, 400)], chosen={0: [bar]}, times=[("4", "4")])
+        _layer_syllables(page, st, [(184 * k % 370, 232, 40, 20, w) for k, w in enumerate(words)])
+        _attach_staff(plan, 0, st, page, 1, A.Stats(), {}, [])
+        return [n.findtext("lyric/text") for n in bar.notes()]
+    assert sung(1, ["Mehr", "und", "mehr"]) == [None]
+    assert sung(2, ["Je", "sus"]) == ["Je", "sus"]
+
+
+def test_fermata_dot_is_no_staccato():
+    from lxml import etree
+
+    from omrbench import musicxml
+    def part(marks):
+        return etree.fromstring('<part><measure number="1"><attributes><divisions>1</divisions></attributes>'
+                                '<note><pitch><step>C</step><octave>4</octave></pitch><duration>4</duration>'
+                                f'<notations>{marks}</notations></note></measure></part>')
+    dot = "<articulations><staccato/></articulations>"
+    parts = [part("<fermata/>"), part("<fermata/>"), part(dot),
+             part("<fermata/><articulations><accent/><staccato/></articulations>")]
+    musicxml.share_fermatas(parts)
+    assert all(p.find(".//fermata") is not None and p.find(".//staccato") is None for p in parts)
+    assert parts[2].find(".//articulations") is None and parts[3].find(".//accent") is not None
+    lone = [part(dot), part(dot)]
+    musicxml.share_fermatas(lone)
+    assert lone[0].find(".//staccato") is not None
+
+
+def test_single_percussion_grace_is_slashed_a_pair_is_not():
+    from lxml import etree
+
+    from omrbench import musicxml
+    def note(grace, head="unpitched"):
+        return f'<note>{"<grace/>" if grace else ""}<{head}/><voice>1</voice></note>'
+    m = etree.fromstring("<measure>" + note(1) + note(0) + note(1) + note(1) + note(0) + note(1, "pitch") + note(0)
+                         + "</measure>")
+    assert musicxml.slash_flams(m) == 1
+    assert [g.get("slash") for g in m.iter("grace")] == ["yes", None, None, None]
+    lone = etree.fromstring("<measure>" + note(1, "pitch").replace("<voice>", "<type>eighth</type><voice>") + note(0) + "</measure>")
+    assert musicxml.slash_flams(lone) == 0 and musicxml.slash_flams(lone, pitched=True) == 1
+
+
+def test_two_sixteenth_triplets_on_a_beat_become_a_sextuplet():
+    from lxml import etree
+
+    from omrbench import musicxml
+    def triplet(chord=0):
+        mod = ("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>")
+        one = "<note>{}<pitch/><duration>1</duration><voice>1</voice><type>16th</type>" + mod + "{}</note>"
+        mark = '<notations><tuplet type="{}"/></notations>'
+        return one.format("", mark.format("start")) + chord * one.format("<chord/>", "") + one.format("", "") + \
+            one.format("", mark.format("stop"))
+    def root(beat, *bars):
+        head = f"<attributes><divisions>6</divisions><time><beats>4</beats><beat-type>{beat}</beat-type></time></attributes>"
+        return etree.fromstring("<score-partwise><part>" + "".join(f"<measure>{head}{b}</measure>" for b in bars)
+                                + "</part></score-partwise>")
+    r = root(4, triplet(1) + triplet(), triplet())
+    assert musicxml.join_sextuplets(r) == 1
+    first, second = r.iter("measure")
+    assert {e.text for e in first.iter("actual-notes")} == {"6"} and {e.text for e in second.iter("actual-notes")} == {"3"}
+    assert [t.get("type") for t in first.iter("tuplet")] == ["start", "stop"]
+    assert musicxml.join_sextuplets(root(8, triplet() + triplet())) == 0
+
+
+def test_tie_closes_in_another_voice_of_the_staff():
+    from lxml import etree
+
+    from omrbench import musicxml
+    def note(voice, tie="", step="C", staff=1):
+        nt = f'<notations><tied type="{tie}"/></notations>' if tie else ""
+        return (f"<note><pitch><step>{step}</step><octave>4</octave></pitch><duration>4</duration>"
+                f"<voice>{voice}</voice><staff>{staff}</staff>{nt}</note>")
+    root = etree.fromstring(f"<s><part><measure>{note(1, 'start')}</measure>"
+                            f"<measure>{note(5, staff=2)}{note(1, step='D')}{note(2)}</measure></part></s>")
+    assert musicxml.close_ties(root) == 1
+    assert [n.find("notations/tied[@type='stop']") is not None for n in root.iter("note")] == [False, False, False, True]
+
+
+def test_song_end_barline_is_voted():
+    from lxml import etree
+
+    from omrbench import musicxml
+    def part(*styles):
+        return etree.fromstring("<part>" + "".join(
+            f'<measure><barline location="right"><bar-style>{s}</bar-style></barline></measure>' if s else "<measure/>"
+            for s in styles) + "</part>")
+    for ends, want in ((("light-light", "light-light", "light-heavy"), "light-light"),
+                       (("light-light", "light-heavy", "light-heavy"), "light-heavy")):
+        parts = [part("", e) for e in ends]
+        musicxml.share_barlines([[p] for p in parts], 2)
+        assert [[b.text for b in p.iter("bar-style")] for p in parts] == [[want]] * 3

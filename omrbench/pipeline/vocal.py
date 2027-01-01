@@ -47,10 +47,14 @@ def _positions(plan, gi: int, i: int, staves: list[Staff], page: Page, D: int,
                 notes.setdefault(on, n)
     if not notes:
         return []
+    drawn = plan.chosen[gi][i].drawn_x.get(staff_no, {})
+    if notes.keys() <= drawn.keys():
+        return [(drawn[on], on, notes[on]) for on in sorted(notes)]
     ids = {st.id for k, st in enumerate(staves, start=1) if staff_no is None or k == staff_no}
     xs: list[float] = []
-    for c in sorted((c for c in page.chords if c.staff in ids and not c.small
-                     and l <= c.x + c.w / 2 < r), key=lambda c: c.x):
+    here = [c for c in page.chords if c.staff in ids and l <= c.x + c.w / 2 < r]
+    # small chords are cues beside the staff's own notes, or all it has (Ghost 1 Piano 1: the harp)
+    for c in sorted([c for c in here if not c.small] or here, key=lambda c: c.x):
         cx = c.x + c.w / 2
         if not xs or cx - xs[-1] >= 0.8 * il:
             xs.append(cx)
@@ -63,7 +67,8 @@ def _positions(plan, gi: int, i: int, staves: list[Staff], page: Page, D: int,
         xs = [left + x for x in img]
     elif len(xs) != len(ons):
         length = B.bar_length(plan.times[i], D) or ons[-1] + 1
-        lo, hi = l + 0.04 * (r - l), r - 0.04 * (r - l)
+        # the first bar of a line begins with clef, key and time: its first note is where Audiveris' first chord is
+        lo, hi = xs[0] if i == 0 and xs and notes[ons[0]].find("rest") is None else l + 0.04 * (r - l), r - 0.04 * (r - l)
         xs = [lo + (hi - lo) * on / length for on in ons]
     return [(x, on, notes[on]) for x, on in zip(xs, ons)]
 
@@ -107,23 +112,27 @@ def attach_lyrics(plans, pages: list[Page], D: int, stats, printed: dict | None 
             if gi != sy.piano_group and gi in plan.chosen:
                 marks = (printed or {}).get(sy.page)
                 if marks and len(marks) > 2:
-                    _layer_syllables(by_page[sy.page], g[0], marks[2])
+                    _layer_syllables(by_page[sy.page], g[0], marks[2], len(marks) > 3 and marks[3])
                 syllabic = _printed_syllabic(g[0], by_page[sy.page], marks, carry,
                                              sy.logical[gi] if gi < len(sy.logical) else gi) if marks else {}
                 _attach_staff(plan, gi, g[0], by_page[sy.page], D, stats, syllabic,
                               marks[1] if marks else None)
 
 
-def _layer_syllables(page: Page, st: Staff, words: list) -> None:
-    """R66 (vector pages): the staff's syllables are the text-layer words under it (closer to its bottom
-    than to the next staff's top), one verse per text line; Audiveris' OCR syllables of the staff go.
-    Nothing changes when the layer has no lyric-font word there."""
-    il = st.interline
-    below = [s.top for sy in page.systems for s in sy.staves
-             if s.top > st.bottom and s.left < st.right and s.right > st.left]
-    nxt = min(below, default=page.height)
-    mine = sorted((w for w in words if st.left <= w[0] + w[2] / 2 <= st.right
-                   and st.bottom - il <= w[1] + w[3] / 2 < (st.bottom + nxt) / 2), key=lambda w: (w[1], w[0]))
+def _next_top(page: Page, st: Staff) -> float:
+    """The top of the next staff below, or the page's end."""
+    return min((s.top for sy in page.systems for s in sy.staves if s.top > st.bottom and s.left < st.right and s.right > st.left),
+               default=page.height)
+
+
+def _layer_syllables(page: Page, st: Staff, words: list, only: bool = False) -> None:
+    """R66 (vector pages): the staff's syllables are the text-layer words under it, in the upper two thirds of the gap to the
+    next staff (Ghost 16 Oda Mae has them just below its middle; `_attach_staff` drops those the next staff's upper voice
+    sings), one verse per text line; Audiveris' OCR syllables of the staff go. only: the font has nothing but lyrics, all
+    down to the next staff. Nothing changes when the layer has no lyric-font word there."""
+    il, gap = st.interline, _next_top(page, st) - st.bottom
+    mine = sorted((w for w in words if st.left <= w[0] + w[2] / 2 <= st.right and st.bottom - il
+                   <= w[1] + w[3] / 2 < st.bottom + (1 if only else 0.65) * gap), key=lambda w: (w[1], w[0]))
     if not mine:
         return
     verse, top, new = 0, None, []
@@ -175,6 +184,10 @@ def _attach_staff(plan, gi: int, st: Staff, page: Page, D: int, stats, syllabic:
         if not pos:
             stats.lyrics_unplaced += len(here)
             continue
+        if lines is not None:       # more syllables near the next staff than notes struck here: its upper voice's (Ghost 3 bar 31)
+            far = [t for t in here if t.y + t.h / 2 >= (st.bottom + _next_top(page, st)) / 2]
+            if sum(t.value.strip() != "-" for t in far) > sum(n.find("tie[@type='stop']") is None for *_, n in pos):
+                here = [t for t in here if not any(t is f for f in far)]
         # R69: the bar's lyric lines numbered from 1 (the truths have verse 1 only; OCR puts a lone line at 2)
         for rank, verse in enumerate(sorted({t.verse for t in here}), start=1):
             last = -1
@@ -248,8 +261,11 @@ def _owner(sy: System, y: float) -> tuple[int, int, str] | None:
     if not below:
         gi, no = where(above[-1])
         return gi, no, "below"
-    if above and below[0] in piano and above[-1] not in piano:
-        # between a voice and the piano: the nearer one
+    if above and below and any(above[-1] in g and below[0] in g for g in groups):
+        gi, no = where(above[-1])
+        return gi, no, "below"          # between the two staves of a keyboard
+    if above and above[-1] not in piano:
+        # between a voice and the piano or the next voice: the nearer one (Ghost prints a singer's dynamics below)
         if y - above[-1].bottom < below[0].top - y:
             gi, no = where(above[-1])
             return gi, no, "below"
@@ -323,7 +339,7 @@ def place_marks(plans, pages: list[Page], D: int, stats, kinds: tuple[str, ...] 
                 continue
             g = sy.groups()[gi]
             if zone == "between":       # above the lowest staff = between it and the one above (cue staves dropped)
-                if not (len(g) >= 2 and staff_no == len(g) and placement == "above"):
+                if not (len(g) >= 2 and staff_no == len(g) - 1 and placement == "below"):
                     continue
                 staff_no, placement = 1, "below"
             elif zone == "below" and placement != "below":

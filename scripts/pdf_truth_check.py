@@ -251,15 +251,7 @@ def fmt(c: collections.Counter) -> str:
 
 def bar_labels(rows: dict) -> list[str]:
     """Truth order of the printed bars: pickup "0", lettered bars after their number."""
-    n_bars = int(rows["bars"][1])
-    letters = project_mod.letter_list(rows["letters"][1]) if rows.get("letters") and rows["letters"][1] else []
-    seq = ["0"] if str(rows.get("time", [0, ""])[1] or "").startswith("0:") else []
-    n = 1
-    while len(seq) < n_bars:
-        seq.append(str(n))
-        seq += [f"{m}{l}" for m, l in letters if m == n]
-        n += 1
-    return seq[:n_bars]
+    return project_mod.bar_labels({k: rows[k][1] for k in ("letters", "time") if rows.get(k)}, int(rows["bars"][1]))
 
 
 def compare(show: str, song: str, part: str, tname: str | None = None, nstaves: int | None = None) -> list[str]:

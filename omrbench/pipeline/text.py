@@ -85,6 +85,12 @@ class Line:
 
 def lines(page: Page) -> list[Line]:
     """Group text atoms into lines: vertical overlap and small horizontal gaps."""
+    def apart(a) -> bool:
+        """A rest count under the end of a tempo mark, touching it: "(= 8130)" (Ghost 13 Violin)."""
+        return a.font == "ocr" and a.kind == "number" and any(
+            b is not a and b.font != "ocr" and min(a.x + a.w, b.x + b.w) - max(a.x, b.x) > .5 * a.w
+            and min(a.y + a.h, b.y + b.h) > max(a.y, b.y) for b in page.texts)
+
     out: list[Line] = []
     for a in sorted(page.texts, key=lambda a: a.x):
         if not a.value.strip():
@@ -93,6 +99,8 @@ def lines(page: Page) -> list[Line]:
         for ln in out:
             ov = min(ln.bottom, a.y + a.h) - max(ln.top, a.y)
             gap = a.x - ln.right
+            if apart(a) or apart(ln.atoms[-1]):
+                continue
             if ov >= 0.5 * min(a.h, ln.h) and -a.h <= gap <= 1.6 * max(a.h, ln.h):
                 best = ln
                 break
@@ -160,11 +168,12 @@ RUNNING_PAGE = re.compile(r"\bpg\.?\s*\d+\s*$|\bpage\s+\d+\s*$", re.I)
 # ------------------------------------------------------------------- vocal scores
 
 # "DMITRY:", "SOLO WOMAN:", "(2nd x:) WOMEN:", "ALL (NO DMITRY):", "BLACK MARKETEER #3:", "VLAD & DMITRY:",
-# "DRUNKS 2 & 4:";
+# "DRUNKS 2 & 4:", "ANYA, DMITRY:", "(3 CHILDREN:)", "LILY +ALL:";
 # OCR often turns the colon into ";", "‘" or a few junk letters ("WOMENtss")
-_LABEL = re.compile(r"^(?:\([^)]*\)\s*)?\(?([A-Z][A-Z'’.+&-]*(?:\s+(?:[A-Z][A-Z'’.+&-]*|#?\d+|[&+])){0,3})"
+_LABEL = re.compile(r"^(?:\([^)]*\)\s*)?\(?((?:\d\s+)?[A-Z][A-Z'’.+&-]*(?:,?\s+(?:\+?[A-Z][A-Z'’.+&-]*|#?\d+|[&+])){0,3})"
                     r"\)?\s*(\([^)]*\))?\s*([:;‘'’]|[a-z]{1,3}\b)?\s*(.*)$")
-_NOT_SINGERS = {"PED", "SFZ", "FP", "MP", "MF", "PP", "FF", "SOP", "ALTO", "TACET", "TUTTI"}
+_NOT_SINGERS = {"PED", "SFZ", "FP", "MP", "MF", "PP", "FF", "SOP", "ALTO", "TACET", "TUTTI",
+                "2 WOMEN", "2 MEN"}    # two of the choir on the choir's own staff (Anastasia 3): no new singer
 
 
 def parse_label(text: str, bold: bool) -> tuple[str, str] | None:
@@ -173,9 +182,14 @@ def parse_label(text: str, bold: bool) -> tuple[str, str] | None:
     if not m:
         return None
     name, colon, rest = m.group(1).strip(" .'’"), m.group(3), m.group(4).strip()
+    name = re.sub(r"[.\s]+\d{2,}$", "", name)        # "DIMITRY.. 37": a boxed bar number next to the label
+    if rest == ")":         # "(WOMEN:)"
+        rest = ""
     letters = re.sub(r"[^A-Z]", "", name)
     if len(letters) < 3 or name.upper() != name or name in _NOT_SINGERS:
         return None
+    if "," in name and colon not in (":", ";"):
+        return None             # "DOWAGER, LILY, YOUNG ANYA, 1 Alto:": more names than can be read
     if not colon and not (bold and not rest):
         return None             # caps words without colon: "ANASTASIA", "SFZ"
     return name, rest
@@ -230,7 +244,7 @@ def _prose(text: str) -> bool:
     t = text.strip()
     if t.startswith("(") and t.endswith(")"):
         return False
-    return len(re.findall(r"[^\W\d_]{2,}", t)) >= 3
+    return len(re.findall(r"[^\W\d_]{2,}", t)) >= 3 or bool(re.match(r'["“”„]\s*\w', t))      # SAM: "Aha.."
 
 
 def _rows(page_lines: list[Line]) -> list[Line]:
@@ -261,6 +275,11 @@ def vocal_blocks(page_lines: list[Line]) -> tuple[list[tuple[Line, str, list[Lin
     labels, spoken = [], []
     for ln in sorted(others, key=lambda l: (l.top, l.x)):
         if id(ln) in used:
+            continue
+        if re.fullmatch(r"[A-Z ]+\(\d\)", ln.text.strip()) and any(
+                parse_label(o.text, _bold(o)) and 0 <= o.top - ln.bottom <= 0.8 * ln.h and abs(o.x - ln.x) <= 3 * ln.h
+                for o in others):
+            used.add(id(ln))        # "REPORTERS (2)" over "GROUP 2:": how many sing, the label is below
             continue
         lab = parse_label(ln.text, _bold(ln))
         members = [ln]
@@ -396,7 +415,8 @@ def classify(page: Page, vocal: bool = False, running: set[str] | None = None) -
                 st_up = max(up, key=lambda s: s.bottom)
                 gap_up, gap_down = ln.top - st_up.bottom, staff.top - ln.bottom
                 if to_bar(t) is not None or LETTERED.match(t.replace(" ", "")):
-                    if gap_up <= 8 * st_up.interline:
+                    # a vocal score prints them above their bar like all its numbers (Anastasia 5B, 35A-C)
+                    if gap_up <= 8 * st_up.interline and (not vocal or gap_up <= gap_down):
                         staff, above = st_up, False
                 elif NUMBER.match(t) and ln.h < 1.4 * st_up.interline and gap_up <= gap_down:
                     # a plain bar number (small print) nearer the staff above; a multi-rest
@@ -482,7 +502,7 @@ MUTE_PREP = re.compile(rf"^(?:to|change to)\s+(?:{MUTE_KIND}\s*)?(?:mute|cup|ope
 # con sord. / sord. / sordino / con sordini / mit Dämpfer = gedämpft; senza sord(ino|ini) / ohne Dämpfer = offen
 MUTE_ON = re.compile(rf"^(?:{MUTE_KIND}\s*)?mute[ds]?\.?$|^cup$|^(?:con )?sord(?:\.|ino|ini)?$|^mit dämpfer$", re.I)
 MUTE_OFF = re.compile(r"^(?:open|senza sord(?:\.|ino|ini)?|mute off|ohne dämpfer)\.?$", re.I)
-PIZZ = re.compile(r"^pizz\W*$", re.I)
+PIZZ = re.compile(r"^p[il1]zz\W*$", re.I)
 
 
 def playing_words(text: str, muted: bool) -> tuple[str, bool]:

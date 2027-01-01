@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import re
 import zipfile
+from collections import Counter
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -154,6 +155,51 @@ def merge_parts(roots: list[etree._Element], order: list[int] | None = None) -> 
         part_list.append(sp)
         out.append(part)
     return out
+
+
+def pad_parts(score: etree._Element) -> int:
+    """Parts with fewer bars than the longest one get rest bars at the end: MuseScore calls a score with
+    parts of different length corrupt. Returns the number of bars added."""
+    parts = {p: p.findall("measure") for p in score.findall("part")}
+    longest = max(parts.values(), key=len, default=[])
+    times, beats = [], Fraction(4)
+    for m in longest:
+        t = m.find("attributes/time")
+        if t is not None and t.findtext("beats") and t.findtext("beat-type"):
+            beats = sum(Fraction(b) for b in t.findtext("beats").split("+")) * 4 / Fraction(t.findtext("beat-type"))
+        times.append((t, beats))
+    added, ends = 0, Counter()
+    for ms in parts.values():
+        ends.update(ms[-1].xpath("barline[@location='right'][not(repeat)]/bar-style/text()") if ms else [])
+    for p, ms in parts.items():
+        D = int(next((d.text for m in reversed(ms) for d in m.findall("attributes/divisions")), "1"))
+        staves = int(p.findtext("measure/attributes/staves") or 1)
+        for i in range(len(ms), len(longest)):
+            m = etree.SubElement(p, "measure", number=longest[i].get("number", str(i + 1)))
+            t, beats = times[i]
+            if t is not None:
+                etree.SubElement(m, "attributes").append(copy.deepcopy(t))
+            dur = str(int(beats * D))
+            for s in range(1, staves + 1):
+                if s > 1:
+                    etree.SubElement(etree.SubElement(m, "backup"), "duration").text = dur
+                n = etree.SubElement(m, "note")
+                etree.SubElement(n, "rest", measure="yes")
+                etree.SubElement(n, "duration").text = dur
+                etree.SubElement(n, "voice").text = str(4 * s - 3)
+                if staves > 1:
+                    etree.SubElement(n, "staff").text = str(s)
+            added += 1
+    if added and ends:                             # the song ends where the longest part does
+        for p, ms in parts.items():
+            last = p.findall("measure")[-1]
+            if ms and ms[-1] is not last:
+                for bl in ms[-1].xpath("barline[@location='right'][not(repeat)]"):
+                    ms[-1].remove(bl)
+            if last.find("barline[@location='right']") is None:
+                bl = etree.SubElement(last, "barline", location="right")
+                etree.SubElement(bl, "bar-style").text = ends.most_common(1)[0][0]
+    return added
 
 
 PLAY_WORDS = re.compile(r"pizz|arco|gedämpft|offen|\bdiv|unis|\bsul\b|solo|tutti|sord|col legno|harm|^zu ", re.I)
@@ -330,8 +376,9 @@ def _chords(part: etree._Element) -> dict[tuple, list[list]]:
 
 
 def close_ties(root: etree._Element) -> int:
-    """A tie start gets its stop on the note of the same pitch in the next chord of its staff and
-    voice (lost over a system break, or a start added from the vector curves). Returns the count."""
+    """A tie start gets its stop on the next note of the same pitch: in the next chord of its staff and
+    voice (lost over a system break, or a start added from the vector curves), else in any voice of the
+    staff within the bar after it. Returns the count."""
     added = 0
     for part in root.iter("part"):
         for chords in _chords(part).values():
@@ -343,7 +390,84 @@ def close_ties(root: etree._Element) -> int:
                     if y is not None and y.find("notations/tied[@type='stop']") is None:
                         _add_tie(y, "stop")
                         added += 1
+        measures = part.findall("measure")
+        for m, after in zip(measures, measures[1:]):
+            for x in m.findall("note"):
+                if x.find("notations/tied[@type='start']") is None or x.find("pitch") is None:
+                    continue
+                same = [y for y in [*x.itersiblings("note"), *after.findall("note")] if y.find("grace") is None
+                        and y.find("pitch") is not None and _pitch_key(y) == _pitch_key(x)
+                        and (y.findtext("staff") or "1") == (x.findtext("staff") or "1")]
+                if same and same[0].find("notations/tied[@type='stop']") is None:
+                    _add_tie(same[0], "stop")
+                    added += 1
     return added
+
+
+def slash_flams(root: etree._Element, pitched: bool = False) -> int:
+    """A single grace note on a percussion staff is a flam, printed with a slash the readers do not report;
+    two or more in a row (a drag) are beamed and have none. `pitched`: single eighth graces of the other staves too
+    (scanned books: 149 of 150 in the truths of Anastasia have the slash). Returns how many got it."""
+    n = 0
+    for m in root.iter("measure"):
+        voices: dict[str, list] = {}
+        for el in m.findall("note"):
+            if el.find("chord") is None:
+                voices.setdefault(el.findtext("voice", "1"), []).append(el)
+        for notes in voices.values():
+            graces = [False] + [el.find("grace") is not None for el in notes] + [False]
+            for i, el in enumerate(notes, 1):
+                if graces[i - 1:i + 2] == [False, True, False] and el.find("grace").get("slash") != "yes" and (
+                        el.find("unpitched") is not None or pitched and el.findtext("type") == "eighth"):
+                    el.find("grace").set("slash", "yes")
+                    n += 1
+    return n
+
+
+def join_sextuplets(root: etree._Element) -> int:
+    """Two sixteenth triplets on one quarter beat become one sextuplet: the truths of both shows never write the two
+    triplets. Returns how many were joined."""
+    n = 0
+    for part in root.findall("part"):
+        quarters, measures = True, part.findall("measure")
+        rows: dict[tuple, list] = {}
+        for bi, pos, el in _starts(part):
+            rows.setdefault((bi, el.findtext("staff", "1"), el.findtext("voice", "1")), []).append((pos, el))
+        for bi, m in enumerate(measures):
+            if beat := m.findtext("attributes/time/beat-type"):
+                quarters = beat in ("2", "4")
+            for row in [r for k, r in rows.items() if k[0] == bi] if quarters else []:
+                starts = [(pos, el) for pos, el in row if el.find("notations/tuplet[@type='start']") is not None
+                          and _ratio(el) == ("3", "2", "16th")]
+                for (a, _), (b, second) in zip(starts, starts[1:]):
+                    if a.denominator != 1 or b != a + Fraction(1, 2):
+                        continue
+                    group = [(pos, el) for pos, el in row if a <= pos < a + 1]
+                    if any(el.find("time-modification") is None for _, el in group):
+                        continue
+                    for pos, el in group:
+                        for note in [el, *_chord_notes(el)]:
+                            note.find("time-modification/actual-notes").text = "6"
+                            note.find("time-modification/normal-notes").text = "4"
+                        for tup in el.findall("notations/tuplet"):
+                            if tup.get("type") == ("stop" if pos < b else "start"):
+                                tup.getparent().remove(tup)
+                    n += 1
+    return n
+
+
+def _ratio(note) -> tuple:
+    mod = note.find("time-modification")
+    return mod is not None and (mod.findtext("actual-notes"), mod.findtext("normal-notes"),
+                                mod.findtext("normal-type") or note.findtext("type"))
+
+
+def _chord_notes(note):
+    """The other notes of the chord that `note` starts."""
+    for el in note.itersiblings("note"):
+        if el.find("chord") is None:
+            return
+        yield el
 
 
 def _starts(part: etree._Element):
@@ -364,36 +488,70 @@ def _starts(part: etree._Element):
                 pos += Fraction(int(el.findtext("duration") or 0), div)
 
 
-def dedup_lyrics(root: etree._Element, labels: list[str]) -> int:
-    """Workbook `plainText`: a bar whose lyrics (onset, duration, text of every lyric note) equal those of an
-    earlier listed part in score order loses its lyrics; partial matches keep both. Returns bars cleared."""
-    want = {_norm_text(x) for x in labels}
-    names = {sp.get("id"): _norm_text(sp.findtext("part-name") or "") for sp in root.iterfind("part-list/score-part")}
-    seen: list[dict[int, tuple]] = []
-    cleared = 0
-    for p in root.findall("part"):
-        if names.get(p.get("id")) not in want:
-            continue
-        bars: dict[int, list] = {}
-        for bi, pos, n in _starts(p):
-            if n.find("lyric") is not None:
-                text = " ".join(_norm_text(t.text or "") for t in n.iterfind("lyric/text"))
-                bars.setdefault(bi, []).append((pos, n.findtext("duration"), text, n))
-        mine = {bi: tuple(x[:3] for x in v) for bi, v in bars.items()}
-        for bi, key in mine.items():
-            if any(s.get(bi) == key for s in seen):
-                for *_, n in bars[bi]:
-                    for ly in n.findall("lyric"):
-                        n.remove(ly)
-                cleared += 1
-        seen.append(mine)
-    return cleared
+def dedup_lyrics(parts: list[etree._Element]) -> int:
+    """A syllable several singers have at the same time stays in the uppermost staff only (house rule, user 2026-12-25;
+    the truth of Anastasia 4 does it syllable by syllable). `parts` from the top down. Returns syllables removed."""
+    seen: set[tuple] = set()
+    removed = 0
+    for p in parts:
+        mine = [((bi, pos, " ".join(_norm_text(t.text or "") for t in n.iterfind("lyric/text"))), n)
+                for bi, pos, n in _starts(p) if n.find("lyric") is not None]
+        for key, n in mine:
+            if key in seen:
+                for ly in n.findall("lyric"):
+                    n.remove(ly)
+                removed += 1
+        seen |= {k for k, _ in mine}
+    return removed
+
+
+def _sung_marks(part: etree._Element) -> dict[tuple, list]:
+    """(bar, beat, what) -> elements of the dynamics, words and hairpins (a hairpin with its end) of a singer."""
+    out: dict[tuple, list] = {}
+    opened: dict[str, tuple] = {}
+    div = 1
+    for bi, m in enumerate(part.findall("measure")):
+        pos = Fraction(0)
+        for el in m:
+            if el.tag == "attributes" and el.findtext("divisions"):
+                div = int(el.findtext("divisions"))
+            elif el.tag in ("backup", "forward") or el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+                d = Fraction(int(el.findtext("duration") or 0), div)
+                pos += -d if el.tag == "backup" else d
+            elif el.tag == "direction":
+                at = pos + Fraction(int(el.findtext("offset") or 0), div)
+                for dy in el.iterfind("direction-type/dynamics"):
+                    out.setdefault((bi, at, " ".join(_dyn_token(x) for x in dy)), []).append(dy)
+                for w in el.iterfind("direction-type/words"):
+                    out.setdefault((bi, at, _norm_text(w.text or "")), []).append(w)
+                for w in el.iterfind("direction-type/wedge"):
+                    if w.get("type") != "stop":
+                        opened[w.get("number", "1")] = (bi, at, w)
+                    elif w.get("number", "1") in opened:
+                        b0, a0, start = opened.pop(w.get("number", "1"))
+                        out.setdefault((b0, a0, start.get("type"), bi, at), []).extend([start, w])
+    return out
+
+
+def dedup_sung_marks(upper: list[etree._Element], men: etree._Element) -> int:
+    """The men's staff gets a dynamic, hairpin or word only where it differs from the staves above it (user
+    2026-12-25). Returns the marks removed."""
+    above = {k for p in upper for k in _sung_marks(p)}
+    same = [els for k, els in _sung_marks(men).items() if k in above]
+    for el in (x for els in same for x in els):
+        kind = el.getparent()
+        kind.remove(el)
+        if not len(kind) and (d := kind.getparent()) is not None:
+            d.remove(kind)
+            if d.find("direction-type") is None:
+                d.getparent().remove(d)
+    return len(same)
 
 
 def share_fermatas(parts: list[etree._Element], bars: int | None = None) -> int:
     """A fermata that at least half of the parts with a note or rest starting at that bar and beat
     have goes onto the others (the readers miss many, mostly over rests; user 2026-10-18). Returns
-    how many were added. Only parts with the song's bar count `bars` (else the most common one) take
+    how many were added. A note with a fermata loses its staccato. Only parts with the song's bar count `bars` (else the most common one) take
     part: an extra or missing bar would move the fermata."""
     counts = [len(p.findall("measure")) for p in parts]
     common = int(bars) if bars else max(set(counts), key=counts.count, default=0)   # workbook cells are text
@@ -421,6 +579,14 @@ def share_fermatas(parts: list[etree._Element], bars: int | None = None) -> int:
                     (lyric.addprevious if lyric is not None else el.append)(nt)
                 nt.append(etree.Element("fermata", type="upright"))
                 added += 1
+    for p in parts:     # the dot of a fermata is read as a staccato
+        for _, _, el in _starts(p):
+            if el.find("notations/fermata") is not None:
+                for dot in el.findall("notations/articulations/staccato"):
+                    arts = dot.getparent()
+                    arts.remove(dot)
+                    if not len(arts):
+                        arts.getparent().remove(arts)
     return added
 
 
@@ -451,7 +617,7 @@ def _agreed(el: etree._Element) -> bool:
 
 def strip_internal_attrs(root: etree._Element) -> None:
     """Remove the pipeline's working attributes (omrbench-*) before the files are final."""
-    for d in root.iter("direction"):
+    for d in root.iter("direction", "part"):
         for k in [k for k in d.attrib if k.startswith("omrbench-")]:
             del d.attrib[k]
 
@@ -460,7 +626,8 @@ def drop_lone_marks(books: list[list[etree._Element]], kind: str, playing: int,
                     bars: int | None = None) -> int:
     """R42: a dynamic (`kind` "dynamics": the same one) or fermata ("fermata": any) that no other book
     has in that bar, where at least `playing` books have notes, is almost always made up: removed.
-    One vote per book, only parts with the song's bar count. Returns the marks removed."""
+    One vote per book, only parts with the song's bar count; a book read from its vector drawing
+    (`omrbench-drawn`) keeps its dynamics and fermatas, they are printed (the truths leave its lone words out too). Returns the marks removed."""
     parts = [p for b in books for p in b]
     counts = [len(p.findall("measure")) for p in parts]
     common = int(bars) if bars else max(set(counts), key=counts.count, default=0)
@@ -479,7 +646,7 @@ def drop_lone_marks(books: list[list[etree._Element]], kind: str, playing: int,
             plays[i] = plays.get(i, 0) + 1
     removed = 0
     for p, c in zip(parts, counts):
-        if c != common:
+        if c != common or kind != "words" and p.get("omrbench-drawn"):
             continue
         for i, m in enumerate(p.findall("measure")):
             if plays.get(i, 0) < playing:
@@ -501,13 +668,13 @@ def drop_lone_marks(books: list[list[etree._Element]], kind: str, playing: int,
     return removed
 
 
-def _barline_marks(m: etree._Element, last: bool) -> set[str]:
+def _barline_marks(m: etree._Element) -> set[str]:
     out = set()
     for bl in m.findall("barline"):
         rep = bl.find("repeat")
         if rep is not None:
             out.add("repeat-start" if rep.get("direction") == "forward" else "repeat-end")
-        elif bl.findtext("bar-style") == "light-light" and not last:
+        elif bl.findtext("bar-style") == "light-light":
             out.add("double")
     return out
 
@@ -516,7 +683,7 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
     """Double barlines and repeat signs by a vote of the song's books (each part read them per bar
     from Audiveris, which misses and invents some). One vote per book (a drum book or the singers of
     a piano reduction are many parts but one page): the marks of its parts with the song's bar count
-    `bars` (else the most common count). A mark at least half of the voting books have goes into
+    `bars` (else the most common count). A mark 40 % of the voting books have goes into
     every part with that count, the others are removed; parts with another bar count lose theirs
     (their bars are shifted). Fewer than two voting books: no vote, the voters keep their marks as
     read (user 2026-11-10). Returns the marks written."""
@@ -525,22 +692,34 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
     common = int(bars) if bars else max(set(counts), key=counts.count, default=0)   # workbook cells are text
     voters = [p for p, c in zip(parts, counts) if c == common]
     votes: dict[tuple[int, str], int] = {}
-    nbooks = 0
+    nbooks, sets = 0, []
     for b in books:
         mine = set()
+        sets.append(mine)
         for p in [p for p in b if p in voters]:
             ms = p.findall("measure")
-            mine |= {(i, mark) for i, m in enumerate(ms) for mark in _barline_marks(m, i == len(ms) - 1)}
+            mine |= {(i, mark) for i, m in enumerate(ms) for mark in _barline_marks(m)}
         nbooks += any(p in voters for p in b)
         for k in mine:
             votes[k] = votes.get(k, 0) + 1
-    keep = {k for k, n in votes.items() if n >= 0.45 * nbooks}     # R27: 6 of 13 books (song 4) count
+    # one printed double barline at a cut stands before its empty bars in some books and after them in others (5B):
+    # it belongs to the last bar before the cut (user 2026-12-25). A book with both has two lines (Ghost 8 bars 125, 126)
+    silent = {i for i in range(common) if not any(n.find("rest") is None for p in voters for n in p.findall("measure")[i].iter("note"))}
+    doubles = sorted(i for i, mark in votes if mark == "double")
+    at = None
+    for i in doubles:
+        if at is not None and silent.issuperset(range(at + 1, i + 1)) and not any({(at, "double"), (i, "double")} <= b for b in sets):
+            votes[at, "double"] += votes.pop((i, "double"))
+            i = at
+        at = i
+    keep = {k for k, n in votes.items() if n >= 0.4 * nbooks}     # R27: 6 of 14 books (song 4) count; invented ones have 1 or 2
     # R27: a kept repeat start without an end before the next start gets the end most books have there
     starts = sorted(i for i, mark in keep if mark == "repeat-start")
     for a, b in zip(starts, starts[1:] + [common]):
         ends = [(n, -j) for (j, mark), n in votes.items() if mark == "repeat-end" and a <= j < b]
         if ends and not any((j, "repeat-end") in keep for j in range(a, b)):
             keep.add((-max(ends)[1], "repeat-end"))     # a tie: the first one
+    keep -= {(i - 1, "double") for i, mark in keep if mark == "repeat-start"}      # the lines of the repeat sign itself
     written = 0
     for p in parts:
         if nbooks < 2 and p in voters:
@@ -549,7 +728,8 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
         for i, m in enumerate(ms):
             last = i == len(ms) - 1
             for bl in m.findall("barline"):
-                if bl.find("repeat") is not None or (bl.findtext("bar-style") == "light-light" and not last):
+                if bl.find("repeat") is not None or (
+                        bl.findtext("bar-style") == "light-light" and (p in voters or not last)):
                     m.remove(bl)
             if p not in voters:
                 continue
@@ -559,12 +739,12 @@ def share_barlines(books: list[list[etree._Element]], bars: int | None = None) -
                 etree.SubElement(bl, "bar-style").text = "heavy-light"
                 etree.SubElement(bl, "repeat", direction="forward")
                 m.insert(0, bl)
-            right = "repeat-end" if "repeat-end" in want else "double" if "double" in want and not last else None
+            right = "repeat-end" if "repeat-end" in want else "double" if "double" in want else "final" if last else None
             if right:
                 for bl in m.findall("barline[@location='right']"):
                     m.remove(bl)      # the final barline becomes the end repeat
                 bl = etree.SubElement(m, "barline", location="right")
-                etree.SubElement(bl, "bar-style").text = "light-heavy" if right == "repeat-end" else "light-light"
+                etree.SubElement(bl, "bar-style").text = "light-light" if right == "double" else "light-heavy"
                 if right == "repeat-end":
                     etree.SubElement(bl, "repeat", direction="backward")
             written += len(want)
@@ -578,6 +758,31 @@ _TECHNIQUES = [(re.compile(r"^\W*pizz(?:icato)?\W*$", re.I), ("pizzicato", "yes"
                (re.compile(r"^\W*arco\W*$", re.I), ("pizzicato", "no")),
                (re.compile(r"^\W*gedämpft\W*$", re.I), ("mute", "on")),
                (re.compile(r"^\W*offen\W*$", re.I), ("mute", "off"))]
+
+
+def slash_style(root: etree._Element) -> int:
+    """Rhythm slashes as MuseScore's own slash notation (<measure-style><slash>): on import the notes are
+    muted and sit on the middle line, so only the chord symbols sound, as in the truths. Without it every
+    strum plays the B it is written on. A diamond on the middle line is a hollow slash. Percussion is left alone. Returns the runs marked."""
+    def style(kind):
+        a = etree.Element("attributes")
+        etree.SubElement(etree.SubElement(a, "measure-style"), "slash", {"type": kind, "use-stems": "yes"})
+        return a
+    n = 0
+    for m in root.iter("measure"):
+        notes = m.findall("note")
+        run = False
+        for note in notes:
+            head = note.findtext("notehead", "").strip()
+            slash = note.find("pitch") is not None and (head == "slash" or head == "diamond" and
+                    note.findtext("pitch/step") + note.findtext("pitch/octave") == "B4")
+            if slash != run:
+                note.addprevious(style("start" if slash else "stop"))
+                n += slash
+                run = slash
+        if run:
+            notes[-1].addnext(style("stop"))
+    return n
 
 
 def play_techniques(root: etree._Element) -> int:
@@ -603,7 +808,9 @@ def play_techniques(root: etree._Element) -> int:
 # part with unpitched notes as its instrument only with a <midi-instrument> (else synthesizer / piano)
 UNPITCHED_MIDI = {"metal.triangle": 82, "drum.tambourine": 55, "metal.cymbal.splash": 56,
                   "metal.cymbal.crash": 58, "metal.bells.bell-tree": 85, "metal.bells.mark-tree": 85,
-                  "wood.wood-block": 77, "wood.castanets": 86, "metal.cowbell": 57}
+                  "wood.wood-block": 77, "wood.castanets": 86, "metal.cowbell": 57,
+                  "drum.snare-drum": 39, "wood.temple-block": 77, "rattle.shaker": 83,
+                  "metal.bells.sleigh-bells": 84}
 
 
 def set_sounds(root: etree._Element, sounds: dict, single=None) -> int:
@@ -849,14 +1056,14 @@ CATEGORIES = [
     "ornaments",      # trills, wavy lines, mordents, turns (M4)
     "glissandi",      # glissando / slide starts (M4)
     "bowings",        # up / down bow (M4)
-    "technique",      # stopped (+), harmonic, open string, snap pizzicato (M4)
+    "technique",      # stopped (+), open (o), harmonic, open string, snap pizzicato (M4)
     "dashes",         # cresc. / dim. dash lines (M4)
     "pedals",         # pedal marks (M4)
 ]
 
 _ORNAMENTS = ("trill-mark", "mordent", "inverted-mordent", "turn", "inverted-turn", "delayed-turn", "shake",
               "schleifer")
-_TECHNIQUE = ("stopped", "harmonic", "open-string", "snap-pizzicato")
+_TECHNIQUE = ("stopped", "open", "harmonic", "open-string", "snap-pizzicato")
 _STEP_MIDI = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 _NAV = ("segno", "coda", "dacapo", "dalsegno", "fine", "tocoda")
@@ -1154,7 +1361,7 @@ def part_staves(part: etree._Element, pi: int = 0, name: str = "") -> list[Staff
                 _sound(el, st(1), mi, cur)
                 changed |= el.find("instrument-change") is not None
             elif tag == "harmony":
-                s = st(int(_txt(el, "staff", "1") or 1))
+                s = st(1)       # MuseScore exports a chord symbol of the left hand without its staff
                 off = el.find("offset")
                 onset = cur + (Fraction(off.text.strip()) / divisions
                                if off is not None and off.text else 0)

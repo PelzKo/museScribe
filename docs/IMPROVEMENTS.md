@@ -15,9 +15,28 @@ work dirs copied into `h71`, reassembled with unchanged code; current truths). T
 the old metric: +980 = grace 219, hairpin ends 181, slur ends 177, technique (stopped) 164, ties without stop 59,
 bowings 41, lyric syllabic / melisma 34, ornaments 33, pedals 27, dashes 16, arpeggios 14, glissandi 7, chord
 degrees 7. User answers of the same day: section 3, "Answers". Accepted the same day (section 5): staff order /
-short names / key fix (neutral), D2, D9, D12, D7, D1, D4: D4 on drum books (-11) and Ghost vector hairpins (-29): `r82-ref` = 9 665. 2026-11-26: singer labels S12 (section 5): `r83-lab2` = 9 629 (Anastasia 6 948, Ghost 2 681; copied into `results/<show>/<song>/`). 2026-12-07: percussion staves take homr's bars first (P6, section 5): **current reference `r84-perc` = 9 527** (not yet copied into `results/<show>/<song>/`).
+short names / key fix (neutral), D2, D9, D12, D7, D1, D4: D4 on drum books (-11) and Ghost vector hairpins (-29): `r82-ref` = 9 665. 2026-11-26: singer labels S12 (section 5): `r83-lab2` = 9 629 (Anastasia 6 948, Ghost 2 681; copied into `results/<show>/<song>/`). 2026-12-07: percussion staves take homr's bars first (P6, section 5): `r84-perc` = 9 527 (not yet copied into `results/<show>/<song>/`).
 Born-digital books (Ghost, Anastasia piano reduction): what the PDF itself gives and the pipeline does not read is in
 `docs/BORN_DIGITAL_IMPROVEMENTS.md` (B1-B13, TB1-TB4; sharpens D1, K2, K9, S1, P2).
+
+2026-12-23: Ghost truths corrected in two passes (TRUTH_DEVIATIONS), open hi-hat marks scored like the closed ones, and
+G1-G10 accepted (section 5, "Born-digital Ghost pages"). On the same truths and metric: Ghost 3 048 -> **2 043**,
+Anastasia 6 836 unchanged. **Current reference: Ghost `r85-vec` 2 043 + Anastasia `r84-perc` 6 836 = 8 879.** The Ghost
+outputs are copied into `results/ghost/<song>/`.
+
+2026-12-24: a panel of six agents ranked the open ideas (notes: `results/errors/2026-12-24-panel/notes/`), the barlines
+of Anastasia 2 bar 74 and Ghost 5 bar 12 were corrected in the truths (8 879 -> 8 849), and nine changes were accepted
+(section 5, "Panel of 2026-12-24"). Reference then: `r93` = 8 403.
+Later that day four Anastasia truths were corrected (T9 and the last barline of 1 / 2; `r93` rescored: 8 412) and the
+song end follows the print (`r94` = 8 358). Then the export was made clean for MuseScore (P9, P10).
+Reference then: `r95` = 8 354 (8 373 after four fermatas and a hairpin were corrected in the truths).
+
+2026-12-25: all entries of `docs/POSSIBLE_PROBLEMS.md` checked and fixed (section 5, "Problem list").
+Reference then: `r100` = 8 160 (Anastasia 6 490, Ghost 1 670). The bench ids are per song (`r100-<song>`). All songs of
+`results/<show>/<song>/` are refreshed from it; the files before are in `results/backup-2026-12-24/`.
+
+2026-12-25, later: the Ghost full score as a second witness (section 5, `docs/STRATEGY_2026-12-25.md`).
+**Current reference: Ghost 940 + Anastasia 6 254 (run `r101`) = 7 194.**
 
 ## 1. Rules for every change
 
@@ -39,7 +58,8 @@ them (`docs/TRUTH_DEVIATIONS.md` section 4). Never edit `data/<show>/truth/`; `d
 
 ## 2. Where to start (ranked)
 
-The picture from `r69-a` (`docs/ERRORS.md` sections 2 and 3):
+**Newer (2026-12-23): the ranked directions in `docs/ERRORS.md` section 2**, with measured gains. The table below is the
+older picture from `r69-a` (`docs/archive/ERRORS-2026-12-23.md` sections 2 and 3):
 
 | rank | direction | actions in it | why here | items |
 |---|---|---|---|---|
@@ -59,6 +79,30 @@ aligned bars (about -250..-300 together, D9 lies partly inside D4); each still h
 
 "Expected" is an estimate in actions against `r69-a`; "max" is everything in that error kind.
 
+### Ghost, born-digital pages (2026-12-23, start here for Ghost)
+
+Everything the items below use is in the PDF itself (glyph codes, lines, curves, text layer). G1-G10 are done
+(section 5). Notes for the ones left: Ghost 13 bars 25, 81, 97, 149, 153, 161 have a printed double barline, but only
+3-4 of 9 books place it on the right bar (45 % vote; G13 would fix that). "C7#9" is not read as a chord. Ghost 13 bar 1
+(a cue-size hollow slash with a fermata) loses its fermata: cue-size fermatas are ignored on purpose (Ghost 11a cues).
+
+Not measured, by expected gain:
+
+| # | idea | evidence | expected | effort |
+|---|---|---|---|---|
+| G11 | **Rhythm of two-staff parts from stems, beams, flags and rests** (rest of B1). Notes were the largest block in the probe run: 694 of 2 095, of which 20 Piano 129, 5 Piano 102, 4 Elektrisches Piano 69, 5 Electric Piano 45, 4 Klavier 42. Replace a staff bar only if the values fill the bar | 2026-11-15 probe: piano reductions 378 -> 95 differences on the bars it could read | -150..-250 | large |
+| G12 | **Class of a text from its font, size and box** (B4): Bold 12 in a box = rehearsal letter, Bold 10 in a box = patch label = instrument change, Bold 12 = tempo / system text, Italic 8 = bar number, Regular 10 = playing word | words 104, instruments 25, rehearsal 15, system text 9 | -60..-90 | medium |
+| G13 | **Bar position from the printed bar numbers** (Italic 8.3 at each system start) plus the multi-rest digits: every book then agrees on where a barline, fermata or letter is, and the votes of `share_marks` work | bars 114 actions (4 Klavier 30, 4 Sam 14, 13 Cello 12); also frees the six missing doubles of G5 | -30..-60 | medium |
+| G14 | **Clef changes from the clef glyphs** (B1b, K3): G4 already looks them up | clefs 42 | -20..-30 | small, with G4 |
+| G15 | **Tie ends:** 48 ties have no stop. Same repair as G7, onto the next note of equal pitch; guitar and piano of song 20 across slash bars and voices | ties 166 | -30..-45 | small |
+| G16 | Tremolos (`æ`, `¾`), grace notes (heads at cue size with flag `r` / `j`), harmonics (`o` over a violin note), falloff | tremolos 9, grace 16, technique 2 | -15..-25 | small |
+| G17 | Guitar pattern (song 4 bars 47-73): continue the pattern of bars 1-2 with its slur, not that of bars 37-38 | 24 missing slurs; 12 more are doubled slurs in the truth (TRUTH_DEVIATIONS) | -20 | tiny |
+
+G11 is done and G15 partly (-9; section 5, 2026-12-24). G12: the instrument-change part alone was probed at -13.
+Suggested order: G14 -> G17 -> G13 -> G12 -> G15 (rest).
+Reassembling and scoring the six Ghost songs in parallel (`scripts/reassemble.py ghost --from h71 --songs <one>` per
+process, then `omrbench bench`) takes under a minute, the seven Anastasia songs about five; do that before a full run.
+
 ### Truth and data (user)
 
 | # | item | actions | note |
@@ -67,11 +111,11 @@ aligned bars (about -250..-300 together, D9 lies partly inside D4); each still h
 | T2 | Marcatos in the former plain rows of Anastasia 4 (Fagott, Posaune, Keyboard 2, Klarinette 2, Flöte 2) | -65 | TRUTH_DEVIATIONS table 1 / section 3 |
 | T3 | Printed double barlines the truth lacks: Anastasia 3 bars 4, 22, 46, 87; 5 bar 124 | about -100 (5 bars in every part of the song) | **fixed by the user 2026-11-15** (also 5A bars 5, 21 and Kontrabass "Arco"); not in the reference yet |
 | T4 | Printed 2-note slurs the truths leave out (Anastasia 4 Trompete 52-55 and more) | part of 329 made-up slurs | to fix in the truth (user 2026-11-13) |
-| T5 | Ghost 20 piano: chord symbols as printed (user 2026-11-15); the truth lacks them: truth deviation | +-16..100 | decides S5: write them on Ghost 20 too |
+| T5 | **Done 2026-12-23:** Ghost 20 piano has the 199 chord symbols printed between its staves | | pipeline side: G1 |
 | T6 | Anastasia "sim." / % as printed (R13): truths of songs 1, 2, 4 still written out | ? | pipeline change waits for the truths |
 | T7 | Anastasia 4 Männer 65-71 "(BASS SOLO:)": treble clef + "(8vb)" = one octave below (user 2026-11-15, R33) | -1..-5 | pipeline: read "(8vb)" next to a treble clef as an octave line |
 | T8 | Top-most-staff rule applies across all instruments (user 2026-11-15) | decides D6 | the complete truth parts keep 95 % of the marks a higher part has: check against the truths before coding D6 |
-| T9 | Anastasia 3 Violoncello looks like a seventh sparse part: truth 7 hairpins / 11 dynamics, output 18 / 26, 15 / 20 "made up"; the template detector finds 13 printed dynamics the truth lacks (bars 13, 70, 110, 130, 136, ...). Anastasia 4 Horn: 9 printed `mf` / other the truth lacks (bars 11, 88-91: cue passages?). Counting also the ones the output already has: 3 Violoncello 28 dynamics, 4 Fagott 15, 4 Horn 10 | about -35 + ? | found 2026-11-15; list: `results/errors/2026-11-15-dynamics/truth-gap-candidates.md` |
+| T9 | **Done 2026-12-24 (dynamics):** 30 printed dynamics added to the truth of Anastasia 3 Violoncello and 5 to 4 Horn, each checked on the scan (`results/errors/2026-12-24-panel/truth_edits_2.py`). Open: 3 Violoncello also lacks about 14 printed hairpins; 4 Fagott about 15 dynamics | hairpins about -14 | ask the user |
 
 Answers (user 2026-11-15):
 1. T8: the top-most-staff rule holds **across all instruments**: a dynamic / hairpin several staves have at the
@@ -84,7 +128,8 @@ Answers (user 2026-11-15):
    found at bar 88 (part of the drum book). 2 Triangel is printed normally and starts in the lower part of bar 1.
    The suspended cymbal is probably part of the Schlagzeug (drum kit).
 5. M1-M4: 1 action each (implemented so).
-6. T9: open, the user checks it; **ask again next time**.
+6. T9: done 2026-12-24 for 3 Violoncello and 4 Horn (dynamics). About answer 1: the truths repeat shared dynamics in
+   practice (4 Violoncello: 45 of its 45 also stand in a higher staff), so the added ones are kept.
 
 ### Dynamics and hairpins (first priority)
 
@@ -176,9 +221,9 @@ too high, 25 missing). Notes above the staff are as good as inside it (94 %). Si
 |---|---|---|---|---|
 | K7 | **Low keyboard notes from the `.omr` head positions (simulated).** Audiveris counts the ledger lines (`Chord.steps`, loaded since R45f); homr guesses them. For a homr note below the first ledger line: take the `.omr` head chord of the same staff at its x (`imgpos`, within 0.6 interlines); when the low heads differ and the `.omr` has at least as many, replace homr's low pitches by the `.omr` positions (same clef, key and accidentals) and add the heads homr lacks (the lower octave note) | Anastasia keyboards incl. 5A: 237 bars change, 52 better, 4 worse, rest equal; 5A Keyboard 1 bars 18-21: 4 of 5 note errors (C7: the Audiveris export has all 5 right there, also the E♭5 inside the staff, but its Keyboard 2 bar 1 is worse than homr's, 3 against 2: repair heads, never take the whole bar). One-for-one replacement only: -39. The same rule above the staff: +15, leave out. homr's `imgpos` y is too coarse for pitch (0.43 staff steps median error) | **-79** (simulated) | small-medium |
 | K8 | **Deeper crops for keyboards.** A crop ends 5 interlines below the lowest staff (room for 4 ledger lines) or half-way to the next staff; the `-m4` / `-m3` retries cut more. Where the `.omr` has heads lower than that, crop that group with 8 interlines below and re-read it. C8: `_run` retries a crop only when homr fails; also retry a crop that reads but looks wrong (fewer heads than the `.omr`, a head at the crop edge), keep the first reading when the new one loses upper notes | 3+ ledger lines: 55 notes missing on Anastasia; 5A Keyboard 1 system 2: lowest chord 1 px above the crop's lower edge (2 446 of 2 447.1); not tested (needs a homr re-read of the 14 keyboard books) | ? | small, slow to measure |
-| K9 | **Ghost pianos: pitch of low notes from the head glyph's y** in the vector drawing (exact), as a first step of K2: only correct the pitch of an existing note at that x. C9: `scripts/pdf_truth_check.py` has this reader already (heads, staff lines, clefs, accidentals): make it a verifier on the output's timeline; a run of notes shifted alike = check the clef first (K3) | Ghost 20 Piano 26, 5 Piano 18, 4 Klavier 10 wrong or missing with 3+ lines. Ghost 5 Piano: its pitch sets equal the truth in bars 19-22 (output E1 as A1 / B1) and 25-27 (wrong clef); it fails on the cue / repeat bars 3-7, 34-35 (negative tests) | -40..-60 | medium |
+| K9 | **Done as G4 (measured -75).** Was: **Ghost pianos: pitch of low notes from the head glyph's y** in the vector drawing (exact), as a first step of K2: only correct the pitch of an existing note at that x. C9: `scripts/pdf_truth_check.py` has this reader already (heads, staff lines, clefs, accidentals): make it a verifier on the output's timeline; a run of notes shifted alike = check the clef first (K3) | Ghost 20 Piano 26, 5 Piano 18, 4 Klavier 10 wrong or missing with 3+ lines. Ghost 5 Piano: its pitch sets equal the truth in bars 19-22 (output E1 as A1 / B1) and 25-27 (wrong clef); it fails on the cue / repeat bars 3-7, 34-35 (negative tests) | -40..-60 | medium |
 | K1 | **Anastasia keyboards: per-staff reading instead of per-bar.** Notes missing 528 on keyboards. Today a bar is taken from one reader for both staves. Use the `.omr` head chords (stem side, pitches, values: loaded since R45f) per staff: where homr's staff has fewer heads than Audiveris found, rebuild that staff like `assemble.kit_bars`, keep the other. Diagnose 30 bars first (which hand, which voice) | Anastasia 4 Keyboard 2 63, 3 Keyboard 2 59, 4 Keyboard 1; chord notes missing 90 | -100..-250 | medium |
-| K2 | **Ghost pianos: notes from the vector drawing.** Heads, stems, beams and flags are exact on vector pages; `read_drum_page` / `read_marks` already read them per staff. A two-staff note reader (pitch from the head's y and the clef glyph, values from beams / flags) checks or replaces homr's bar | Ghost 5 Piano 240 (16ths read as 8ths, treble return missed 25-27, E1 read as B1), 20 Piano 286, 4 Klavier 178; "wrong by more than a third" 111 on Ghost; Ghost piano articulations 125 come with it | -150..-300 | large |
+| K2 | **See G4 / G11.** Was: **Ghost pianos: notes from the vector drawing.** Heads, stems, beams and flags are exact on vector pages; `read_drum_page` / `read_marks` already read them per staff. A two-staff note reader (pitch from the head's y and the clef glyph, values from beams / flags) checks or replaces homr's bar | Ghost 5 Piano 240 (16ths read as 8ths, treble return missed 25-27, E1 read as B1), 20 Piano 286, 4 Klavier 178; "wrong by more than a third" 111 on Ghost; Ghost piano articulations 125 come with it | -150..-300 | large |
 | K3 | Keyboard clef changes (clefs 90 + the pitches after them): clef glyphs from the drawing on Ghost, the `.omr` clef inters on scans | made-up clefs keys 29 | -30..-60 | small-medium |
 | K4 | Accidentals: 161 missing, 125 made up (Anastasia 120). homr writes no `<accidental>`; check against the `.omr` accidental inters by x, and the bar's carried accidentals (R32: 66 semitone errors around key changes, Anastasia 4 Keyboard 1 bars 31-32) | Anastasia 4 Keyboard 1 26, Violine 2 17, Klarinette 2 17 | -50..-100 | medium |
 | K5 | Ties on keyboards: missing 72, made up 41 (Anastasia 3 Keyboard 2 32 is a sparse part: wait for T1) | | -20..-40 | small |
@@ -207,11 +252,11 @@ too high, 25 missing). Notes above the staff are as good as inside it (94 %). Si
 
 | # | idea | evidence | expected | effort |
 |---|---|---|---|---|
-| S1 | Barline types from the vector drawing on Ghost (two thin strokes = double, dots = repeat), never built | Ghost barlines 117 + structure 25; Ghost 13 Cello / Bass 24 missing | -60..-100 | medium |
+| S1 | **Done as G5 (measured -46).** Was: Barline types from the vector drawing on Ghost (two thin strokes = double, dots = repeat), never built | Ghost barlines 117 + structure 25; Ghost 13 Cello / Bass 24 missing | -60..-100 | medium |
 | S2 | Repeat starts still missing 32 (Anastasia 28); song 2 bar 30 in every part | structure 62 | -20..-40 | small |
 | S3 | "arco" / "pizz." missing 70 words, each also a technique (2 actions): strict alternation rule (a missing "arco" between two "pizz." is certain), OCR at lower confidence on string parts only | Anastasia 4 Violine 1 20, Violoncello 16, Violine 2 14 | -40..-90; -2 before `playtech` existed, re-measure | small |
 | S4 | Made-up words: "solo" 23, "to clarinet / flute / oboe" 12, "= 160 (in 3)" 7 as part text (R30 leftover; the lone-word rule keeps playing words) | words made up 177 | -30..-50 | small |
-| S5 | Chord symbols: 34 at the wrong beat (snap to the slash / note x under the symbol, #37), Ghost 4 Klavier 59 missing / 26 made up, Ghost 20 piano after T5; missing suffixes add11, add13, m9, maj9, 7sus4, 7b9 (R18) | chords 212 | -40..-100 | small |
+| S5 | **Ghost: see G1, G6, G10.** Chord symbols: 34 at the wrong beat (snap to the slash / note x under the symbol, #37), Ghost 4 Klavier 59 missing / 26 made up, Ghost 20 piano after T5; missing suffixes add11, add13, m9, maj9, 7sus4, 7b9 (R18) | chords 212 | -40..-100 | small |
 | S6 | Slurs: grace-note slurs (R70: count them in the truths first), slurs from the vector curves on Ghost (missing 98, Electric Guitar 36), ties over system breaks (#39) | slurs 579 | -40..-100 | medium |
 | S7 | System text made up 66 ("tempo", "cresc.", "poco", "colla voce") and Ghost rehearsal letters made up 15 | | -30..-50 | small |
 | S8 | Fermatas: vote per book and with lower-staff marks (R36); 69 missing, 1-3 per part | fermatas 93 | -20..-40 | medium |
@@ -242,7 +287,17 @@ Totals are comparable only inside one block; the blocks differ in songs, truths 
 | 2026-11-01/02 | `r4-t` 11 026 (truth marcatos +64) -> `r4-ref` 11 259 (`playtech`, `instrument` scored +233) -> `r4-k` 10 662 -> `r5-b` 9 766 | metric additions |
 | 2026-11-02, + Anastasia 3 | `r6-ref` 13 735 -> `r6-a3` 13 060 -> `r12-a` 11 998 | song 3 linked |
 | 2026-11-09, 12 songs | `r13-ref` 13 863 -> `r14-h70` 13 555 -> `r14-h71` 12 243 -> ... -> `r69-a` **9 111** | song 5 added, `plainArticulation` flags of songs 1 / 2 / 4 / 4A removed, Klavierauszug piano not scored |
+| 2026-12-23, Ghost truths corrected (Ghost only) | `r84-perc` 2 691 -> `r84-truth1223` **2 844** on the same outputs | 199 chord symbols, double barlines, fermatas, marks added to the truths |
+| 2026-12-23, second truth pass, open hi-hat scored (Ghost only) | `r84-perc` outputs 2 844 -> 3 048 -> `r85-vec` **2 043** | G1-G10; Anastasia 6 836 unchanged |
 | 2026-11-15, 13 songs, metric M1-M4 | `r70-ref` 9 941 -> `r71-d2` 9 912 -> `r72-d9` 9 852 -> `r73-d12` 9 837 -> `r78-ref` 9 748 (+ D7, D1) -> `r79-d4` 9 705 -> `r82-ref` 9 665 -> `r83-lab2` 9 629 -> `r84-perc` **9 527** | 5A added (work dirs from run `20261114-102221` in `h71`), truths of 3 / 5 / 5A fixed by the user, grace notes / curve ends / lyric syllabic / ornaments scored (+980 on the same outputs) |
+
+| 2026-12-24, two truth barlines corrected | `r85-t24` 8 849 -> `r86-heads` 8 709 -> `r87-chord` 8 658 -> `r88-ferm` 8 626 -> `r89-flam` 8 570 -> `r90-play` 8 518 -> `r91-trem` 8 468 -> `r92-label` 8 468 -> notes 8 412 -> `r93` **8 403** | section 5, "Panel of 2026-12-24" |
+| 2026-12-24, truths of Anastasia 1-4 corrected (T9, last barlines) | `r93` rescored 8 412 -> `r94` **8 358** | the song end as printed |
+| 2026-12-24, clean MuseScore export (P9, P10) | `r94` 8 358 -> `r95` **8 354** | all 50 `combined.mscz` open without "corrupted" (17 did not before) |
+| 2026-12-25, 14 truth bars of Ghost 4 / 20 corrected; the full score as second witness | 8 126 -> 7 800 -> 7 713 -> 7 694 -> 7 660 -> 7 711 -> 7 696 -> 7 684 -> 7 669 -> 7 677 -> 7 676 -> 7 628 -> 7 572 -> 7 531 -> 7 523 -> 7 318 -> 7 289 -> 7 224 -> 7 204 -> **7 194** | section 5, "Second witness"; the rises are marks the print has and the truth lacks (TRUTH_DEVIATIONS). From `ee9121e` to `60dab4f` the real total was about 1 770 higher: Anastasia was broken and not measured |
+| 2026-12-25, problem list P1-P29 | `r95` rescored 8 373 -> 8 335 -> 8 246 -> 8 235 -> `r97` 8 187 -> `r100` **8 160** | section 5, "Problem list"; wrong bar totals 31 -> 7 books |
+| 2026-12-25 evening, house rules, truth fixes the user allowed, Keyboard 2 of songs 3 / 4 from the new scan | `r101` 7 194 -> 6 893 -> `v5` = `v7` **6 809** | Anastasia 5 927, Ghost 882. Of these 3 999 are our errors, 2 212 the truth's, 598 not decidable (`docs/ERRORS.md`) |
+| 2026-12-30, single eighth grace notes get a stroke (scans), two sixteenth triplets on a beat become a sextuplet | `rbasea` 6 893 -> `rnewa` **6 844** | the same 13 songs from `h71` with and without the two rules (bench ids `rbasea-<song>`, `rnewa-<song>`); no part worse. The base differs from `v7` (6 809) only in Keyboard 2 of songs 3 (+105) and 4 (-21): `h71` does not hold the reading of their new scan. Not published to `all_musescore/` |
 
 ## 5. What worked (accepted)
 
@@ -273,6 +328,26 @@ Singer labels of the vocal scores, 2026-11-26 (Anastasia 7 / 8 transcription)
   Black Marketeer #3 and Group 2: workbook truth cells Black Marketeer #3=Frauen, Group 2=Frauen, Group 1=Männer
   (was Frauen + Männer) and `male_voices: [Dmitry, Vlad, Group 1]`. Ghost 4 Sam -3, Anastasia 4 Männer -26,
   Frauen -7. A label naming several singers by number ("DRUNKS 2 & 4") still needs `singer_groups`.
+
+Born-digital Ghost pages, 2026-12-23 (`vector_place.py`, `vector.py`, `chords.py`, `bars.apply_sim`)
+- G1-G10 together **-1 005** (Ghost 3 048 -> 2 043, no part worse; Anastasia +-0, every part unchanged). Implemented and
+  accepted as one set; the numbers per item are from the probes on the first truth pass (2 813 -> 2 095):
+  - G1 chord symbols of the piano reductions -166: placed there too, height from the root letter's box (the box of the
+    flat glyph is three times as tall), and the metric puts all chord symbols of a part on staff 1, because MuseScore
+    exports them without their staff.
+  - G2 bowings and hi-hat marks as `<technical>`, carried on by "sim." -164. Drums: over every bar with a hi-hat hit on
+    that beat, a "Fill" included (user 2026-12-23), until a text names another sound. Closed `+` and open `o` alike.
+    With the second truth pass 20 Drums gains 393.
+  - G3 "sim." per staff on two-staff parts -84. G4 pitches of two-staff parts from the head glyphs -75.
+  - G5 double barlines from the drawing -46. Only on pages with `EngraverFontSet`: on Anastasia's piano reduction
+    (`Petrucci`) the reader finds none, and clearing Audiveris' ones there cost +71.
+  - G6 more chord spellings -30, G7 slur ends from the curve -27, G8 marks up to 7.5 spaces away and matching by x -31,
+    G10 beat of a chord symbol from the note under it -12, G9 fermata glyphs -11.
+- **Guitar slashes are silent in MuseScore** (user 2026-12-23; `musicxml.slash_style`): every strum used to play the B
+  it is written on. Slashes are now wrapped in `<measure-style><slash use-stems="yes">`, which MuseScore imports as its
+  own slash notation (`play=0` on the middle line, as in the truths), so only the chord symbols sound. Hollow slashes
+  (held chords, glyph `|`) are read too and written with a diamond head as in the truths; the pattern rule (Ghost 4)
+  skips them. 20 Guitar -29, 4 Guitar -33.
 
 Percussion staves, 2026-12-07 (Legato 2 evaluation, `results/legato-eval/REPORT.md`)
 - P6 **-102** (`r84-perc` = 9 527, worst part +6 Ghost 20 Drums): percussion staves take the crop reader's (homr's)
@@ -334,6 +409,105 @@ Metric-neutral user requests, done (2026-11-11 / 12)
   duet labels into both singers, U14 overrides moved into `data/`, U16 generic voice for unknown singers, U17
   checked (no change needed), R22-R24 pizz. / arco / mute playback (-30) and real instruments (-114).
 
+Panel of 2026-12-24 (each step scored on all 13 songs, one commit each; -446 together)
+- `pdf: scan | vector` in show.yaml (neutral): the PDF type is no longer guessed on every call. Anastasia's PianoReduction
+  is `vector`, its other books `scan`, Ghost `vector`.
+- Two-staff Ghost bars take the reading whose number of heads is nearest to the printed one **-140**
+  (`vector.read_heads`, `assemble.plan_systems(heads=)`). The bar count check still looks at the first-ranked reading
+  (`Bar.ranked_rest`): without that Ghost 5 lost a bar in both singer parts.
+- Chord symbol just left of a barline belongs to the next bar **-51** (`place_chords`).
+- A note with a fermata loses its staccato **-32** (`musicxml.share_fermatas`): the readers take the dot for both.
+- Single grace notes on percussion staves get a slash **-56** (`musicxml.slash_flams`; 50 printed ones viewed: single
+  ones have it, beamed pairs do not).
+- arco, pizz., mute, open that only Tesseract read are kept **-52** (`ocr.PLAYING`).
+- Tremolo strokes of scans from the ink across the `.omr` stems **-50** (`tremolo.py`; three strokes only, never changes
+  a tremolo that was read).
+- G11 two-staff bars rebuilt from heads, stems, beams, flags and rests **-56**, no part worse (`vector_notes.py`). A bar
+  is left alone when the page shows only fewer notes than were read: low ledger heads are nearer to the other staff.
+- G15 tie ends in another voice or the next bar **-9** (`musicxml.close_ties`).
+- Clean export **-4**: `bars.settle_voices` lays a bar out again when its notes overlap, run past the bar end, have an
+  impossible length or form an incomplete tuplet (29 of 179 780 notes go); `musicxml.pad_parts` fills shorter parts.
+- The last barline follows the print **-54**, no part worse (`layout.Page.thin_ends`, `assemble.ends_double`, voted in
+  `musicxml.share_barlines`): two thin lines ("Attacca", Anastasia 1, 2, 5A) or a final barline.
+- Singer labels "(WOMEN:)", "ANYA, DMITRY:", "2 SOPRANOS:", "LILY" / "+ALL:" (0 on the scored songs, no output of theirs
+  moved in score): song 11 +27 sung notes, 12 +44, 13 +66, 18 +208, 27 +83; song 25 has a part 2 Sopranos (47-55,
+  65-69). "2 WOMEN:" / "2 MEN:" stay unread on purpose (choir staff of song 3). Workbook `singer_groups` of songs 20, 25
+  and 26 extended.
+
+Problem list of 2026-12-24 / 25 (P1-P29, `docs/POSSIBLE_PROBLEMS.md`; -213 together)
+- Percussion hits keep a sound of their own, octave clefs as printed, printed numbers settle a bar count the readers
+  disagree on **-38**.
+- The orchestra cue staff above the piano (printed at 3/4 size) is nobody's line **-89**.
+- Singer labels, silent instruments, pages that crash Audiveris read again tilted by 0.15 degrees **-11**.
+- Bars read too many are taken back where the printed numbers prove it **-48** (`assemble.recounts`: the system is
+  assembled again with the count one of its readers gave).
+- When a system is counted again, a reading with exactly as many empty bars as it has too many loses these and stays the
+  reading **-27**, no part worse (`assemble._without_surplus`).
+
+Second witness of 2026-12-25 (Ghost, `data/ghost/pdfs/Partitur_*.pdf`, `show.yaml` block `full_score`)
+- Drawn counts over multi-bar rests **-32** (`vector.read_counts`, `assemble.exact_counts`): 13 Trumpet stood 14 bars early.
+- Notes of the full score where a bar differs **-294**, then the book's own page decides between the two **-87**
+  (`full_score.read_song`, `read_pages`, `place_notes`): ours stays when the page agrees with it, and a bar neither print
+  has loses its notes.
+- Slurs and ties from the drawn curves (`vector`, `assemble.place_slurs`): a slur touches the middle of a head or the
+  stem, a tie runs beside it; over a line break by where it starts and ends.
+- Rehearsal letters from the full score (`assemble.set_letters`); articulations to the voice they are drawn at.
+- One reading of the music font (`vector.text_spans`): the PianoReduction's `EngraverFontSet` is Mac Roman read as
+  Latin-1, so half its glyphs had other names than in the part books.
+- 8vb **-15**: a drawn 8vb line (`assemble.low_octaves`) and patches marked "(loco & 8vb)" (`OTTAVA_ON`).
+- Passages one or two bars beside the full score are moved (`full_score.offsets`, `assemble.move_systems`), drawn
+  barlines decide on two-staff systems when all staves agree **-12**. 0 of the 12 come from the moves: the truth songs
+  had none of these errors, the open songs 41 systems.
+- Words as the PDF writes them (`ocr.exact_words`) instead of OCR on vector pages; octave labels per staff until the
+  next patch (`assemble.patch_octaves`); a known pickup bar stays (`align_bars`) **-9**.
+- Drawn barlines only in books where the readers agree (`plan_systems`, `trust_drawn`), ties over a line break, the
+  pickup bar a book does not count **-6** (and Anastasia repaired, see section 4).
+- Repeat signs, tremolos and the drum book's ties from the drawing (`vector_place.repeat_signs`, `place_rolls`),
+  barlines of multi-bar rests kept **+8**: print wins over truth (Anastasia 3 bars 139 and 145, 5A).
+- No phantom bars between repeat signs; a multi-bar rest is one where the thick line is on every staff; a bar without a
+  drawn note is a rest (`clear_empty_bars`): 0, the truth songs had none, the open songs about 100 bars.
+- Crosses and diamonds (`place_heads`); bars with crosses rebuilt from the page (`vector_notes`): 1 036 of 1 036 heads in
+  the guitar of 9, 12, 16, 19; bars of a part book with cue-size heads only are rests **-1**.
+- Slashes of keyboard and piano staves, the main time of songs with a pickup **-48**.
+- Singers' staves from the drawing, printed times on systems, two staves of one singer kept apart **-56**.
+- Marks and ties of slash bars, staccatissimo / sfz / fp / caesura glyphs, a syllable goes to the note drawn over it
+  (`Bar.drawn_x`), no 7 sharps for transposing parts (`assemble.written_key`) **-41**. Ghost has 5 554 syllables now (5 368).
+- Printed trills and arpeggios replace the readers' ones (`vector_place.place_ornaments`) **-8**.
+- **Anastasia's piano reduction is a vector PDF too** (font `Petrucci`, same glyph codes as `EngraverFontSet`; its barlines
+  are as wide as stems, `vector.over_staves`): singers, double barlines and lyrics from the drawing **-205**. The lyric font
+  is every size of a font named "Lyrics" (`vector._lyric_font`), before that a music font was taken in 17 of 40 songs;
+  the open songs have 4 398 syllables (3 518).
+- Printed dynamics of a vector book are never "made up" (`omrbench-drawn`, exempt from R42), piano reductions take
+  dynamics and hairpins from the drawing, a mark between two voices belongs to the nearer one **-29**. Ghost, all 31 songs:
+  printed dynamics missing 162 -> 4 of 1 136, unprinted ones 45 -> 4.
+- Bar counts from the printed numbers (`align_bars`, `recounts`): a courtesy key or time at the line's end is no bar; where
+  bars are missing and exactly one line has a reader that counted that many more, its bars are taken (not in drum books)
+  **-65**. All parts of all 71 songs have the same bar count now; before, six parts of Anastasia ran one to three bars late.
+  A missed barline needs room: one of Audiveris' bars is 1.5 times as wide as usual, or its bars stop before the line's end.
+  Numbers of a line whose bar count differs from Audiveris' barlines sit at guessed bars; they are ignored when the lines
+  around it contradict them (17 Trombone, 19A Violin 1).
+- Marks in bars rebuilt from the drawing stood at twice their beat (cursor and `<offset>`), 25 on the open Ghost songs; a
+  line's first bar counts its notes from the first chord, not from the clef **-10**.
+- Lyrics of vector books **-20**: the hyphens between syllables name the lyric fonts (`vector._lyric_font`; 8, 9, 13A set
+  some lyrics in another size), and the syllables in the upper two thirds of the gap belong to the staff above (16 Oda Mae),
+  except when they outnumber the notes struck there (3 bar 31: the next staff's upper voice).
+  Cue-size dynamics that stand at the piano staves stay in the piano part (`assemble.piano_cue_dynamics`, 61 on the open songs).
+- MuseScore's "corrupt" warning at combining named two songs (Ghost 9, Anastasia 16): incomplete triplets, now settled
+  (`bars.settle_voices`). It drops octave lines without an end; patch lines (`patch_octaves`) are closed now.
+- Checks that find a shifted book without a truth: compare each system with the full score, and each book's own drawn
+  barlines with the vote of the song. Both are clean for all 31 songs.
+
+**House rules and review, 2026-12-25 evening** (7 194 -> 6 809)
+
+- Shared syllables only in the uppermost voice, men's marks only where they differ, double barline before the cut, lettered
+  bars not counted: together with the truth fixes -301. All 2 415 removed syllables stand in another voice (checked by script).
+- "ALL:" over two staves gives each singer of the group one staff (Anastasia 4: 20 singer staves -> 7). Not for a label that
+  names its singers ("CLARA & LOUISE:", Ghost 9): the staff below is somebody else's.
+- Keyboard 2 of songs 3 and 4 read from the new scan: -105 / +21 (4 waits for the truth of bars 196-206).
+- Double barlines: 40 % of the books decide (was 45 %); two lines that one book prints both are never merged (Ghost 8).
+- Review: page cuts no longer run through stems (song 2 Keyboard 1 54 -> 97 became 54 -> 9).
+- `transcribe --parts` keeps the other books in `combined.mscz`.
+
 ## 6. What did not work (do not retry without a new idea)
 
 | tried | result | why |
@@ -356,7 +530,8 @@ Metric-neutral user requests, done (2026-11-11 / 12)
 | Gap rests not before a numbered system start (R63) | +19 | cannot tell a system-start number from a misread cut label |
 | `imgpos` x only for instrument parts (R57) | +14 / +12 | the vocal marks gain from it |
 | `piano_part: false` without the piano's vote (U11 first try) | +40 | `share_marks` needs the piano as a voter |
-| Chord symbols on every Ghost piano reduction | +72 | Ghost 20 truth has none (T5) |
+| Chord symbols on every Ghost piano reduction | +72 | Ghost 20 truth had none (T5, added 2026-12-23), flats were dropped and the staff number did not match: solved by G1 |
+| Pitches **and** chord notes from the head glyphs (G4 with added / removed heads, 2026-12-23) | -55 against -75 for pitches alone | heads of two voices share a column |
 | Double barline before every key change (#45) | +99 | Ghost 20 changes key without one |
 | Audiveris double barlines per part (#22) | +129 | wrong bars; the vote (R1) fixed it |
 | Slurs from Audiveris instead of homr (#22) | +106 | |
@@ -366,7 +541,7 @@ Metric-neutral user requests, done (2026-11-11 / 12)
 | Placing wedges while assembling (U4 `u4-a`) | +14 | later bar repairs reorder the items |
 | Dropping a tie over a voice change (U8 `u8-a`) | +4 | the truth ties it |
 | homr 0.7.1 as a plain bump; margin-3 crops | +253; song 1 538 against 413 | see R49; retry order 5, 4, 3 is right |
-| sheet_reader as engine or per-bar vote | 6 440 against 1 387 | ERRORS section 5 |
+| sheet_reader as engine or per-bar vote | 6 440 against 1 387 | ERRORS section 7 |
 | Zeus, SMT, Clarity, Oemer as readers; OLA, EasyOCR, docTR, Paddle, Qwen as components; fp16 homr on GPU | all worse than homr on CPU + Audiveris + Tesseract | `docs/PLAN.md` section 7, `docs/engine-benchmark.md` |
 | Legato 2 (2026-12-07, report `results/legato-eval/REPORT.md`, engine `legato`, crop reader `recognizer: legato`): raw whole-book reading | Anastasia 4 15 840 / Ghost 20 6 136, against homr 11 580 / 5 743 and Audiveris 18 187 / 5 620 | between homr and Audiveris on scans, last on Ghost; 57 min for one 7-page book on the RTX 2070 (fp32, no bf16) |
 | Legato 2 as crop reader in homr's slot (A4 + G20, base 4 466) | replace homr +5 290; homr where Legato fails +4 919; chained with the earlier systems as prefix +5 349; repairs off 14 146 against homr's 9 739 | homr reads pitched staves better (bar-aligned note F1 Violine 1 0.90 / 0.68, Keyboard 2 0.75 / 0.49, Ghost piano 0.92 / 0.69), articulations worse |
@@ -385,7 +560,31 @@ Metric-neutral user requests, done (2026-11-11 / 12)
 | Pitch from homr's `imgpos` y (K7 test) | 0.43 staff steps median error in the staff | one y per chord, not per head; use the `.omr` head positions |
 | Low `.omr` heads replacing homr's also when the `.omr` has fewer (K7 test) | -57 with 15 bars worse, against -79 / 4 | Audiveris misses heads too: never drop |
 | `.omr` text atoms as dynamics on keyboards and piano reductions (D12 test, simulated) | 0 right / 6 wrong | printed for a cue or the other staff; single-staff 37 / 11, drums 14 / 7 |
+| Hairpin start snapped to the dynamic (ERRORS direction 10, panel probe 2026-12-24) | 6 better, 1 worse of 71 | the starts are not off by a simple rule |
+| Template detector for drum x heads and diamonds (panel, song 4) | 9 heads recovered, 16 of 25 hits wrong | no evidence for the -350 once estimated for a drum reader |
+| Two readers in the page review (2026-12-24, Anastasia 1 + 2, base 482 edits): only what Codex and Claude agree on | 323, against 311 (Codex alone) and 300 (Claude alone); best on song 2 (157), worst on song 1 (166 against 138 / 137) | double the cost; most corrections only one of them sees are right. Everything either says: 185-187 on song 2, worse than each alone |
+| Accidentals checked against the harmony of the other parts (2026-12-24, offline probe) | at best 33 fixed, 135 broken | passing notes and doublings of the same misread look alike |
+| Any empty bar dropped from a reading with too many bars (2026-12-24) | -22 / +6 / +14 | with two empty bars it is unknown which one is too many; only the exact case was kept |
+| Melisma lines (extender) drawn by the pipeline (2026-12-24) | +14 / -11 | the lyrics are not sure enough; the page review draws them after its corrections |
+| Page review with cut-out systems at medium effort (2026-12-24) | 968 edits left against 793 with full pages | the reader thinks less when it has to count less; with high effort 749, see `docs/REVIEW.md` |
+| Slash on every grace note, pitched too (panel) | -19, one part +11 | only percussion prints it regularly |
+| Cue rule switched off for percussion and two-staff parts (panel) | -49, of it -53 in 4 Keyboard 2 | open: measure again after the truth of 4 Keyboard 2 bars 196-206 and the new reading of that book |
+| List of bars to check by hand (`CHECK.md` idea, panel) | hits no better than chance | the pipeline's own doubts do not point at the errors |
+| The full score's reading wherever it exists (2026-12-25) | song 5 89 -> 308, song 13 35 -> 201 | the score does not follow the house rules, "sim." is written out |
+| Notes of the score one octave off counted as equal when choosing (2026-12-25) | removed again | the whole show prints one 8va line, so it only hid real octave errors; the book's page settles it |
+| Drawn barlines also settle the count for `recounts` (2026-12-25, `u8`) | songs 9 and 10: the piano book one bar late | a bar split over a line break is drawn as two; `SysPlan.counts` stays, `SysPlan.drawn` is separate |
+| Drawn barlines decide in every book (2026-12-25, `ee9121e`) | Anastasia 6 490 -> 8 260 | its scans draw stems and brackets as thin as barlines; now only in books where the readers agree (`trust_drawn`) |
+| A count printed over a bar always makes it a multi-bar rest (2026-12-25) | wrong bars in Anastasia, Ghost 13 Cello | needs the thick line on every staff of the group |
+| Lone words of vector books kept like the dynamics (2026-12-25, `v66`) | +77 | the truths leave most cues and expression words out |
+| homr's bars for a missed barline in drum books too (2026-12-25, `v70`) | song 3 drums +7, 29 bars 8-11 wrong | homr reads drums poorly; Audiveris' bars and one rest are less work |
+| Small notes of the piano reductions kept as a voice (2026-12-25) | not taken | the truths leave notes of other instruments out (TRUTH_DEVIATIONS section 2; Anastasia 5) |
+| Double barline before a cut left where it is printed (R27 off, 2026-12-25) | 5A -28, song 1 +41 | the two truths place it differently |
 | Range check on single-staff parts (R15) | nothing to gain | no note is more than a whole tone outside its range; the far-off notes are on keyboards |
+
+- 2026-12-25, **lower fermata vote** (a third / a quarter of the parts instead of half): +15 / +28. Invented fermatas always
+  come from one book alone, but the truths set the real ones only in some parts.
+- 2026-12-25, **referee for the review** (two readers, a third blind call decides where they differ): Anastasia 5 499 edits left
+  against 495 of one reader, Ghost 5 179 / 181, Anastasia 3 1 640 / 1 640. Three times the cost for nothing.
 
 ## 7. Learnings
 
