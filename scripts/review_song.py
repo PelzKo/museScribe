@@ -56,7 +56,7 @@ CLAUDE_STOP = 80     # % of the 5-hour window: the fallback leaves the rest to t
 MARKS = {"artic", "dyn", "hairpin", "slur", "fermata", "text"}      # what a `plainArticulation` part does not have
 OFF_STAFF, OFF_PAGE, HOUSE_RULE = "not a staff of this book", "not a bar of these images", "house rule: this part has none"
 NO_DOUBT = OFF_STAFF, OFF_PAGE, HOUSE_RULE      # refused for these reasons: nothing to look at
-HINTS = {"length", "range", "spelling", "clef", "span", "tie", "doubling"}     # review_lint findings worth a second look
+HINTS = {"length", "rest", "range", "spelling", "clef", "span", "tie", "doubling"}     # review_lint findings worth a second look
 
 # The same for every call, so both plans can bill it as cached input
 SYSTEM = """You compare printed sheet music with a transcription of it and correct the transcription.
@@ -568,7 +568,7 @@ def scanned(books):
 
 def safe_fixes(mscx, plain, scans=()):
     """The rule fixes of review_lint.py that need no page (percussion sounds the MuseScore import loses, fermatas most
-    parts have, repeated tempo words, hairpin starts, sextuplets, grace strokes); undone if MuseScore likes the file
+    parts have, repeated tempo words, hairpin starts, sextuplets, grace strokes, moved and hidden rests); undone if MuseScore likes the file
     less afterwards."""
     before, was = mscx.read_bytes(), A.health(mscx)
     L.lint(mscx, fix_safe=True, plain=plain, scans=scans)

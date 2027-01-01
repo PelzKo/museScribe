@@ -157,6 +157,16 @@ def merge_parts(roots: list[etree._Element], order: list[int] | None = None) -> 
     return out
 
 
+def _bar_rest(duration: int | str, staff: int, staves: int) -> etree._Element:
+    n = etree.Element("note")
+    etree.SubElement(n, "rest", measure="yes")
+    etree.SubElement(n, "duration").text = str(duration)
+    etree.SubElement(n, "voice").text = str(4 * staff - 3)
+    if staves > 1:
+        etree.SubElement(n, "staff").text = str(staff)
+    return n
+
+
 def pad_parts(score: etree._Element) -> int:
     """Parts with fewer bars than the longest one get rest bars at the end: MuseScore calls a score with
     parts of different length corrupt. Returns the number of bars added."""
@@ -183,12 +193,7 @@ def pad_parts(score: etree._Element) -> int:
             for s in range(1, staves + 1):
                 if s > 1:
                     etree.SubElement(etree.SubElement(m, "backup"), "duration").text = dur
-                n = etree.SubElement(m, "note")
-                etree.SubElement(n, "rest", measure="yes")
-                etree.SubElement(n, "duration").text = dur
-                etree.SubElement(n, "voice").text = str(4 * s - 3)
-                if staves > 1:
-                    etree.SubElement(n, "staff").text = str(s)
+                m.append(_bar_rest(dur, s, staves))
             added += 1
     if added and ends:                             # the song ends where the longest part does
         for p, ms in parts.items():
@@ -200,6 +205,66 @@ def pad_parts(score: etree._Element) -> int:
                 bl = etree.SubElement(last, "barline", location="right")
                 etree.SubElement(bl, "bar-style").text = ends.most_common(1)[0][0]
     return added
+
+
+def settle_rests(score: etree._Element) -> tuple[int, int]:
+    """Rests as MuseScore should show them: no stored height (it becomes an offset), and a visible whole-bar rest where
+    a staff shows nothing (MuseScore would fill it with an invisible one). A bar that is only partly filled stays: a
+    note may be missing there. Returns (heights removed, bars given a rest)."""
+    heights = shown = 0
+    for r in score.iter("rest"):
+        heights += r.find("display-step") is not None
+        for el in r.xpath("display-step | display-octave"):
+            r.remove(el)
+    parts = []                                     # [(staves, [(measure, divisions, end of its content, time)])]
+    longest: dict[int, Fraction] = {}              # MuseScore's bar is as long as its longest part
+    for p in score.findall("part"):
+        D, beats, bars = 1, Fraction(4), []
+        for i, m in enumerate(p.findall("measure")):
+            pos = end = 0
+            for el in m:
+                if el.tag == "attributes":
+                    D = int(el.findtext("divisions") or D)
+                    if (t := el.find("time[beats]")) is not None:
+                        beats = sum(Fraction(b) for b in t.findtext("beats").split("+")) * 4 / int(t.findtext("beat-type"))
+                elif el.tag in ("backup", "forward") or el.tag == "note" and el.find("chord") is None:
+                    pos += int(el.findtext("duration") or 0) * (-1 if el.tag == "backup" else 1)
+                    end = max(end, pos)
+            bars.append((m, D, pos, beats))
+            longest[i] = max(longest.get(i, Fraction(0)), Fraction(end, D))
+        parts.append((int(p.findtext("measure/attributes/staves") or 1), bars))
+    for staves, bars in parts:
+        for i, (m, D, pos, beats) in enumerate(bars):
+            full = int((longest[i] or beats) * D)
+            for s in range(1, staves + 1):
+                notes = [n for n in m.findall("note") if (n.findtext("staff") or "1") == str(s)]
+                if any(n.find("rest") is None or n.get("print-object") != "no" and n.find("rest").get("measure") != "yes"
+                       for n in notes):
+                    continue
+                if len(notes) == 1 and len(m.findall("note")) == 1 and m.find("backup") is None and m.find("forward") is None:
+                    n = notes[0]                   # the bar's only event: shown, as long as the bar
+                    if n.get("print-object") == "no" or n.findtext("duration") != str(full):
+                        n.attrib.pop("print-object", None)
+                        n.find("rest").set("measure", "yes")
+                        n.find("duration").text = str(full)
+                        for el in n.xpath("type | dot"):
+                            n.remove(el)
+                        pos = full
+                        shown += 1
+                elif notes:
+                    shown += any(n.attrib.pop("print-object", None) for n in notes)
+                elif m.find("attributes/measure-style") is None:
+                    last = m.find("barline[@location='right']")
+                    at = len(m) if last is None else m.index(last)
+                    if pos:
+                        b = etree.Element("backup")
+                        etree.SubElement(b, "duration").text = str(pos)
+                        m.insert(at, b)
+                        at += 1
+                    m.insert(at, _bar_rest(full, s, staves))
+                    pos = full
+                    shown += 1
+    return heights, shown
 
 
 PLAY_WORDS = re.compile(r"pizz|arco|gedämpft|offen|\bdiv|unis|\bsul\b|solo|tutti|sord|col legno|harm|^zu ", re.I)

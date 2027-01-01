@@ -103,6 +103,10 @@ One engine that combines the others (`omrbench/pipeline/`); its runtime is the s
      32nd rest `®`, turned `~` = arpeggio. Not read: 8va `√` (6 places: Ghost 8 Bass, 12 piano), flat runs of `~`
      (shakes, slides: 6 Trumpet, 2 Guitar, 19 Utility, 15 Drums).
 
+When the parts are combined into one score, `musicxml.settle_rests` removes the height stored with a rest (MuseScore turns
+it into an offset) and gives a staff that shows nothing in a bar a whole-bar rest (MuseScore would add an invisible one).
+Partly filled bars stay as they are, a note may be missing there.
+
 `<run>/pipeline/<sample>/pipeline.json` records what was taken from where (bars per source,
 multi-rest expansions, alignment rest bars, crops that failed); `<run>/run.log` has the details.
 

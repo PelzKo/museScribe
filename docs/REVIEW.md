@@ -86,7 +86,8 @@ reader, because their notes stand an octave lower than the printed line reads.
 2. The rule fixes of `review_lint.py` that need no page, before the reading and again after it: percussion sounds the
    MuseScore import loses, fermatas most parts have, pizz. / gedämpft / offen without the type MuseScore plays, hairpins
    that start between two notes or shortly after a dynamic, two sixteenth triplets on one beat (one sextuplet), single
-   eighth grace notes without a stroke (scanned books only).
+   eighth grace notes without a stroke (scanned books only), rests moved away from their place, bars that look blank
+   because their rest is hidden. A bar that is only partly blank may lack a note: the report lists it.
 3. `review_image.py` cuts the book's own systems out of the pages at 225 dpi (no margins, no other songs, no other
    players' staves, in the vocal score no piano) and writes our bar numbers above them in red. One call holds as many
    systems as two full pages have pixels. The cut runs around the marks from left to right,

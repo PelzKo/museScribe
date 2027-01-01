@@ -33,6 +33,26 @@ def test_lint_findings_and_fixes(tmp_path):
     assert "[length]" not in again and "[span]" not in again and "[range]" in again
 
 
+def test_moved_and_hidden_rests(tmp_path):
+    rest = lambda kind, extra: f"<Rest>{extra}<durationType>{kind}</durationType></Rest>"
+    bar = lambda *voices: "<Measure>" + "".join(f"<voice>{v}</voice>" for v in voices) + "</Measure>"
+    whole = lambda extra: rest("measure", extra).replace("</Rest>", "<duration>3/4</duration></Rest>")
+    hide = "<visible>0</visible>"
+    note = "<Chord><durationType>{}</durationType><Note><pitch>62</pitch><tpc>16</tpc></Note></Chord>"
+    staff = (bar(TS + whole('<offset x="0" y="-4"/>')) + bar(whole(hide))
+             + bar(whole(hide), note.format("half") + note.format("quarter"))        # covered by the second voice
+             + bar(note.format("half") + rest("quarter", hide)))
+    f = tmp_path / "r.mscx"
+    f.write_text(f"<museScore><Score>{PART.format(n='A')}<Staff id='1'>{staff}</Staff></Score></museScore>")
+    found = [x for x in L.lint(f, fix_safe=True).splitlines() if "[rest]" in x]
+    assert found == ["1: [rest] moved away from its normal place  [fixed]",
+                     "2: [rest] the bar shows nothing, its rest is hidden  [fixed]",
+                     "4: [rest] nothing is shown for 1 quarters @2: note or rest missing?"]
+    xml = f.read_text()
+    assert "<offset" not in xml and xml.count(hide) == 2
+    assert L.lint(f).count("[rest]") == 1
+
+
 def test_tempo_staff_text_to_one_system_text_and_cross_staff_gliss(tmp_path):
     st = lambda txt: f"<StaffText><text>{txt}</text></StaffText>"
     bars = lambda first, txt="": BAR.format(ts=TS, p=60) + BAR.format(ts="", p=62).replace("<Chord>", txt + "<Chord>")

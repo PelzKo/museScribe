@@ -4,6 +4,8 @@ python scripts/review_tool.py lint <file.mscx> [--staves 3,4] [--fix-safe 1] [--
 
 Prints one line per finding, grouped by staff: `bar: [kind] what`. Kinds:
   length     a voice does not fill its bar (or overfills it); a whole-bar rest of the wrong length (fix-safe)
+  rest       moved by hand or by the import (fix-safe: back to its normal place); a bar that shows nothing because its
+             rest is hidden (fix-safe: shown); a hidden rest where no other voice shows anything (a note may be missing)
   range      note more than 2 semitones outside the instrument's range (misread clef / ledger lines / octave line)
   spelling   double accidentals
   clef       clef change in a non-keyboard part (almost always a misread; cello / bassoon / trombone can be real)
@@ -115,6 +117,44 @@ def check_lengths(st):
                        lambda r=r, ln=ln: r.find("duration").__setattr__("text", f"{ln.numerator}/{ln.denominator}"))
             elif (vi == 0 and got != ln) or got > ln:
                 st.add(b, "length", f"voice {vi + 1} fills {got * 4} of {ln * 4} quarters")
+
+
+def _shown(bar):
+    """(what the bar shows, its hidden rests) as [(start, end, element)]."""
+    seen, hidden = [], []
+    for v in bar.findall("voice"):
+        for el, t, ln in E._walk(v):
+            if el.tag in ("Chord", "Rest", "MeasureRepeat") and ln:
+                (hidden if el.tag == "Rest" and el.findtext("visible") == "0" else seen).append((t, t + ln, el))
+    return seen, hidden
+
+
+def gaps(bar):
+    """[(position, length)] of hidden rests during which no voice shows a note or rest."""
+    seen, hidden = _shown(bar)
+    out = []
+    for t, z, _ in hidden:
+        for x, y, _ in sorted(seen, key=lambda s: s[:2]):
+            if x <= t < y:
+                t = y
+        if t < z:
+            out.append((t, z - t))
+    return out
+
+
+def check_rests(st):
+    for b, m in enumerate(st.measures, 1):
+        for r in m.iter("Rest"):
+            if (off := r.find("offset")) is not None:
+                st.add(b, "rest", "moved away from its normal place", lambda r=r, off=off: r.remove(off))
+        seen, hidden = _shown(m)
+        first = [r for _, _, r in hidden if r.getparent() is m.find("voice")]
+        if first and not seen:
+            st.add(b, "rest", "the bar shows nothing, its rest is hidden",
+                   lambda first=first: [r.remove(r.find("visible")) for r in first])
+        else:
+            for t, ln in gaps(m):
+                st.add(b, "rest", f"nothing is shown for {ln * 4} quarters @{t * 4}: note or rest missing?")
 
 
 def check_pitches(st):
@@ -544,6 +584,7 @@ def lint(path, staves=None, fix_safe=False, plain="", scans=()):
             sts.append(Staff(score, str(n), part, pidx))
     for st in sts:
         check_lengths(st)
+        check_rests(st)
         check_pitches(st)
         check_clefs(st)
         check_spanners(st, score)

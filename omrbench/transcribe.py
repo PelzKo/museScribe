@@ -201,6 +201,7 @@ def combine(files: list[tuple[str, Path]], out: Path, layout: dict | None = None
     order = staff_order(labels, files_of, layout.get("staff_order") or [])
     score = musicxml.merge_parts(roots, order)
     musicxml.pad_parts(score)
+    LOG.info("rests: %d heights removed, %d blank bars given a visible rest" % musicxml.settle_rests(score))
     for part in score.findall("part"):       # MuseScore: implicit = "exclude from bar count" (72A, a pickup bar)
         bars = part.findall("measure")
         for m, label in zip(bars, project_mod.bar_labels(layout, len(bars))):

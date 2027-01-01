@@ -73,6 +73,29 @@ def test_shorter_parts_get_rest_bars():
     assert [[b.text for b in m.iter("bar-style")] for m in score.findall("part")[1]] == [[], [], ["light-heavy"]]
 
 
+def test_rests_without_height_and_no_blank_bars():
+    """MuseScore moves a rest with a stored height and fills a staff without content with an invisible rest."""
+    head = "<attributes><divisions>2</divisions><time><beats>2</beats><beat-type>4</beat-type></time>{}</attributes>"
+    note = "<note><pitch><step>C</step><octave>4</octave></pitch><duration>{}</duration><voice>1</voice><staff>1</staff></note>"
+    rest = ("<note{}><rest measure='yes'><display-step>D</display-step><display-octave>5</display-octave></rest>"
+            "<duration>{}</duration><voice>1</voice></note>")
+    score = etree.fromstring(
+        f"<score-partwise><part><measure>{head.format('<staves>2</staves>')}{note.format(4)}"
+        f"<barline location='right'/></measure><measure>{note.format(2)}</measure><measure/></part>"
+        f"<part><measure>{head.format('')}{rest.format('', 2)}</measure><measure>{rest.format(' print-object=' + repr('no'), 4)}"
+        f"</measure><measure>{rest.format('', 2)}</measure></part></score-partwise>")
+    assert musicxml.settle_rests(score) == (3, 6)
+    keys, horn = score.findall("part")
+    assert [[(e.tag, e.findtext("duration"), e.findtext("staff")) for e in m if e.tag in ("note", "backup")] for m in keys] == [
+        [("note", "4", "1"), ("backup", "4", None), ("note", "4", "2")],
+        [("note", "2", "1"), ("backup", "2", None), ("note", "4", "2")],      # the half-filled upper staff stays
+        [("note", "2", "1"), ("backup", "2", None), ("note", "2", "2")]]      # a pickup bar: as long as its longest part
+    assert keys.find("measure")[-1].tag == "barline"
+    assert [n.findtext("duration") for n in horn.iter("note")] == ["4", "4", "2"]
+    assert not score.xpath("//display-step | //note[@print-object]")
+    assert musicxml.settle_rests(score) == (0, 0)
+
+
 def test_stray_chord_mark_after_a_jump_and_typed_bar_rest():
     changed, out, _ = settled([n("C", 4), back(4), n("G", 4, 5, extra="<chord/>")])
     assert changed and out == [("1", 0, 4, "C"), ("5", 0, 4, "G")]
