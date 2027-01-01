@@ -297,6 +297,7 @@ Totals are comparable only inside one block; the blocks differ in songs, truths 
 | 2026-12-25, 14 truth bars of Ghost 4 / 20 corrected; the full score as second witness | 8 126 -> 7 800 -> 7 713 -> 7 694 -> 7 660 -> 7 711 -> 7 696 -> 7 684 -> 7 669 -> 7 677 -> 7 676 -> 7 628 -> 7 572 -> 7 531 -> 7 523 -> 7 318 -> 7 289 -> 7 224 -> 7 204 -> **7 194** | section 5, "Second witness"; the rises are marks the print has and the truth lacks (TRUTH_DEVIATIONS). From `ee9121e` to `60dab4f` the real total was about 1 770 higher: Anastasia was broken and not measured |
 | 2026-12-25, problem list P1-P29 | `r95` rescored 8 373 -> 8 335 -> 8 246 -> 8 235 -> `r97` 8 187 -> `r100` **8 160** | section 5, "Problem list"; wrong bar totals 31 -> 7 books |
 | 2026-12-25 evening, house rules, truth fixes the user allowed, Keyboard 2 of songs 3 / 4 from the new scan | `r101` 7 194 -> 6 893 -> `v5` = `v7` **6 809** | Anastasia 5 927, Ghost 882. Of these 3 999 are our errors, 2 212 the truth's, 598 not decidable (`docs/ERRORS.md`) |
+| 2026-12-30, single eighth grace notes get a stroke (scans), two sixteenth triplets on a beat become a sextuplet | `rbasea` 6 893 -> `rnewa` **6 844** | the same 13 songs from `h71` with and without the two rules (bench ids `rbasea-<song>`, `rnewa-<song>`); no part worse. The base differs from `v7` (6 809) only in Keyboard 2 of songs 3 (+105) and 4 (-21): `h71` does not hold the reading of their new scan. Not published to `all_musescore/` |
 
 ## 5. What worked (accepted)
 

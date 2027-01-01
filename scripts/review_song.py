@@ -9,6 +9,7 @@ python scripts/review_song.py <show> --open                    every song withou
        [--plan]                       print books, bars per call and staves, draw the images; no calls, no tokens
        [--apply]                      no calls: apply the saved answers again (after deleting or editing one)
        [--fresh]                      ask again for pages that have an answer
+       [--no-colour]                  leave the notes of the bars to look at black (the report lists the bars)
        [--tag NAME] [--model M] [--effort E] [--jobs 6]
 
 Reads results/<show>/all_musescore/<number>_<title>.mscz, writes <number>_<title>_aireview.mscz next to it and
@@ -674,7 +675,8 @@ def review(proj, song, args, results):
         safe_fixes(base / "work" / "combined.mscx", plain, scans)
         bars = to_check(books, done, refused + bad, last)
         findings = lint(base / "work" / "combined.mscx", plain)
-        colour_bars(base / "work" / "combined.mscx", books, bars)
+        if not args.no_colour:
+            colour_bars(base / "work" / "combined.mscx", books, bars)
         target = out / "combined_checked.mscz" if args.tag else source.with_name(f"{song.score_name}_aireview.mscz")
         save_checked(base / "work", target, out / "checked.sha256")
         cost = cost_lines(tokens(have), before if todo else {}, after)
@@ -704,7 +706,7 @@ def main(argv=None):
     ap.add_argument("--effort")
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--tag")
-    for flag in ("wait", "plan", "apply", "fresh"):
+    for flag in ("wait", "plan", "apply", "fresh", "no-colour"):
         ap.add_argument(f"--{flag}", action="store_true")
     args = ap.parse_args(argv)
     cfg = config.load(None)

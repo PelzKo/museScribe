@@ -618,6 +618,9 @@ class Pipeline(Engine):
                 for p in root.findall("part"):
                     if plain is True or names.get(p.get("id")) in plain:
                         musicxml.strip_marks(p)
+        if scan:
+            n = sum(musicxml.slash_flams(r, pitched=True) for r in [score, *(files or {}).values()])
+            LOG.info(f"{n} single grace note(s) given a slash")
         n = sum(musicxml.drop_duplicate_directions(r) for r in [score, *(files or {}).values()])
         LOG.info(f"R25: {n} duplicate direction(s) removed")
         if sample.score_type == "part":

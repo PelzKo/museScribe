@@ -404,9 +404,10 @@ def close_ties(root: etree._Element) -> int:
     return added
 
 
-def slash_flams(root: etree._Element) -> int:
+def slash_flams(root: etree._Element, pitched: bool = False) -> int:
     """A single grace note on a percussion staff is a flam, printed with a slash the readers do not report;
-    two or more in a row (a drag) are beamed and have none. Returns how many got it."""
+    two or more in a row (a drag) are beamed and have none. `pitched`: single eighth graces of the other staves too
+    (scanned books: 149 of 150 in the truths of Anastasia have the slash). Returns how many got it."""
     n = 0
     for m in root.iter("measure"):
         voices: dict[str, list] = {}
@@ -416,10 +417,57 @@ def slash_flams(root: etree._Element) -> int:
         for notes in voices.values():
             graces = [False] + [el.find("grace") is not None for el in notes] + [False]
             for i, el in enumerate(notes, 1):
-                if graces[i - 1:i + 2] == [False, True, False] and el.find("unpitched") is not None:
+                if graces[i - 1:i + 2] == [False, True, False] and el.find("grace").get("slash") != "yes" and (
+                        el.find("unpitched") is not None or pitched and el.findtext("type") == "eighth"):
                     el.find("grace").set("slash", "yes")
                     n += 1
     return n
+
+
+def join_sextuplets(root: etree._Element) -> int:
+    """Two sixteenth triplets on one quarter beat become one sextuplet: the truths of both shows never write the two
+    triplets. Returns how many were joined."""
+    n = 0
+    for part in root.findall("part"):
+        quarters, measures = True, part.findall("measure")
+        rows: dict[tuple, list] = {}
+        for bi, pos, el in _starts(part):
+            rows.setdefault((bi, el.findtext("staff", "1"), el.findtext("voice", "1")), []).append((pos, el))
+        for bi, m in enumerate(measures):
+            if beat := m.findtext("attributes/time/beat-type"):
+                quarters = beat in ("2", "4")
+            for row in [r for k, r in rows.items() if k[0] == bi] if quarters else []:
+                starts = [(pos, el) for pos, el in row if el.find("notations/tuplet[@type='start']") is not None
+                          and _ratio(el) == ("3", "2", "16th")]
+                for (a, _), (b, second) in zip(starts, starts[1:]):
+                    if a.denominator != 1 or b != a + Fraction(1, 2):
+                        continue
+                    group = [(pos, el) for pos, el in row if a <= pos < a + 1]
+                    if any(el.find("time-modification") is None for _, el in group):
+                        continue
+                    for pos, el in group:
+                        for note in [el, *_chord_notes(el)]:
+                            note.find("time-modification/actual-notes").text = "6"
+                            note.find("time-modification/normal-notes").text = "4"
+                        for tup in el.findall("notations/tuplet"):
+                            if tup.get("type") == ("stop" if pos < b else "start"):
+                                tup.getparent().remove(tup)
+                    n += 1
+    return n
+
+
+def _ratio(note) -> tuple:
+    mod = note.find("time-modification")
+    return mod is not None and (mod.findtext("actual-notes"), mod.findtext("normal-notes"),
+                                mod.findtext("normal-type") or note.findtext("type"))
+
+
+def _chord_notes(note):
+    """The other notes of the chord that `note` starts."""
+    for el in note.itersiblings("note"):
+        if el.find("chord") is None:
+            return
+        yield el
 
 
 def _starts(part: etree._Element):

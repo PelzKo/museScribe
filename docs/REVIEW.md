@@ -56,6 +56,7 @@ copy. Reviews from before 2026-12-25 are still in `results/<show>/<song>/combine
 | `--wait` | when the ChatGPT 5-hour window is full, sleep until it resets, then go on |
 | `--apply` | no calls: build the score again from the saved answers, for example after deleting a wrong line in a `.txt`; without a saved answer nothing is written |
 | `--fresh` | ask again although there is an answer |
+| `--no-colour` | leave all notes black; the bars to look at are in the report |
 | `--effort medium` | less thinking per call (default for Codex `high`, for Claude `medium`) |
 | `--tag NAME` | keep everything, the corrected score too, in `results/<show>/<song>/review/oneshot-NAME/` (experiments) |
 
@@ -120,7 +121,35 @@ notes, tempo words once per score, a fermata most parts have goes into all of th
 | together (second runs) | 1 847 | 1 096 (-41 %) | 1 015 (-45 %) | **930 (-50 %)** |
 
 62 calls instead of 61. Two runs of the same song differ by up to 15 edits. In song 3 one of the 12 old answers did not fit
-the current calls. The rules were derived from the truths of these songs, so on other songs they can gain less.
+the current calls. The rules were derived from the truths of these songs.
+
+The other nine songs with a truth, read on 2026-12-30 (154 calls, 36 points of the 5-hour window, 5 of the week):
+
+| Song | Before the review | after, rules off | after, with rules |
+|---|---|---|---|
+| Anastasia 4A | 53 | 41 | 41 |
+| Anastasia 5 | 680 | 340 | 336 |
+| Anastasia 5A | 48 | 27 | 27 |
+| Ghost 1a | 36 | 36 | 36 |
+| Ghost 4 | 325 | 303 | 303 |
+| Ghost 5 | 198 | 135 | 134 |
+| Ghost 11a | 50 | 49 | 49 |
+| Ghost 13 | 27 | 16 | 16 |
+| Ghost 20 | 290 | 288 | 288 |
+| together | 1 707 | 1 235 (-28 %) | **1 230** |
+
+Each rule alone, all 13 songs, change in edits:
+
+| Rule | on the unreviewed score (6 896) | after the reading (2 219) |
+|---|---|---|
+| stroke through a single eighth grace note, scans only | -38 | -33 |
+| hairpin starts | -6 | -16 |
+| two sixteenth triplets -> one sextuplet | -11 | -10 |
+| playback type of pizz. / gedämpft / offen | 0 | 0 (`review_edit.py` writes it now; the rule repairs older files) |
+
+One part gets worse, by one edit (song 3 Violin 1). Outside songs 1-4 the rules gain only 5 edits after the reading. With
+the stroke in Ghost too, song 13 gets 3 edits worse, so it stays limited to scans. The stroke and the sextuplet are in the
+pipeline too since 2026-12-30.
 Of the 169 hairpin edits left, 15 are missing hairpins and 36 extra ones; 115 are there with another start or end.
 
 A second reading of the corrected score by Claude (old cuts, 29 calls, 5 points of its 5-hour window) changed songs 1 and 2

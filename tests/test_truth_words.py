@@ -486,6 +486,30 @@ def test_single_percussion_grace_is_slashed_a_pair_is_not():
                          + "</measure>")
     assert musicxml.slash_flams(m) == 1
     assert [g.get("slash") for g in m.iter("grace")] == ["yes", None, None, None]
+    lone = etree.fromstring("<measure>" + note(1, "pitch").replace("<voice>", "<type>eighth</type><voice>") + note(0) + "</measure>")
+    assert musicxml.slash_flams(lone) == 0 and musicxml.slash_flams(lone, pitched=True) == 1
+
+
+def test_two_sixteenth_triplets_on_a_beat_become_a_sextuplet():
+    from lxml import etree
+
+    from omrbench import musicxml
+    def triplet(chord=0):
+        mod = ("<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification>")
+        one = "<note>{}<pitch/><duration>1</duration><voice>1</voice><type>16th</type>" + mod + "{}</note>"
+        mark = '<notations><tuplet type="{}"/></notations>'
+        return one.format("", mark.format("start")) + chord * one.format("<chord/>", "") + one.format("", "") + \
+            one.format("", mark.format("stop"))
+    def root(beat, *bars):
+        head = f"<attributes><divisions>6</divisions><time><beats>4</beats><beat-type>{beat}</beat-type></time></attributes>"
+        return etree.fromstring("<score-partwise><part>" + "".join(f"<measure>{head}{b}</measure>" for b in bars)
+                                + "</part></score-partwise>")
+    r = root(4, triplet(1) + triplet(), triplet())
+    assert musicxml.join_sextuplets(r) == 1
+    first, second = r.iter("measure")
+    assert {e.text for e in first.iter("actual-notes")} == {"6"} and {e.text for e in second.iter("actual-notes")} == {"3"}
+    assert [t.get("type") for t in first.iter("tuplet")] == ["start", "stop"]
+    assert musicxml.join_sextuplets(root(8, triplet() + triplet())) == 0
 
 
 def test_tie_closes_in_another_voice_of_the_staff():
